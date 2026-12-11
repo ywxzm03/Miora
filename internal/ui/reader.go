@@ -159,15 +159,16 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 
 					// Per-tab independent Options: explicit GFM extensions, local standalone images only,
 					// zero-fork heading ordinal AnchorBlock and 0-height heading sentinels for scroll-spy.
+					th := markdownTheme()
 					opts := &markdown.Options{
-						Theme:      markdownTheme(),
+						Theme:      th,
 						Extensions: parser.GFM,
 						LoadImage:  markdown.FileImages(filepath.Dir(tab.Path)),
 						AnchorBlock: func(d *parser.Document, name string) int {
 							return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
 						},
 						CodeBlock: func(b *markdown.CodeBlockView) {
-							markdown.DefaultCodeBlock(b).Style(s.LetterSpacing(0))
+							codeBlockView(b, th)
 						},
 						Block: func(d *parser.Document, i int) bool {
 							if d.Block(i).Kind != parser.Heading {

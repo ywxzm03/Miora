@@ -496,3 +496,65 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.ActiveTab() == nil && !a.ImmersiveMode.Peek() })
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestCodeBlockHighlightCopyAndDarkOSContrast(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "code.md")
+	src := "```language-python\ndef fib(n: int) -> int:\n    return n\n```\n\n```\nplain text block\n```\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(func() { a.Shutdown() })
+
+	tt := ui.NewTester(NewView(a), 1080, 720)
+	// Simulate OS Dark Mode: explicit light CodeColors must keep dark ink visible on light code surface.
+	tt.SetDark(true)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+	a.ToggleViewMode()
+	tt.Frame()
+
+	// Normalized language label strips "language-" prefix and renders Chinese copy action.
+	if !tt.HasText("python") || tt.HasText("language-python") {
+		t.Fatalf("expected normalized language label 'python', got texts=%q", tt.Texts())
+	}
+	if !tt.HasText("复制") {
+		t.Fatalf("expected Chinese copy button, got texts=%q", tt.Texts())
+	}
+
+	// Verify dark ink pixels exist inside the unlabeled code block even under OS Dark Mode.
+	r, ok := tt.Find("plain text block")
+	if !ok {
+		t.Fatalf("plain code block text not found in %q", tt.Texts())
+	}
+	img := tt.Image()
+	darkPixels := 0
+	x0, y0 := max(0, int(r.X)), max(0, int(r.Y))
+	x1, y1 := min(img.Bounds().Max.X, int(r.X+r.W)), min(img.Bounds().Max.Y, int(r.Y+r.H))
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R < 120 && c.G < 120 && c.B < 120 {
+				darkPixels++
+			}
+		}
+	}
+	if darkPixels < 20 {
+		t.Fatalf("expected dark readable code text under OS dark mode, got only %d dark pixels in %+v", darkPixels, r)
+	}
+
+	// Click copy button on the first code block -> copies code and shows "已复制".
+	if err := tt.Click("复制代码"); err != nil {
+		t.Fatalf("click copy code: %v", err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got != "def fib(n: int) -> int:\n    return n\n" {
+		t.Fatalf("clipboard = %q", got)
+	}
+	if !tt.HasText("已复制") {
+		t.Fatalf("expected 已复制 state after click, got %q", tt.Texts())
+	}
+	assertNoReactiveIssues(t, tt)
+}

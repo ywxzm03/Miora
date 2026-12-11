@@ -41,4 +41,8 @@ var (
 
 	// Brand slanted '#' watermark shown in the calm workspace-empty state when all tabs are closed.
 	iconBrandHash = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><polygon points="9.2,3.5 12,3.5 8.8,20.5 6,20.5"/><polygon points="15.2,3.5 18,3.5 14.8,20.5 12,20.5"/><polygon points="5.2,7.7 20.4,7.7 19.9,10.4 4.7,10.4"/><polygon points="4.1,13.6 19.3,13.6 18.8,16.3 3.6,16.3"/></svg>`))
+
+	// Code block copy / copied icons.
+	iconCopy  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.6V3.2A1.7 1.7 0 0 0 8.8 1.5H4.2A1.7 1.7 0 0 0 2.5 3.2v4.6a1.7 1.7 0 0 0 1.7 1.7h.4"/></svg>`))
+	iconCheck = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`))
 )

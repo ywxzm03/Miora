@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/syntax"
 )
 
 // palette 定义贴合设计图的极简圆润配色与尺寸常量。
@@ -31,6 +32,7 @@ type palette struct {
 	RecentTitle       s.Color
 	RecentTitleHover  s.Color
 	RecentPath        s.Color
+	CodeBlockHeaderBg s.Color
 	ConflictBg        s.Color
 	ConflictBorder    s.Color
 	PillRadius        float32
@@ -61,6 +63,7 @@ var lightPalette = palette{
 	RecentTitle:       s.Hex("#6B6B6B"),
 	RecentTitleHover:  s.Hex("#2E2E2E"),
 	RecentPath:        s.Hex("#9E9E9E"),
+	CodeBlockHeaderBg: s.Hex("#F2F2F5"),
 	ConflictBg:        s.Hex("#FEF9E7"),
 	ConflictBorder:    s.Hex("#F3DF99"),
 	PillRadius:        999,
@@ -70,10 +73,47 @@ var lightPalette = palette{
 
 const markdownLetterSpacing float32 = 0.4
 
+func markdownCodeColors() *markdown.CodeColors {
+	// Explicit light-surface palette so code remains crisp regardless of OS dark/light mode.
+	cc := &markdown.CodeColors{Text: lightPalette.TextPrimary}
+	set := func(k syntax.TokenKind, hex string) {
+		cc.Tokens[k].Color = s.Hex(hex)
+	}
+	set(syntax.TokenKeyword, "#CF222E")
+	set(syntax.TokenOperator, "#CF222E")
+	set(syntax.TokenType, "#9A4B00")
+	set(syntax.TokenFunction, "#6F42C1")
+	set(syntax.TokenMeta, "#6F42C1")
+	set(syntax.TokenVariable, "#953800")
+	set(syntax.TokenProperty, "#0550AE")
+	set(syntax.TokenConstant, "#0550AE")
+	set(syntax.TokenNumber, "#0550AE")
+	set(syntax.TokenAttribute, "#6F42C1")
+	set(syntax.TokenString, "#116329")
+	set(syntax.TokenEscape, "#0550AE")
+	set(syntax.TokenRegexp, "#0D7A5F")
+	set(syntax.TokenTag, "#116329")
+	set(syntax.TokenComment, "#7A7F87")
+	set(syntax.TokenPunctuation, "#5E626A")
+	set(syntax.TokenHeading, "#0550AE")
+	set(syntax.TokenLink, "#2563EB")
+	set(syntax.TokenCode, "#0550AE")
+	set(syntax.TokenInserted, "#116329")
+	set(syntax.TokenDeleted, "#A40E26")
+	set(syntax.TokenInvalid, "#CF222E")
+	cc.Tokens[syntax.TokenComment].Italic = true
+	cc.Tokens[syntax.TokenHeading].Bold = true
+	cc.Tokens[syntax.TokenStrong].Bold = true
+	cc.Tokens[syntax.TokenEmphasis].Italic = true
+	return cc
+}
+
 func markdownTheme() *markdown.Theme {
 	return &markdown.Theme{
 		FontSize:            15,
 		LineHeight:          1.7,
+		CodeFont:            "monospace",
+		CodeLineHeight:      1.55,
 		Text:                lightPalette.TextPrimary,
 		Muted:               lightPalette.TextMuted,
 		Link:                s.Hex("#2563EB"),
@@ -89,14 +129,24 @@ func markdownTheme() *markdown.Theme {
 		QuoteBar:            s.Hex("#DCDCE0"),
 		QuoteText:           s.Hex("#6B6B72"),
 		QuoteBarWidth:       3.5,
+		Alerts: [5]markdown.Color{
+			s.Hex("#0969DA"),
+			s.Hex("#1A7F37"),
+			s.Hex("#8250DF"),
+			s.Hex("#9A6700"),
+			s.Hex("#D1242F"),
+		},
 		Rule:                s.Hex("#EAEAEF"),
 		CodeBlockBackground: s.Hex("#F7F7F9"),
 		CodeBlockBorder:     s.Hex("#EAEAEF"),
 		CodeBlockRadius:     8,
 		CodeBlockPadding:    0.9,
+		CodeColors:          markdownCodeColors(),
 		TableBorder:         s.Hex("#E5E5EA"),
 		TableHeader:         s.Hex("#F7F7F8"),
 		TableCellPadding:    [2]float32{0.75, 0.5},
+		Mark:                s.RGBA(250, 204, 21, 0.35),
+		Checkbox:            s.Hex("#2563EB"),
 		Headings: [6]markdown.HeadingStyle{
 			{Size: 2.75, Weight: s.Bold, Top: 0.9, Bottom: 0.65},
 			{Size: 2.15, Weight: s.Bold, Top: 1.4, Bottom: 0.55},
