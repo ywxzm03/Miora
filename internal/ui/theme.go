@@ -108,17 +108,18 @@ func markdownCodeColors() *markdown.CodeColors {
 }
 
 func markdownTheme() *markdown.Theme {
+	headingInk := s.Hex("#1F1F24")
 	return &markdown.Theme{
 		FontSize:            15,
 		LineHeight:          1.7,
 		CodeFont:            "monospace",
 		CodeLineHeight:      1.55,
-		Text:                lightPalette.TextPrimary,
+		Text:                s.Hex("#44444A"),
 		Muted:               lightPalette.TextMuted,
 		Link:                s.Hex("#2563EB"),
-		Strong:              lightPalette.TextPrimary,
-		StrongWeight:        s.Weight(600),
-		Code:                s.Hex("#27272A"),
+		Strong:              s.Hex("#1A1A1E"),
+		StrongWeight:        s.Bold,
+		Code:                s.Hex("#3A3A40"),
 		CodeBackground:      s.Hex("#F2F2F4"),
 		CodeSize:            0.875,
 		InlineCodeSize:      0.88,
@@ -147,11 +148,11 @@ func markdownTheme() *markdown.Theme {
 		Mark:                s.RGBA(250, 204, 21, 0.35),
 		Checkbox:            s.Hex("#2563EB"),
 		Headings: [6]markdown.HeadingStyle{
-			{Size: 2.75, Weight: s.Bold, Top: 0.9, Bottom: 0.65},
-			{Size: 2.15, Weight: s.Bold, Top: 1.4, Bottom: 0.55},
-			{Size: 1.75, Weight: s.Bold, Top: 1.25, Bottom: 0.45},
-			{Size: 1.45, Weight: s.Weight(600), Top: 1.1, Bottom: 0.38},
-			{Size: 1.25, Weight: s.Weight(600), Top: 1.0, Bottom: 0.32},
+			{Size: 2.75, Weight: s.Bold, Color: headingInk, Top: 0.9, Bottom: 0.65},
+			{Size: 2.15, Weight: s.Bold, Color: headingInk, Top: 1.4, Bottom: 0.55},
+			{Size: 1.75, Weight: s.Bold, Color: headingInk, Top: 1.25, Bottom: 0.45},
+			{Size: 1.45, Weight: s.Weight(600), Color: headingInk, Top: 1.1, Bottom: 0.38},
+			{Size: 1.25, Weight: s.Weight(600), Color: headingInk, Top: 1.0, Bottom: 0.32},
 			{Size: 1.12, Weight: s.Weight(600), Color: lightPalette.TextSecondary, Top: 0.95, Bottom: 0.28},
 		},
 	}
