@@ -91,12 +91,11 @@ type Config struct {
 	OutlineDebounce time.Duration
 }
 
-// Tab 表示一个已打开的 Markdown 文档标签，Buffer 为正文唯一事实源。
+// Tab 表示一个已打开的 Markdown 文档标签，Editor.Buffer 为正文唯一事实源。
 type Tab struct {
 	ID            string
 	Title         string
 	Path          string
-	Buffer        *editor.Buffer
 	Editor        *editor.State
 	PreviewScroll *ui.ScrollState
 	PreviewText   *ui.Signal[string]
@@ -105,14 +104,14 @@ type Tab struct {
 	Conflict      *ui.Signal[ConflictKind]
 	Outline       *ui.Signal[markdown.OutlineIndex]
 	ActiveHeading *ui.Signal[int]
-	ReadOnly      bool
-	SavedBytes    []byte
-	DiskStamp     fileio.FileStamp
-	LastTextVer   uint64
-	Saving        bool
-	PendingSave   bool
-	OutlineGen    uint64
 
+	readOnly     bool
+	savedBytes   []byte
+	diskStamp    fileio.FileStamp
+	lastTextVer  uint64
+	saving       bool
+	pendingSave  bool
+	outlineGen   uint64
 	outlineTimer *time.Timer
 	afterSave    []func(ok bool)
 }

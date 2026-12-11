@@ -18,22 +18,22 @@ func (a *App) SaveActiveTab() {
 
 // SaveTab serializes disk writes for tab and verifies the disk stamp before overwriting.
 func (a *App) SaveTab(tab *Tab) {
+	if tab == nil {
+		return
+	}
 	a.saveTab(tab, false, nil)
 }
 
 // ForceSaveTab overwrites disk even when an external modification conflict was detected.
 func (a *App) ForceSaveTab(tab *Tab) {
+	if tab == nil {
+		return
+	}
 	a.saveTab(tab, true, nil)
 }
 
 func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
-	if tab == nil {
-		if onDone != nil {
-			onDone(false)
-		}
-		return
-	}
-	if tab.ReadOnly {
+	if tab.readOnly {
 		a.NotifyStatus("文件为只读，无法原地保存")
 		if onDone != nil {
 			onDone(false)
@@ -43,32 +43,32 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 	if onDone != nil {
 		tab.afterSave = append(tab.afterSave, onDone)
 	}
-	if tab.Saving {
-		tab.PendingSave = true
+	if tab.saving {
+		tab.pendingSave = true
 		return
 	}
 
-	tab.Saving = true
-	snap := tab.Buffer.Snapshot()
-	written := snapshotBytes(snap)
+	tab.saving = true
+	written := snapshotBytes(tab.Editor.Buffer.Snapshot())
 	path := tab.Path
-	expectedStamp := tab.DiskStamp
-	saveFn := a.SaveFunc
+	title := tab.Title
+	expectedStamp := tab.diskStamp
+	saveFn := a.saveFunc
 
 	go func() {
 		if !force && saveFn == nil {
 			if curStamp, err := fileio.StatFile(path); err == nil && !curStamp.Same(expectedStamp) {
 				choice := ChoiceCancel
-				if a.Dialogs != nil {
-					c, derr := a.Dialogs.ConfirmOverwrite(a.ctx, tab.Title)
+				if a.dialogs != nil {
+					c, derr := a.dialogs.ConfirmOverwrite(a.ctx, title)
 					if derr == nil {
 						choice = c
 					}
 				}
 				if choice != ChoiceSave {
 					a.post(func() {
-						tab.Saving = false
-						tab.PendingSave = false
+						tab.saving = false
+						tab.pendingSave = false
 						tab.Conflict.Set(ConflictChanged)
 						a.flushAfterSave(tab, false)
 					})
@@ -82,41 +82,51 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 			err      error
 		)
 		if saveFn != nil {
-			newStamp, err = saveFn(path, snap, expectedStamp)
+			newStamp, err = saveFn(path, written)
 		} else {
 			newStamp, err = fileio.SaveAtomic(path, bytes.NewReader(written))
 		}
 
 		a.post(func() {
-			tab.Saving = false
+			tab.saving = false
 			if err != nil {
 				slog.Warn("save failed", "path", path, "err", err)
-				tab.PendingSave = false
+				tab.pendingSave = false
 				a.NotifyStatus("保存失败：" + err.Error())
 				a.flushAfterSave(tab, false)
 				return
 			}
 
-			tab.SavedBytes = written
-			tab.DiskStamp = newStamp
+			wasDeleted := tab.Conflict.Peek() == ConflictDeleted
+			tab.savedBytes = written
+			tab.diskStamp = newStamp
 			tab.Conflict.Set(ConflictNone)
 
-			curBytes := snapshotBytes(tab.Buffer.Snapshot())
-			if bytes.Equal(curBytes, tab.SavedBytes) {
-				tab.Buffer.MarkSaved()
+			buf := tab.Editor.Buffer
+			curBytes := snapshotBytes(buf.Snapshot())
+			if bytes.Equal(curBytes, tab.savedBytes) {
+				buf.MarkSaved()
 				tab.Dirty.Set(false)
 			} else {
 				tab.Dirty.Set(true)
 			}
 
-			if tab.PendingSave {
-				tab.PendingSave = false
+			if a.TabByID(tab.ID) != tab {
+				tab.pendingSave = false
+				a.flushAfterSave(tab, true)
+				return
+			}
+
+			if tab.pendingSave {
+				tab.pendingSave = false
 				a.saveTab(tab, force, nil)
 				return
 			}
 
 			a.NotifyStatus("已保存 " + tab.Title)
-			a.RefreshWorkspace()
+			if wasDeleted {
+				a.RefreshWorkspace()
+			}
 			a.flushAfterSave(tab, true)
 		})
 	}()
@@ -160,11 +170,12 @@ func (a *App) ReloadTab(tab *Tab) {
 
 func (a *App) applyDiskReload(tab *Tab, res fileio.ReadResult, toast string) {
 	text := string(res.Content)
-	tab.Buffer.Reset(text)
-	tab.LastTextVer = tab.Buffer.Version()
-	tab.SavedBytes = append([]byte(nil), res.Content...)
-	tab.DiskStamp = res.Stamp
-	tab.ReadOnly = res.ReadOnly
+	buf := tab.Editor.Buffer
+	buf.Reset(text)
+	tab.lastTextVer = buf.Version()
+	tab.savedBytes = append([]byte(nil), res.Content...)
+	tab.diskStamp = res.Stamp
+	tab.readOnly = res.ReadOnly
 	tab.Dirty.Set(false)
 	tab.Conflict.Set(ConflictNone)
 	tab.PreviewText.Set(text)
@@ -181,17 +192,13 @@ func (a *App) RequestCloseTab(id string) {
 	if tab == nil {
 		return
 	}
-	if !tab.Dirty.Peek() {
-		a.removeTab(tab.ID)
-		return
-	}
-	if a.Dialogs == nil {
+	if !tab.Dirty.Peek() || a.dialogs == nil {
 		a.removeTab(tab.ID)
 		return
 	}
 	title := tab.Title
 	go func() {
-		choice, err := a.Dialogs.ConfirmUnsaved(a.ctx, []string{title})
+		choice, err := a.dialogs.ConfirmUnsaved(a.ctx, []string{title})
 		if err != nil {
 			return
 		}
@@ -237,14 +244,14 @@ func (a *App) ConfirmCloseWindow(allowClose func()) {
 			titles = append(titles, tab.Title)
 		}
 	}
-	if len(dirtyTabs) == 0 || a.Dialogs == nil {
+	if len(dirtyTabs) == 0 || a.dialogs == nil {
 		allowClose()
 		return
 	}
 
 	a.closing = true
 	go func() {
-		choice, err := a.Dialogs.ConfirmUnsaved(a.ctx, titles)
+		choice, err := a.dialogs.ConfirmUnsaved(a.ctx, titles)
 		if err != nil {
 			a.post(func() { a.closing = false })
 			return
@@ -316,12 +323,9 @@ func (a *App) removeTab(id string) {
 			a.SidebarOpen.Set(true)
 			a.ImmersiveMode.Set(false)
 		} else if idx < len(next) {
-			a.ActiveTabID.Set(next[idx].ID)
+			a.SelectTab(next[idx].ID)
 		} else {
-			a.ActiveTabID.Set(next[len(next)-1].ID)
+			a.SelectTab(next[len(next)-1].ID)
 		}
-	}
-	if a.Workspace.RootPath == "" {
-		a.rebuildFileRows()
 	}
 }

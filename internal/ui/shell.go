@@ -5,43 +5,27 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"mdx/internal/app"
-	mdxmd "mdx/internal/markdown"
 )
 
-// viewBridge coordinates UI-only preview anchor jumps between Outline and Reader without leaking UI types into app.
+// viewBridge coordinates UI-only preview anchor jumps and immersive-bar hover state without leaking UI types into app.
 type viewBridge struct {
-	mounts                 map[string]*PreviewMount
+	mounts                 map[string]*previewMount
 	suppressImmersiveHover bool
 }
 
 func newViewBridge() *viewBridge {
-	return &viewBridge{mounts: make(map[string]*PreviewMount)}
+	return &viewBridge{mounts: make(map[string]*previewMount)}
 }
 
 func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
-	tab := a.ActiveTab()
-	if tab == nil {
+	tabID, anchor, needsScroll := a.JumpOutline(ord)
+	if !needsScroll {
 		return
 	}
-	items := tab.Outline.Peek().Items
-	if ord < 0 || ord >= len(items) {
-		return
-	}
-	tab.ActiveHeading.Set(ord)
-
-	if a.ViewMode.Peek() == app.ModeEdit {
-		line := items[ord].SourceLine - 1
-		if line < 0 {
-			line = 0
-		}
-		tab.Editor.GoTo(editor.Pos{Line: line, Col: 0})
-		return
-	}
-	if m, ok := vb.mounts[tab.ID]; ok && m.View != nil {
-		m.View.ScrollToAnchor(mdxmd.OutlineAnchor(ord))
+	if m, ok := vb.mounts[tabID]; ok {
+		m.view.ScrollToAnchor(anchor)
 	}
 }
 
@@ -74,15 +58,9 @@ func NewView(a *app.App) func() {
 			})
 		})
 
-		// Cross-platform shortcuts (ui.Cmd maps to Command on macOS and Ctrl on Windows).
+		// Cross-platform shortcuts (ui.Cmd maps to Command on macOS and Ctrl on Windows/Linux).
 		ui.Shortcut(ui.Cmd, ui.KeyS, func() { a.SaveActiveTab() })
-		ui.Shortcut(ui.Cmd, ui.KeyO, func() {
-			if a.SupportsUnifiedOpen() {
-				a.OpenAnyDialog()
-			} else {
-				a.OpenFilesDialog()
-			}
-		})
+		ui.Shortcut(ui.Cmd, ui.KeyO, func() { a.OpenPrimaryDialog() })
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyO, func() { a.OpenFolderDialog() })
 		ui.Shortcut(ui.Cmd, ui.KeyW, func() {
 			if id := a.ActiveTabID.Peek(); id != "" {

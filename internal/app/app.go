@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -18,10 +17,7 @@ import (
 	"mdx/internal/workspace"
 )
 
-const (
-	defaultOutlineDebounce = 150 * time.Millisecond
-	maxRecentDirs          = 5
-)
+const defaultOutlineDebounce = 150 * time.Millisecond
 
 // App 表示单窗口 MDX 应用的根状态控制器。
 type App struct {
@@ -41,14 +37,13 @@ type App struct {
 	StatusMessage *ui.Signal[string]
 	StatusSeq     *ui.Signal[uint64]
 
-	Workspace   *workspace.Index
-	Dialogs     DialogService
-	Watcher     WatchService
-	Recent      RecentStore
-	DirWatches  map[string]WatchHandle
-	DirWatchRef map[string]int
-	SaveFunc    func(path string, snap editor.Snapshot, stamp fileio.FileStamp) (fileio.FileStamp, error)
-
+	workspace       *workspace.Index
+	dialogs         DialogService
+	watcher         WatchService
+	recent          RecentStore
+	dirWatches      map[string]WatchHandle
+	dirWatchRef     map[string]int
+	saveFunc        func(path string, content []byte) (fileio.FileStamp, error)
 	postMu          sync.RWMutex
 	postFn          PostFunc
 	outlineDebounce time.Duration
@@ -88,12 +83,12 @@ func New(cfg Config) *App {
 		ScanTruncated:   ui.NewSignal(false),
 		StatusMessage:   ui.NewSignal(""),
 		StatusSeq:       ui.NewSignal[uint64](0),
-		Workspace:       workspace.NewIndex(),
-		Dialogs:         cfg.Dialogs,
-		Watcher:         cfg.Watcher,
-		Recent:          cfg.Recent,
-		DirWatches:      make(map[string]WatchHandle),
-		DirWatchRef:     make(map[string]int),
+		workspace:       workspace.NewIndex(),
+		dialogs:         cfg.Dialogs,
+		watcher:         cfg.Watcher,
+		recent:          cfg.Recent,
+		dirWatches:      make(map[string]WatchHandle),
+		dirWatchRef:     make(map[string]int),
 		postFn:          cfg.Post,
 		outlineDebounce: debounce,
 		ctx:             ctx,
@@ -134,11 +129,11 @@ func (a *App) Shutdown() {
 			tab.outlineTimer.Stop()
 		}
 	}
-	for dir, h := range a.DirWatches {
+	for dir, h := range a.dirWatches {
 		_ = h.Close()
-		delete(a.DirWatches, dir)
+		delete(a.dirWatches, dir)
 	}
-	clear(a.DirWatchRef)
+	clear(a.dirWatchRef)
 }
 
 // ActiveTab returns the currently active tab, or nil when no tab is open.
@@ -167,13 +162,22 @@ func (a *App) NotifyStatus(msg string) {
 
 // SupportsUnifiedOpen reports whether the active platform dialog can pick both files and folders at once.
 func (a *App) SupportsUnifiedOpen() bool {
-	_, ok := a.Dialogs.(UnifiedOpenDialog)
+	_, ok := a.dialogs.(UnifiedOpenDialog)
 	return ok
+}
+
+// OpenPrimaryDialog opens the unified file/folder picker when supported, or falls back to the file picker.
+func (a *App) OpenPrimaryDialog() {
+	if a.SupportsUnifiedOpen() {
+		a.OpenAnyDialog()
+		return
+	}
+	a.OpenFilesDialog()
 }
 
 // OpenAnyDialog prompts with a single unified file/folder picker on platforms that support it.
 func (a *App) OpenAnyDialog() {
-	u, ok := a.Dialogs.(UnifiedOpenDialog)
+	u, ok := a.dialogs.(UnifiedOpenDialog)
 	if !ok {
 		return
 	}
@@ -187,30 +191,17 @@ func (a *App) OpenAnyDialog() {
 		if len(paths) == 0 {
 			return
 		}
-		a.post(func() {
-			for _, p := range paths {
-				info, statErr := os.Stat(p)
-				if statErr != nil {
-					a.NotifyStatus("无法打开：" + filepath.Base(p))
-					continue
-				}
-				if info.IsDir() {
-					a.OpenFolderPath(p)
-				} else {
-					a.OpenFile(p)
-				}
-			}
-		})
+		a.post(func() { a.OpenPaths(paths, true) })
 	}()
 }
 
 // OpenFilesDialog prompts for one or more Markdown files and opens them.
 func (a *App) OpenFilesDialog() {
-	if a.Dialogs == nil {
+	if a.dialogs == nil {
 		return
 	}
 	go func() {
-		paths, err := a.Dialogs.OpenFiles(a.ctx)
+		paths, err := a.dialogs.OpenFiles(a.ctx)
 		if err != nil {
 			slog.Warn("open files dialog failed", "err", err)
 			a.post(func() { a.NotifyStatus("打开文件失败：" + err.Error()) })
@@ -229,11 +220,11 @@ func (a *App) OpenFilesDialog() {
 
 // OpenFolderDialog prompts for a folder and opens it as the workspace root.
 func (a *App) OpenFolderDialog() {
-	if a.Dialogs == nil {
+	if a.dialogs == nil {
 		return
 	}
 	go func() {
-		dir, err := a.Dialogs.OpenFolder(a.ctx)
+		dir, err := a.dialogs.OpenFolder(a.ctx)
 		if err != nil {
 			slog.Warn("open folder dialog failed", "err", err)
 			a.post(func() { a.NotifyStatus("打开文件夹失败：" + err.Error()) })
@@ -246,82 +237,25 @@ func (a *App) OpenFolderDialog() {
 	}()
 }
 
-// OpenFolderPath loads the root directory immediately and starts a bounded background search scan.
-func (a *App) OpenFolderPath(dir string) {
-	if err := a.Workspace.OpenRoot(dir); err != nil {
-		slog.Warn("open folder failed", "dir", dir, "err", err)
-		if errors.Is(err, os.ErrNotExist) {
-			a.removeRecentDir(dir)
+// OpenPaths dispatches mixed file and directory paths to OpenFolderPath / OpenFile.
+func (a *App) OpenPaths(paths []string, notifyErr bool) {
+	for _, p := range paths {
+		if p == "" {
+			continue
 		}
-		a.NotifyStatus("无法打开文件夹：" + err.Error())
-		return
-	}
-	a.SidebarMode.Set(SidebarFiles)
-	a.SidebarOpen.Set(true)
-	a.ImmersiveMode.Set(false)
-	a.SearchQuery.Set("")
-	a.ScanTruncated.Set(false)
-	a.WorkspaceRoot.Set(a.Workspace.RootPath)
-	a.rebuildFileRows()
-	a.recordRecentDir(a.Workspace.RootPath)
-
-	gen := a.Workspace.ScanGen
-	rootPath := a.Workspace.RootPath
-	opts := a.Workspace.Options
-	go func() {
-		res, err := fileio.ScanBounded(rootPath, opts)
+		info, err := os.Stat(p)
 		if err != nil {
-			slog.Warn("workspace scan failed", "dir", rootPath, "err", err)
-			return
+			if notifyErr {
+				a.NotifyStatus("无法打开：" + filepath.Base(p))
+			}
+			continue
 		}
-		a.post(func() {
-			if !a.Workspace.ApplyScan(gen, res) {
-				return
-			}
-			a.ScanTruncated.Set(res.Truncated)
-			if res.Truncated {
-				slog.Info("workspace scan reached cap", "dir", rootPath, "max", opts.MaxEntries)
-			}
-			if a.SearchQuery.Peek() != "" {
-				a.rebuildFileRows()
-			}
-		})
-	}()
-}
-
-// RefreshWorkspace reloads expanded directories and refreshes the bounded search index.
-func (a *App) RefreshWorkspace() {
-	if a.Workspace.RootPath == "" {
-		return
-	}
-	if err := a.Workspace.RefreshExpanded(); err != nil {
-		slog.Warn("workspace refresh failed", "dir", a.Workspace.RootPath, "err", err)
-		return
-	}
-	a.rebuildFileRows()
-	if a.Workspace.FilesOnly {
-		return
-	}
-
-	a.Workspace.ScanGen++
-	gen := a.Workspace.ScanGen
-	rootPath := a.Workspace.RootPath
-	opts := a.Workspace.Options
-	go func() {
-		res, err := fileio.ScanBounded(rootPath, opts)
-		if err != nil {
-			return
+		if info.IsDir() {
+			a.OpenFolderPath(p)
+		} else {
+			a.OpenFile(p)
 		}
-		a.post(func() {
-			if !a.Workspace.ApplyScan(gen, res) {
-				return
-			}
-			a.ScanTruncated.Set(res.Truncated)
-			if a.SearchQuery.Peek() != "" {
-				a.rebuildFileRows()
-			}
-		})
-	}()
+	}
 }
 
 // OpenFile opens a Markdown file or activates its existing tab if already open.
@@ -356,22 +290,12 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 	text := string(res.Content)
 	buf := editor.NewBuffer(text)
 	buf.SetLanguage(editor.LanguageFor(res.CanonicalPath))
-	ed := &editor.State{
-		Buffer:         buf,
-		SoftWrap:       true,
-		LineNumbers:    editor.LineNumbersOff,
-		NoFolding:      true,
-		NoIndentGuides: true,
-		NoActiveLine:   true,
-	}
 
-	saved := append([]byte(nil), res.Content...)
 	tab := &Tab{
 		ID:            res.CanonicalPath,
 		Title:         filepath.Base(res.CanonicalPath),
 		Path:          res.CanonicalPath,
-		Buffer:        buf,
-		Editor:        ed,
+		Editor:        &editor.State{Buffer: buf},
 		PreviewScroll: ui.NewScrollState(),
 		PreviewText:   ui.NewSignal(text),
 		PreviewEpoch:  ui.NewSignal[uint64](1),
@@ -379,10 +303,10 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 		Conflict:      ui.NewSignal(ConflictNone),
 		Outline:       ui.NewSignalFunc(markdown.OutlineIndex{}, nil),
 		ActiveHeading: ui.NewSignal(-1),
-		ReadOnly:      res.ReadOnly,
-		SavedBytes:    saved,
-		DiskStamp:     res.Stamp,
-		LastTextVer:   buf.Version(),
+		readOnly:      res.ReadOnly,
+		savedBytes:    append([]byte(nil), res.Content...),
+		diskStamp:     res.Stamp,
+		lastTextVer:   buf.Version(),
 	}
 
 	tabs := append(append([]*Tab(nil), a.Tabs.Peek()...), tab)
@@ -394,105 +318,6 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 	a.parseOutlineNow(tab)
 }
 
-func (a *App) recordRecentDir(dir string) {
-	if dir == "" {
-		return
-	}
-	canon, err := fileio.CanonicalPath(dir)
-	if err != nil {
-		canon = filepath.Clean(dir)
-	}
-	prev := a.RecentDirs.Peek()
-	next := make([]string, 0, min(len(prev)+1, maxRecentDirs))
-	next = append(next, canon)
-	for _, p := range prev {
-		if p == canon {
-			continue
-		}
-		next = append(next, p)
-		if len(next) >= maxRecentDirs {
-			break
-		}
-	}
-	a.RecentDirs.Set(next)
-	a.persistRecentDirs(next)
-}
-
-func (a *App) removeRecentDir(dir string) {
-	prev := a.RecentDirs.Peek()
-	next := make([]string, 0, len(prev))
-	changed := false
-	for _, p := range prev {
-		if p == dir {
-			changed = true
-			continue
-		}
-		next = append(next, p)
-	}
-	if !changed {
-		return
-	}
-	a.RecentDirs.Set(next)
-	a.persistRecentDirs(next)
-}
-
-func (a *App) persistRecentDirs(dirs []string) {
-	if a.Recent == nil {
-		return
-	}
-	toSave := append([]string(nil), dirs...)
-	go func() {
-		if err := a.Recent.Save(toSave); err != nil {
-			slog.Warn("save recent dirs failed", "err", err)
-		}
-	}()
-}
-
-func normalizeRecentDirs(dirs []string) []string {
-	seen := make(map[string]struct{}, len(dirs))
-	out := make([]string, 0, min(len(dirs), maxRecentDirs))
-	for _, d := range dirs {
-		if d == "" {
-			continue
-		}
-		info, err := os.Stat(d)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		canon, err := fileio.CanonicalPath(d)
-		if err != nil {
-			continue
-		}
-		if _, dup := seen[canon]; dup {
-			continue
-		}
-		seen[canon] = struct{}{}
-		out = append(out, canon)
-		if len(out) >= maxRecentDirs {
-			break
-		}
-	}
-	return out
-}
-
-func (a *App) syncFileParentWorkspace(filePath string) {
-	if a.Workspace.RootPath != "" && !a.Workspace.FilesOnly {
-		return
-	}
-	parentDir := filepath.Dir(filePath)
-	if parentDir == a.Workspace.RootPath {
-		return
-	}
-	if err := a.Workspace.OpenFileParent(parentDir); err != nil {
-		slog.Warn("open file parent dir failed", "dir", parentDir, "err", err)
-		a.rebuildFileRows()
-		return
-	}
-	a.ScanTruncated.Set(false)
-	a.WorkspaceRoot.Set(a.Workspace.RootPath)
-	a.rebuildFileRows()
-}
-
 // SelectTab activates an already open tab and syncs preview text when in preview mode.
 func (a *App) SelectTab(id string) {
 	tab := a.TabByID(id)
@@ -502,18 +327,8 @@ func (a *App) SelectTab(id string) {
 	a.ActiveTabID.Set(tab.ID)
 	a.syncFileParentWorkspace(tab.Path)
 	if a.ViewMode.Peek() == ModePreview {
-		tab.PreviewText.Set(tab.Buffer.Snapshot().String())
+		tab.PreviewText.Set(tab.Editor.Buffer.Snapshot().String())
 	}
-}
-
-// ToggleDir expands or collapses a workspace folder in the file tree.
-func (a *App) ToggleDir(dirPath string) {
-	if err := a.Workspace.ToggleDir(dirPath); err != nil {
-		slog.Warn("toggle dir failed", "dir", dirPath, "err", err)
-		a.NotifyStatus("读取目录失败：" + err.Error())
-		return
-	}
-	a.rebuildFileRows()
 }
 
 // ToggleSidebarMode switches between Files and Outline panels and clears the search input.
@@ -525,7 +340,7 @@ func (a *App) ToggleSidebarMode() {
 	}
 	a.SearchQuery.Set("")
 	a.SearchOpen.Set(false)
-	a.rebuildFileRows()
+	a.RebuildFileRows()
 }
 
 // ToggleSidebarOpen collapses or expands the left sidebar when a file is active and not in immersive mode.
@@ -566,17 +381,17 @@ func (a *App) ToggleSearchOpen() {
 // SetSearchQuery updates the sidebar filter query and recomputes file rows.
 func (a *App) SetSearchQuery(q string) {
 	a.SearchQuery.Set(q)
-	a.rebuildFileRows()
+	a.RebuildFileRows()
 }
 
 // ToggleViewMode switches between Edit and Preview modes and emits a brief status reminder.
 func (a *App) ToggleViewMode() {
-	if a.ActiveTab() == nil {
+	tab := a.ActiveTab()
+	if tab == nil {
 		return
 	}
 	if a.ViewMode.Peek() == ModeEdit {
-		tab := a.ActiveTab()
-		tab.PreviewText.Set(tab.Buffer.Snapshot().String())
+		tab.PreviewText.Set(tab.Editor.Buffer.Snapshot().String())
 		a.ViewMode.Set(ModePreview)
 		a.NotifyStatus("已切换至预览模式")
 		return
@@ -585,23 +400,45 @@ func (a *App) ToggleViewMode() {
 	a.NotifyStatus("已切换至编辑模式")
 }
 
+// JumpOutline activates heading ord on the active tab. In edit mode it moves the editor cursor;
+// in preview mode it returns the tab ID and anchor name for the UI preview view to scroll to.
+func (a *App) JumpOutline(ord int) (tabID, anchor string, needsPreviewScroll bool) {
+	tab := a.ActiveTab()
+	if tab == nil {
+		return "", "", false
+	}
+	items := tab.Outline.Peek().Items
+	if ord < 0 || ord >= len(items) {
+		return "", "", false
+	}
+	tab.ActiveHeading.Set(ord)
+
+	if a.ViewMode.Peek() == ModeEdit {
+		line := max(items[ord].SourceLine-1, 0)
+		tab.Editor.GoTo(editor.Pos{Line: line, Col: 0})
+		return "", "", false
+	}
+	return tab.ID, markdown.OutlineAnchor(ord), true
+}
+
 // SyncTabText reconciles dirty status, preview text, and debounced outline parsing after buffer changes.
 func (a *App) SyncTabText(tab *Tab) {
 	if tab == nil {
 		return
 	}
-	ver := tab.Buffer.Version()
-	if ver == tab.LastTextVer {
-		a.SyncCursorHeading(tab)
+	buf := tab.Editor.Buffer
+	ver := buf.Version()
+	if ver == tab.lastTextVer {
+		a.syncCursorHeading(tab)
 		return
 	}
-	tab.LastTextVer = ver
+	tab.lastTextVer = ver
 
-	snap := tab.Buffer.Snapshot()
+	snap := buf.Snapshot()
 	curBytes := snapshotBytes(snap)
-	dirty := !bytes.Equal(curBytes, tab.SavedBytes)
+	dirty := !bytes.Equal(curBytes, tab.savedBytes)
 	if !dirty && tab.Conflict.Peek() != ConflictDeleted {
-		tab.Buffer.MarkSaved()
+		buf.MarkSaved()
 	}
 	if tab.Conflict.Peek() == ConflictDeleted {
 		dirty = true
@@ -612,12 +449,11 @@ func (a *App) SyncTabText(tab *Tab) {
 		tab.PreviewText.Set(snap.String())
 	}
 	a.scheduleOutlineParse(tab)
-	a.SyncCursorHeading(tab)
+	a.syncCursorHeading(tab)
 }
 
-// SyncCursorHeading updates ActiveHeading from the current editor cursor line (1-based).
-func (a *App) SyncCursorHeading(tab *Tab) {
-	if tab == nil || a.ViewMode.Peek() != ModeEdit {
+func (a *App) syncCursorHeading(tab *Tab) {
+	if a.ViewMode.Peek() != ModeEdit {
 		return
 	}
 	line := tab.Editor.CursorPos().Line + 1
@@ -626,14 +462,14 @@ func (a *App) SyncCursorHeading(tab *Tab) {
 }
 
 func (a *App) scheduleOutlineParse(tab *Tab) {
-	tab.OutlineGen++
-	gen := tab.OutlineGen
+	tab.outlineGen++
+	gen := tab.outlineGen
 	if tab.outlineTimer != nil {
 		tab.outlineTimer.Stop()
 	}
 	tab.outlineTimer = time.AfterFunc(a.outlineDebounce, func() {
 		a.post(func() {
-			if a.TabByID(tab.ID) != tab || tab.OutlineGen != gen {
+			if a.TabByID(tab.ID) != tab || tab.outlineGen != gen {
 				return
 			}
 			a.parseOutlineNow(tab)
@@ -642,37 +478,20 @@ func (a *App) scheduleOutlineParse(tab *Tab) {
 }
 
 func (a *App) parseOutlineNow(tab *Tab) {
-	tab.OutlineGen++
-	gen := tab.OutlineGen
-	snap := tab.Buffer.Snapshot()
+	tab.outlineGen++
+	gen := tab.outlineGen
+	snap := tab.Editor.Buffer.Snapshot()
 	ver := snap.Version()
 	go func() {
 		idx := markdown.ParseOutline(snap.String(), ver)
 		a.post(func() {
-			if a.TabByID(tab.ID) != tab || tab.OutlineGen != gen {
+			if a.TabByID(tab.ID) != tab || tab.outlineGen != gen {
 				return
 			}
 			tab.Outline.Set(idx)
-			if a.ViewMode.Peek() == ModeEdit {
-				a.SyncCursorHeading(tab)
-			}
+			a.syncCursorHeading(tab)
 		})
 	}()
-}
-
-func (a *App) rebuildFileRows() {
-	var openEntries []fileio.DirEntry
-	if a.Workspace.RootPath == "" {
-		tabs := a.Tabs.Peek()
-		openEntries = make([]fileio.DirEntry, 0, len(tabs))
-		for _, tab := range tabs {
-			openEntries = append(openEntries, fileio.DirEntry{
-				Path: tab.Path,
-				Name: tab.Title,
-			})
-		}
-	}
-	a.FileRows.Set(a.Workspace.VisibleRows(a.SearchQuery.Peek(), openEntries))
 }
 
 func snapshotBytes(snap editor.Snapshot) []byte {

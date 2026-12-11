@@ -14,7 +14,6 @@ const anchorPrefix = "mdx-h:"
 // HeadingItem 表示从文档解析出的单个标题扁平记录。
 type HeadingItem struct {
 	Ordinal    int
-	BlockIndex int
 	Level      int
 	Text       string
 	Slug       string
@@ -42,8 +41,8 @@ func OutlineAnchor(ordinal int) string {
 	return anchorPrefix + strconv.Itoa(ordinal)
 }
 
-// Slug matches MyGo and GitHub heading slug generation.
-func Slug(text string) string {
+// headingSlug matches MyGo and GitHub heading slug generation.
+func headingSlug(text string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(text)) {
 		switch {
@@ -80,7 +79,7 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 			cursor = b.Start
 		}
 		text := strings.TrimSpace(parser.PlainText(doc.Inlines(i)))
-		base := Slug(text)
+		base := headingSlug(text)
 		slug := base
 		for _, taken := seen[slug]; taken; _, taken = seen[slug] {
 			seen[base]++
@@ -91,7 +90,6 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 		ord := len(idx.Items)
 		idx.Items = append(idx.Items, HeadingItem{
 			Ordinal:    ord,
-			BlockIndex: i,
 			Level:      b.Level,
 			Text:       text,
 			Slug:       slug,
@@ -117,6 +115,17 @@ func ResolveAnchorBlock(doc *parser.Document, idx OutlineIndex, name string) int
 		return nthHeadingBlock(doc, ord)
 	}
 	return -1
+}
+
+// HeadingOrdinal returns the 0-based heading ordinal for a heading block index in doc.
+func HeadingOrdinal(doc *parser.Document, blockIdx int) int {
+	ord := 0
+	for i := 1; i < blockIdx; i++ {
+		if doc.Block(i).Kind == parser.Heading {
+			ord++
+		}
+	}
+	return ord
 }
 
 func nthHeadingBlock(doc *parser.Document, ord int) int {

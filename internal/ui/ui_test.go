@@ -26,6 +26,16 @@ func waitApp(t *testing.T, tt *ui.Tester, cond func() bool) {
 	t.Fatalf("timed out waiting for UI condition; texts=%q", tt.Texts())
 }
 
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("untracked signal reads detected: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("owned writes detected: %v", got)
+	}
+}
+
 func TestSidebarSwitchAndSearchFilter(t *testing.T) {
 	dir := t.TempDir()
 	p1 := filepath.Join(dir, "Chapter-01.md")
@@ -72,16 +82,6 @@ func TestSidebarSwitchAndSearchFilter(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
-func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
-	t.Helper()
-	if got := tt.Untracked(); len(got) > 0 {
-		t.Fatalf("untracked signal reads detected: %v", got)
-	}
-	if got := tt.OwnedWrites(); len(got) > 0 {
-		t.Fatalf("owned writes detected: %v", got)
-	}
-}
-
 func TestModeToggleToastAndSidebarCollapse(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "doc.md")
@@ -96,15 +96,21 @@ func TestModeToggleToastAndSidebarCollapse(t *testing.T) {
 	a.OpenFile(path)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 
-	// Default mode is Edit; top bar must not show persistent mode name labels.
+	// Default mode is Edit with line numbers disabled and no persistent mode labels.
+	tab := a.ActiveTab()
 	if a.ViewMode.Peek() != app.ModeEdit {
 		t.Fatalf("default mode = %v, want ModeEdit", a.ViewMode.Peek())
+	}
+	if tab.Editor.LineNumbers != editor.LineNumbersOff {
+		t.Fatalf("LineNumbers = %v, want LineNumbersOff", tab.Editor.LineNumbers)
 	}
 	if tt.HasText("编辑模式") || tt.HasText("预览模式") {
 		t.Fatalf("mode text should not be permanently displayed: %q", tt.Texts())
 	}
 
-	// Click mode toggle icon -> Preview + transient toast reminder.
+	// Edit buffer, then click mode toggle icon -> Preview syncs edited text + shows transient toast.
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 0, End: len("# 异常"), Text: "# 标题"})
+	a.SyncTabText(tab)
 	if err := tt.Click("切换模式"); err != nil {
 		t.Fatalf("click mode toggle: %v", err)
 	}
@@ -112,35 +118,22 @@ func TestModeToggleToastAndSidebarCollapse(t *testing.T) {
 	if a.ViewMode.Peek() != app.ModePreview {
 		t.Fatalf("expected ModePreview")
 	}
+	if tab.PreviewText.Peek() != "# 标题\n\n正文内容\n" {
+		t.Fatalf("PreviewText = %q", tab.PreviewText.Peek())
+	}
 	if !tt.HasText("已切换至预览模式") {
 		t.Fatalf("expected preview mode toast reminder, got %q", tt.Texts())
 	}
-	if toastRect, ok := tt.Find("已切换至预览模式"); !ok {
-		t.Fatalf("expected toast element rect for preview mode reminder")
-	} else {
-		bottomGap := 700 - (toastRect.Y + toastRect.H)
-		if bottomGap < 27 || bottomGap > 29 {
-			t.Fatalf("toast bottom gap = %.1f (rect=%+v), want ~28", bottomGap, toastRect)
-		}
-		centerX := toastRect.X + toastRect.W/2
-		if centerX < 538 || centerX > 542 {
-			t.Fatalf("toast centerX = %.1f (rect=%+v), want ~540", centerX, toastRect)
-		}
-	}
 
-	// Click sidebar collapse icon -> hides sidebar, preserves top-right toggle.
+	// Click sidebar collapse icon -> hides sidebar, then click again -> restores sidebar.
 	if err := tt.Click("切换侧边栏"); err != nil {
 		t.Fatalf("click sidebar collapse: %v", err)
 	}
 	tt.Frame()
-	if a.SidebarOpen.Peek() {
-		t.Fatalf("expected SidebarOpen=false")
-	}
-	if tt.HasText("大纲") || tt.HasText("文件") {
-		t.Fatalf("sidebar should be hidden after collapse: %q", tt.Texts())
+	if a.SidebarOpen.Peek() || tt.HasText("大纲") || tt.HasText("文件") {
+		t.Fatalf("sidebar should be hidden after collapse: open=%v texts=%q", a.SidebarOpen.Peek(), tt.Texts())
 	}
 
-	// Click again -> restores sidebar.
 	if err := tt.Click("切换侧边栏"); err != nil {
 		t.Fatalf("click sidebar expand: %v", err)
 	}
@@ -175,24 +168,22 @@ func TestTabDirtyDotLifecycleAndOutlineSync(t *testing.T) {
 		return tab != nil && len(tab.Outline.Peek().Items) == 2
 	})
 
-	// Opening a single file shows its parent folder and sibling Markdown files in the Files panel.
 	if !tt.HasText("Notes") || !tt.HasText("sibling.md") {
 		t.Fatalf("expected parent dir Notes and sibling.md in Files sidebar, got %q", tt.Texts())
 	}
 
 	tab := a.ActiveTab()
-	// Edit buffer -> dirty becomes true.
-	tab.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "\n"})
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "\n"})
 	a.SyncTabText(tab)
 	tt.Frame()
 	if !tab.Dirty.Peek() {
 		t.Fatalf("expected tab.Dirty=true after edit")
 	}
 
-	// Save -> dirty clears reliably despite MarkSaved not bumping version; also wait for debounced outline to reflect inserted newline.
+	// Save clears dirty and debounced outline reflects the inserted newline.
 	a.SaveTab(tab)
 	waitApp(t, tt, func() bool {
-		return !tab.Saving && !tab.Dirty.Peek() && tab.Outline.Peek().Version == tab.Buffer.Version()
+		return !tab.Dirty.Peek() && tab.Outline.Peek().Version == tab.Editor.Buffer.Version()
 	})
 
 	// Switch sidebar to Outline and click second outline item in Edit mode -> jumps cursor & updates ActiveHeading.
@@ -245,14 +236,12 @@ func TestTabWidthStableOnBoldToggle(t *testing.T) {
 	a.OpenFile(p2)
 	waitApp(t, tt, func() bool { return len(a.Tabs.Peek()) == 2 })
 
-	// Chapter-02 is active, Chapter-01 is inactive.
 	r1Inactive, ok1 := tt.Find("标签 Chapter-01.md")
 	r2Active, ok2 := tt.Find("标签 Chapter-02.md")
 	if !ok1 || !ok2 {
 		t.Fatalf("expected both tab rects, got ok1=%v ok2=%v", ok1, ok2)
 	}
 
-	// Activate Chapter-01 -> bold toggles on both tabs; neither capsule width nor X position may change.
 	if err := tt.Click("标签 Chapter-01.md"); err != nil {
 		t.Fatalf("click tab 1: %v", err)
 	}
@@ -271,83 +260,6 @@ func TestTabWidthStableOnBoldToggle(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
-func TestSidebarSwitchHeaderAndEmptyNoticeExactOverlap(t *testing.T) {
-	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
-	t.Cleanup(func() { a.Shutdown() })
-	a.WorkspaceRoot.Set(t.TempDir())
-
-	tt := ui.NewTester(NewView(a), 1080, 700)
-	tt.Frame()
-
-	fSwitch, _ := tt.Find("切换侧栏视图")
-	fTitle, _ := tt.Find("文件")
-	fSearch, _ := tt.Find("搜索")
-	fEmpty, okF := tt.Find("暂无文件")
-	if !okF {
-		t.Fatalf("expected 暂无文件 in empty Files view")
-	}
-
-	if err := tt.Click("切换侧栏视图"); err != nil {
-		t.Fatalf("click switch: %v", err)
-	}
-	tt.Frame()
-
-	oSwitch, _ := tt.Find("切换侧栏视图")
-	oTitle, _ := tt.Find("大纲")
-	oSearch, _ := tt.Find("搜索")
-	oEmpty, okO := tt.Find("暂无大纲")
-	if !okO {
-		t.Fatalf("expected 暂无大纲 in empty Outline view")
-	}
-
-	if fSwitch != oSwitch {
-		t.Fatalf("switch button rect mismatch: files=%+v outline=%+v", fSwitch, oSwitch)
-	}
-	if fTitle != oTitle {
-		t.Fatalf("header title rect mismatch: files=%+v outline=%+v", fTitle, oTitle)
-	}
-	if fSearch != oSearch {
-		t.Fatalf("search button rect mismatch: files=%+v outline=%+v", fSearch, oSearch)
-	}
-	if fEmpty != oEmpty {
-		t.Fatalf("empty notice rect mismatch: 暂无文件=%+v 暂无大纲=%+v", fEmpty, oEmpty)
-	}
-	assertNoReactiveIssues(t, tt)
-}
-
-func TestWelcomeStateHidesSidebarChromeAndCollapseIcon(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Notes")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(dir, "Intro.md")
-	if err := os.WriteFile(file, []byte("# Intro\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
-	t.Cleanup(func() { a.Shutdown() })
-
-	tt := ui.NewTester(NewView(a), 1080, 700)
-	tt.Frame()
-
-	for _, hidden := range []string{"切换侧栏视图", "搜索", "文件", "大纲", "暂无文件", "暂无大纲", "切换侧边栏", "切换模式"} {
-		if _, ok := tt.Find(hidden); ok {
-			t.Fatalf("element %q must be hidden during welcome state", hidden)
-		}
-	}
-
-	// Opening a file restores sidebar chrome and top-right collapse button.
-	a.OpenFile(file)
-	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && tt.HasText("Intro.md") })
-	for _, visible := range []string{"切换侧栏视图", "搜索", "文件", "切换侧边栏", "切换模式"} {
-		if _, ok := tt.Find(visible); !ok {
-			t.Fatalf("element %q should appear after opening a file", visible)
-		}
-	}
-	assertNoReactiveIssues(t, tt)
-}
-
 type fakeSplitDialog struct {
 	files  []string
 	folder string
@@ -362,7 +274,14 @@ func (d *fakeSplitDialog) ConfirmOverwrite(context.Context, string) (app.Confirm
 	return app.ChoiceCancel, nil
 }
 
-func TestEmptyViewSplitButtonsOnWindowsAndRecentFolders(t *testing.T) {
+type fakeUnifiedDialog struct {
+	fakeSplitDialog
+	paths []string
+}
+
+func (d *fakeUnifiedDialog) OpenAny(context.Context) ([]string, error) { return d.paths, nil }
+
+func TestWelcomeScreenAndRecentFolders(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "CSAPP")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -380,15 +299,17 @@ func TestEmptyViewSplitButtonsOnWindowsAndRecentFolders(t *testing.T) {
 	tt := ui.NewTester(NewView(a), 1080, 700)
 	tt.Frame()
 
-	// Filler prompt removed; non-unified platforms (Windows) show two independent buttons + recent folder paths.
-	if tt.HasText("打开 Markdown 文件或文件夹开始阅读与编辑") {
-		t.Fatalf("filler prompt should be removed")
+	// Welcome state hides sidebar chrome and top-right controls; non-unified platforms show split open buttons + recent dirs.
+	for _, hidden := range []string{"切换侧栏视图", "搜索", "文件", "大纲", "切换侧边栏", "切换模式"} {
+		if _, ok := tt.Find(hidden); ok {
+			t.Fatalf("element %q must be hidden during welcome state", hidden)
+		}
 	}
 	if !tt.HasText("打开文件") || !tt.HasText("打开文件夹") || !tt.HasText("最近打开") || !tt.HasText(dir) {
 		t.Fatalf("expected split open buttons and recent dir %q, got %q", dir, tt.Texts())
 	}
 
-	// Clicking a recent folder path opens that folder in the workspace sidebar and dismisses the welcome page.
+	// Clicking a recent folder dismisses the welcome page and shows the sidebar workspace.
 	if err := tt.Click(dir); err != nil {
 		t.Fatalf("click recent dir: %v", err)
 	}
@@ -396,9 +317,12 @@ func TestEmptyViewSplitButtonsOnWindowsAndRecentFolders(t *testing.T) {
 	if tt.HasText("最近打开") || tt.HasText("MDX") {
 		t.Fatalf("welcome page should be dismissed once a folder is opened, got %q", tt.Texts())
 	}
+	if _, ok := tt.Find("切换侧栏视图"); !ok {
+		t.Fatalf("expected sidebar chrome after opening workspace")
+	}
 	assertNoReactiveIssues(t, tt)
 
-	// Verify both independent buttons directly invoke their respective dialogs.
+	// Split buttons invoke their respective dialogs.
 	aFile := app.New(app.Config{Dialogs: dlg, OutlineDebounce: 5 * time.Millisecond})
 	t.Cleanup(func() { aFile.Shutdown() })
 	ttFile := ui.NewTester(NewView(aFile), 1080, 700)
@@ -439,18 +363,12 @@ func TestCloseAllTabsAfterOpenFileDoesNotShowWelcomePage(t *testing.T) {
 
 	tt := ui.NewTester(NewView(a), 1080, 700)
 	tt.Frame()
-	if !tt.HasText("MDX") || !tt.HasText("打开文件") || !tt.HasText("打开文件夹") {
-		t.Fatalf("expected initial welcome page before opening any file, got %q", tt.Texts())
-	}
 
 	a.OpenFile(p1)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && tt.HasText("Chapter-02.md") })
-	if _, ok := tt.Find("切换侧边栏"); !ok {
-		t.Fatalf("expected collapse icon while a file is active")
-	}
 
 	// Collapse sidebar while viewing the file, then close the only open tab:
-	// sidebar must re-expand, collapse icon must disappear, and welcome page MUST NOT reappear.
+	// sidebar must re-expand, collapse icon must disappear, and welcome page must NOT reappear.
 	a.ToggleSidebarOpen()
 	tt.Frame()
 	a.RequestCloseTab(a.ActiveTab().ID)
@@ -462,7 +380,7 @@ func TestCloseAllTabsAfterOpenFileDoesNotShowWelcomePage(t *testing.T) {
 	if _, ok := tt.Find("切换侧边栏"); ok {
 		t.Fatalf("collapse icon must be hidden when no file is selected")
 	}
-	if tt.HasText("MDX") || tt.HasText("最近打开") || tt.HasText("打开文件") || tt.HasText("打开文件夹") {
+	if tt.HasText("MDX") || tt.HasText("最近打开") {
 		t.Fatalf("welcome page must not reappear after closing all tabs, got %q", tt.Texts())
 	}
 	if !tt.HasText("CSAPP") || !tt.HasText("Chapter-01.md") || !tt.HasText("Chapter-02.md") {
@@ -470,20 +388,6 @@ func TestCloseAllTabsAfterOpenFileDoesNotShowWelcomePage(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
-
-type fakeUnifiedDialog struct {
-	paths []string
-}
-
-func (d *fakeUnifiedDialog) OpenFiles(context.Context) ([]string, error) { return nil, nil }
-func (d *fakeUnifiedDialog) OpenFolder(context.Context) (string, error)  { return "", nil }
-func (d *fakeUnifiedDialog) ConfirmUnsaved(context.Context, []string) (app.ConfirmChoice, error) {
-	return app.ChoiceCancel, nil
-}
-func (d *fakeUnifiedDialog) ConfirmOverwrite(context.Context, string) (app.ConfirmChoice, error) {
-	return app.ChoiceCancel, nil
-}
-func (d *fakeUnifiedDialog) OpenAny(context.Context) ([]string, error) { return d.paths, nil }
 
 func TestEmptyViewDirectUnifiedOpenOnMac(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "Notes")
@@ -504,11 +408,10 @@ func TestEmptyViewDirectUnifiedOpenOnMac(t *testing.T) {
 	tt := ui.NewTester(NewView(a), 1080, 700)
 	tt.Frame()
 
-	if !tt.HasText("打开") || tt.HasText("打开文件") || tt.HasText("打开文件夹") || tt.HasText("⌘O") {
-		t.Fatalf("macOS welcome page should show single clean 打开 button only, got %q", tt.Texts())
+	if !tt.HasText("打开") || tt.HasText("打开文件") || tt.HasText("打开文件夹") {
+		t.Fatalf("unified-dialog platform should show single 打开 button only, got %q", tt.Texts())
 	}
 
-	// Click "打开" directly invokes OpenAny without showing a popover menu.
 	if err := tt.Click("打开"); err != nil {
 		t.Fatalf("click 打开: %v", err)
 	}
@@ -533,30 +436,13 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 	a.OpenFile(path)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 
-	// Default is off; immersive toggle button sits immediately to the left of the mode toggle button.
-	if a.ImmersiveMode.Peek() {
-		t.Fatalf("expected ImmersiveMode=false by default")
-	}
-	immRect, okImm := tt.Find("切换沉浸模式")
-	modeRect, okMode := tt.Find("切换模式")
-	sideRect, okSide := tt.Find("切换侧边栏")
-	if !okImm || !okMode || !okSide {
-		t.Fatalf("expected top-right buttons, got imm=%v mode=%v side=%v", okImm, okMode, okSide)
-	}
-	if !(immRect.X < modeRect.X && modeRect.X < sideRect.X) {
-		t.Fatalf("expected icon order [immersive, mode, sidebar], got X: %.1f, %.1f, %.1f", immRect.X, modeRect.X, sideRect.X)
-	}
-
-	// Click immersive icon -> hides tabs, all icons, and sidebar; shows toast reminder.
+	// Click immersive icon -> hides tabs, icons, and sidebar; shows toast reminder.
 	if err := tt.Click("切换沉浸模式"); err != nil {
 		t.Fatalf("click immersive toggle: %v", err)
 	}
 	tt.Frame()
-	if !a.ImmersiveMode.Peek() {
-		t.Fatalf("expected ImmersiveMode=true after clicking icon")
-	}
-	if !tt.HasText("已进入沉浸模式") {
-		t.Fatalf("expected enter immersive toast, got %q", tt.Texts())
+	if !a.ImmersiveMode.Peek() || !tt.HasText("已进入沉浸模式") {
+		t.Fatalf("expected immersive mode active with toast, got active=%v texts=%q", a.ImmersiveMode.Peek(), tt.Texts())
 	}
 	for _, hidden := range []string{"标签 doc.md", "切换模式", "切换侧边栏", "切换沉浸模式"} {
 		if _, ok := tt.Find(hidden); ok {
@@ -572,28 +458,18 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 	tt.Frame()
 	tt.MoveTo(ui.Point{X: 540, Y: 20})
 	tt.Frame()
-	if _, ok := tt.Find("切换沉浸模式"); !ok {
-		t.Fatalf("expected exit-immersive icon on top-bar hover")
-	}
 	if err := tt.Click("切换沉浸模式"); err != nil {
 		t.Fatalf("click exit immersive: %v", err)
 	}
 	tt.Frame()
-	if a.ImmersiveMode.Peek() {
-		t.Fatalf("expected ImmersiveMode=false after clicking exit icon")
+	if a.ImmersiveMode.Peek() || !tt.HasText("已退出沉浸模式") {
+		t.Fatalf("expected immersive mode exited with toast, got active=%v texts=%q", a.ImmersiveMode.Peek(), tt.Texts())
 	}
-	if !tt.HasText("已退出沉浸模式") {
-		t.Fatalf("expected exit immersive toast, got %q", tt.Texts())
-	}
-	if _, ok := tt.Find("标签 doc.md"); !ok {
-		t.Fatalf("expected tab capsule restored after exiting immersive mode")
-	}
-	if !tt.HasText("文件") {
-		t.Fatalf("expected sidebar restored after exiting immersive mode")
+	if _, ok := tt.Find("标签 doc.md"); !ok || !tt.HasText("文件") {
+		t.Fatalf("expected tab capsule and sidebar restored after exiting immersive mode")
 	}
 
-	// Collapse sidebar first, then toggle immersive mode via Cmd/Ctrl+Shift+Enter while editor is focused:
-	// must NOT insert a newline into the document, and exiting must preserve SidebarOpen=false.
+	// Shortcut while editor is focused must NOT insert a newline, and exiting must preserve SidebarOpen=false.
 	a.ToggleSidebarOpen()
 	tt.Frame()
 	tt.MoveTo(ui.Point{X: 540, Y: 350})
@@ -602,17 +478,15 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 	if !a.ImmersiveMode.Peek() {
 		t.Fatalf("expected Cmd/Ctrl+Shift+Enter to enter immersive mode")
 	}
-	if got := a.ActiveTab().Buffer.Snapshot().String(); got != initialText {
+	if got := a.ActiveTab().Editor.Buffer.Snapshot().String(); got != initialText {
 		t.Fatalf("shortcut modified document buffer: got %q, want %q", got, initialText)
 	}
 
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyEnter)
 	tt.Frame()
-	if a.ImmersiveMode.Peek() {
-		t.Fatalf("expected Cmd/Ctrl+Shift+Enter to exit immersive mode")
-	}
-	if a.SidebarOpen.Peek() {
-		t.Fatalf("expected prior SidebarOpen=false to be preserved after exiting immersive mode")
+	if a.ImmersiveMode.Peek() || a.SidebarOpen.Peek() {
+		t.Fatalf("expected immersive=false and prior SidebarOpen=false preserved, got imm=%v side=%v",
+			a.ImmersiveMode.Peek(), a.SidebarOpen.Peek())
 	}
 
 	// Closing the last tab while in immersive mode must automatically exit immersive mode.

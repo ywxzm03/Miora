@@ -1,6 +1,6 @@
 //go:build darwin && !ios
 
-package main
+package platform
 
 import (
 	"context"
@@ -8,18 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
-
-	"mdx/internal/app"
 )
-
-type darwinDialogs struct {
-	*mygoDialogs
-}
-
-func newDialogService() (app.DialogService, *mygoDialogs) {
-	base := &mygoDialogs{}
-	return &darwinDialogs{mygoDialogs: base}, base
-}
 
 const (
 	nsModalResponseOK    = 1
@@ -100,10 +89,10 @@ func readPanelPaths(panel objc.ID) []string {
 }
 
 // OpenAny shows a native macOS NSOpenPanel that can select both Markdown files and folders.
-func (d *darwinDialogs) OpenAny(ctx context.Context) ([]string, error) {
-	win := d.window()
+func (d *Dialogs) OpenAny(ctx context.Context) ([]string, error) {
+	win := d.win.Load()
 	if win == nil {
-		return d.OpenFiles(ctx)
+		return nil, nil
 	}
 
 	ch := make(chan []string, 1)

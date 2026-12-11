@@ -7,13 +7,13 @@ import (
 	"mdx/internal/fileio"
 )
 
-// FileNode 表示文件树中的目录或文件节点（懒加载树节点）。
-type FileNode struct {
-	Path     string
-	Name     string
-	IsDir    bool
-	Loaded   bool
-	Children []*FileNode
+// fileNode 表示文件树中的目录或文件节点（懒加载树节点）。
+type fileNode struct {
+	path     string
+	name     string
+	isDir    bool
+	loaded   bool
+	children []*fileNode
 }
 
 // FileTreeRow 表示供文件树直接绘制的可见行（含祖先续线位图）。
@@ -30,23 +30,28 @@ type FileTreeRow struct {
 
 // Index 表示工作区目录树与后台搜索索引的内存状态。
 type Index struct {
-	RootPath  string
-	Root      *FileNode
-	Expanded  map[string]bool
-	FilesOnly bool
-	FlatFiles []fileio.DirEntry
-	Truncated bool
-	ScanGen   uint64
-	Options   fileio.ScanOptions
+	rootPath  string
+	root      *fileNode
+	expanded  map[string]bool
+	filesOnly bool
+	flatFiles []fileio.DirEntry
+	scanGen   uint64
+	options   fileio.ScanOptions
 }
 
-// NewIndex creates an empty workspace index in single-file mode.
+// NewIndex creates an empty workspace index.
 func NewIndex() *Index {
 	return &Index{
-		Expanded: make(map[string]bool),
-		Options:  fileio.DefaultScanOptions(),
+		expanded: make(map[string]bool),
+		options:  fileio.DefaultScanOptions(),
 	}
 }
+
+// RootPath returns the canonical root directory path, or empty string when no workspace is open.
+func (idx *Index) RootPath() string { return idx.rootPath }
+
+// FilesOnly reports whether the workspace is showing only immediate sibling Markdown files.
+func (idx *Index) FilesOnly() bool { return idx.filesOnly }
 
 // OpenRoot resets the workspace to rootDir, loads its first directory level, and expands the root.
 func (idx *Index) OpenRoot(rootDir string) error {
@@ -63,134 +68,97 @@ func (idx *Index) openRoot(rootDir string, filesOnly bool) error {
 	if err != nil {
 		return err
 	}
-	root := &FileNode{
-		Path:  canon,
-		Name:  filepath.Base(canon),
-		IsDir: true,
+	root := &fileNode{
+		path:  canon,
+		name:  filepath.Base(canon),
+		isDir: true,
 	}
-	idx.FilesOnly = filesOnly
-	if err := idx.loadNode(root); err != nil {
+	if err := idx.syncChildren(root, filesOnly); err != nil {
 		return err
 	}
-	idx.ScanGen++
-	idx.RootPath = canon
-	idx.Root = root
-	idx.Expanded = map[string]bool{canon: true}
-	idx.FlatFiles = nil
-	idx.Truncated = false
+	idx.scanGen++
+	idx.filesOnly = filesOnly
+	idx.rootPath = canon
+	idx.root = root
+	idx.expanded = map[string]bool{canon: true}
+	idx.flatFiles = nil
 	return nil
+}
+
+// NextScan advances the scan generation and returns the parameters for a background scan.
+func (idx *Index) NextScan() (gen uint64, rootPath string, opts fileio.ScanOptions) {
+	idx.scanGen++
+	return idx.scanGen, idx.rootPath, idx.options
 }
 
 // ApplyScan commits a completed background scan if its generation is still current.
 func (idx *Index) ApplyScan(gen uint64, res fileio.ScanResult) bool {
-	if gen != idx.ScanGen || res.RootPath != idx.RootPath {
+	if gen != idx.scanGen || res.RootPath != idx.rootPath {
 		return false
 	}
-	idx.FlatFiles = res.Entries
-	idx.Truncated = res.Truncated
+	idx.flatFiles = res.Entries
 	return true
 }
 
 // ToggleDir expands or collapses a directory node, lazily reading disk on first expansion.
 func (idx *Index) ToggleDir(dirPath string) error {
-	if idx.Root == nil {
+	if idx.root == nil {
 		return nil
 	}
-	node := findNode(idx.Root, dirPath)
-	if node == nil || !node.IsDir {
+	node := findNode(idx.root, dirPath)
+	if node == nil || !node.isDir {
 		return nil
 	}
-	if idx.Expanded[node.Path] {
-		delete(idx.Expanded, node.Path)
+	if idx.expanded[node.path] {
+		delete(idx.expanded, node.path)
 		return nil
 	}
-	if !node.Loaded {
-		if err := idx.loadNode(node); err != nil {
+	if !node.loaded {
+		if err := idx.syncChildren(node, idx.filesOnly); err != nil {
 			return err
 		}
 	}
-	idx.Expanded[node.Path] = true
+	idx.expanded[node.path] = true
 	return nil
 }
 
 // RefreshExpanded reloads every currently expanded directory in place.
 func (idx *Index) RefreshExpanded() error {
-	if idx.Root == nil {
+	if idx.root == nil || !idx.expanded[idx.root.path] {
 		return nil
 	}
-	var refresh func(n *FileNode) error
-	refresh = func(n *FileNode) error {
-		if !n.IsDir || !idx.Expanded[n.Path] {
-			return nil
-		}
-		prev := make(map[string]*FileNode, len(n.Children))
-		for _, c := range n.Children {
-			prev[c.Path] = c
-		}
-		entries, err := fileio.ReadDir(n.Path, idx.Options)
-		if err != nil {
-			if n == idx.Root {
-				return err
-			}
-			delete(idx.Expanded, n.Path)
-			return nil
-		}
-		children := make([]*FileNode, 0, len(entries))
-		for _, e := range entries {
-			if idx.FilesOnly && e.IsDir {
+	if err := idx.syncChildren(idx.root, idx.filesOnly); err != nil {
+		return err
+	}
+	var refreshSubdirs func(n *fileNode)
+	refreshSubdirs = func(n *fileNode) {
+		for _, c := range n.children {
+			if !c.isDir || !idx.expanded[c.path] {
 				continue
 			}
-			if existing, ok := prev[e.Path]; ok && existing.IsDir == e.IsDir {
-				children = append(children, existing)
-			} else {
-				children = append(children, &FileNode{
-					Path:   e.Path,
-					Name:   e.Name,
-					IsDir:  e.IsDir,
-					Loaded: !e.IsDir,
-				})
+			if err := idx.syncChildren(c, idx.filesOnly); err != nil {
+				delete(idx.expanded, c.path)
+				continue
 			}
+			refreshSubdirs(c)
 		}
-		n.Children = children
-		n.Loaded = true
-		for _, c := range n.Children {
-			if c.IsDir && idx.Expanded[c.Path] {
-				if err := refresh(c); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
 	}
-	return refresh(idx.Root)
+	refreshSubdirs(idx.root)
+	return nil
 }
 
-// VisibleRows returns the current visible file rows for either tree mode, search mode, or single-file mode.
-func (idx *Index) VisibleRows(query string, openTabs []fileio.DirEntry) []FileTreeRow {
+// VisibleRows returns the current visible file rows for either tree mode or search mode.
+func (idx *Index) VisibleRows(query string) []FileTreeRow {
+	if idx.root == nil {
+		return nil
+	}
 	q := strings.ToLower(strings.TrimSpace(query))
 
-	// Single-file mode: list currently open tabs without scanning any parent directory.
-	if idx.Root == nil {
-		rows := make([]FileTreeRow, 0, len(openTabs))
-		for i, tab := range openTabs {
-			if q != "" && !strings.Contains(strings.ToLower(tab.Name), q) {
-				continue
-			}
-			rows = append(rows, FileTreeRow{
-				Path:   tab.Path,
-				Name:   tab.Name,
-				Depth:  0,
-				IsLast: i == len(openTabs)-1,
-			})
-		}
-		return rows
-	}
-
-	// Workspace search mode: flat matches against bounded FlatFiles (covers collapsed subdirectories).
+	// Workspace search mode: flat matches against bounded flatFiles (covers collapsed subdirectories).
 	if q != "" {
-		source := idx.FlatFiles
+		source := idx.flatFiles
 		if len(source) == 0 {
-			source = collectLoadedFiles(idx.Root)
+			source = collectLoadedFiles(idx.root)
 		}
 		var rows []FileTreeRow
 		for _, f := range source {
@@ -210,66 +178,74 @@ func (idx *Index) VisibleRows(query string, openTabs []fileio.DirEntry) []FileTr
 	// At depth d, Guides has length max(d-1, 0): Guides[k] is true when ancestor rail k
 	// (connecting depth k+1 siblings) continues past this row.
 	var rows []FileTreeRow
-	var walk func(list []*FileNode, depth int, guides []bool)
-	walk = func(list []*FileNode, depth int, guides []bool) {
+	var walk func(list []*fileNode, depth int, guides []bool)
+	walk = func(list []*fileNode, depth int, guides []bool) {
 		for i, n := range list {
 			isLast := i == len(list)-1
-			expanded := n.IsDir && idx.Expanded[n.Path]
-			hasChildren := n.IsDir && (!n.Loaded || len(n.Children) > 0)
+			expanded := n.isDir && idx.expanded[n.path]
+			hasChildren := n.isDir && (!n.loaded || len(n.children) > 0)
 			var rowGuides []bool
 			if len(guides) > 0 {
 				rowGuides = append([]bool(nil), guides...)
 			}
 			rows = append(rows, FileTreeRow{
-				Path:        n.Path,
-				Name:        n.Name,
-				IsDir:       n.IsDir,
+				Path:        n.path,
+				Name:        n.name,
+				IsDir:       n.isDir,
 				HasChildren: hasChildren,
 				Expanded:    expanded,
 				Depth:       depth,
 				Guides:      rowGuides,
 				IsLast:      isLast,
 			})
-			if expanded && len(n.Children) > 0 {
+			if expanded && len(n.children) > 0 {
 				nextGuides := guides
 				if depth > 0 {
 					nextGuides = append(append([]bool(nil), guides...), !isLast)
 				}
-				walk(n.Children, depth+1, nextGuides)
+				walk(n.children, depth+1, nextGuides)
 			}
 		}
 	}
-	walk([]*FileNode{idx.Root}, 0, nil)
+	walk([]*fileNode{idx.root}, 0, nil)
 	return rows
 }
 
-func (idx *Index) loadNode(n *FileNode) error {
-	entries, err := fileio.ReadDir(n.Path, idx.Options)
+func (idx *Index) syncChildren(n *fileNode, filesOnly bool) error {
+	entries, err := fileio.ReadDir(n.path, idx.options)
 	if err != nil {
 		return err
 	}
-	children := make([]*FileNode, 0, len(entries))
+	prev := make(map[string]*fileNode, len(n.children))
+	for _, c := range n.children {
+		prev[c.path] = c
+	}
+	children := make([]*fileNode, 0, len(entries))
 	for _, e := range entries {
-		if idx.FilesOnly && e.IsDir {
+		if filesOnly && e.IsDir {
 			continue
 		}
-		children = append(children, &FileNode{
-			Path:   e.Path,
-			Name:   e.Name,
-			IsDir:  e.IsDir,
-			Loaded: !e.IsDir,
-		})
+		if existing, ok := prev[e.Path]; ok && existing.isDir == e.IsDir {
+			children = append(children, existing)
+		} else {
+			children = append(children, &fileNode{
+				path:   e.Path,
+				name:   e.Name,
+				isDir:  e.IsDir,
+				loaded: !e.IsDir,
+			})
+		}
 	}
-	n.Children = children
-	n.Loaded = true
+	n.children = children
+	n.loaded = true
 	return nil
 }
 
-func findNode(n *FileNode, path string) *FileNode {
-	if n.Path == path {
+func findNode(n *fileNode, path string) *fileNode {
+	if n.path == path {
 		return n
 	}
-	for _, c := range n.Children {
+	for _, c := range n.children {
 		if found := findNode(c, path); found != nil {
 			return found
 		}
@@ -277,18 +253,18 @@ func findNode(n *FileNode, path string) *FileNode {
 	return nil
 }
 
-func collectLoadedFiles(root *FileNode) []fileio.DirEntry {
+func collectLoadedFiles(root *fileNode) []fileio.DirEntry {
 	var out []fileio.DirEntry
-	var walk func(n *FileNode)
-	walk = func(n *FileNode) {
-		if !n.IsDir {
+	var walk func(n *fileNode)
+	walk = func(n *fileNode) {
+		if !n.isDir {
 			out = append(out, fileio.DirEntry{
-				Path: n.Path,
-				Name: n.Name,
+				Path: n.path,
+				Name: n.name,
 			})
 			return
 		}
-		for _, c := range n.Children {
+		for _, c := range n.children {
 			walk(c)
 		}
 	}

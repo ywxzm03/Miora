@@ -13,18 +13,11 @@ import (
 	mdxmd "mdx/internal/markdown"
 )
 
-// HeadingSentinel 记录预览模式下单个标题块的 0 高度坐标采样节点。
-type HeadingSentinel struct {
-	Ordinal int
-	El      ui.Element
-}
-
-// PreviewMount 保存单个标签在预览模式下的独立渲染上下文。
-type PreviewMount struct {
-	Opts      *markdown.Options
-	View      *markdown.ViewElement
-	Sentinels map[int]*HeadingSentinel
-	ScrollEl  ui.Element
+// previewMount 保存单个标签在预览模式下的独立渲染上下文。
+type previewMount struct {
+	view      *markdown.ViewElement
+	sentinels map[int]*ui.Element
+	scrollEl  ui.Element
 }
 
 func readerPaneView(a *app.App, vb *viewBridge) {
@@ -106,13 +99,21 @@ var editorBindings = []editor.Binding{
 	{Mods: ui.Cmd | ui.Shift, Key: ui.KeyEnter, Command: editor.NoCommand},
 }
 
+func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
+	ed.SoftWrap = true
+	ed.LineNumbers = editor.LineNumbersOff
+	ed.NoFolding = true
+	ed.NoIndentGuides = true
+	ed.NoActiveLine = true
+	ed.Theme = editorTheme(baseTheme)
+	ed.Font = editor.Font{Size: 14.5}
+	ed.LineHeight = 1.65
+	ed.Bindings = editorBindings
+}
+
 func editTabView(tab *app.Tab) {
 	c := ui.Current()
-	baseTheme := ui.Untrack(c.Theme)
-	tab.Editor.Theme = editorTheme(baseTheme)
-	tab.Editor.Font = editor.Font{Size: 14.5}
-	tab.Editor.LineHeight = 1.65
-	tab.Editor.Bindings = editorBindings
+	configureEditor(tab.Editor, ui.Untrack(c.Theme))
 
 	ui.Box().Style(
 		s.Width(s.Fill),
@@ -151,14 +152,14 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 		).Children(func() {
 			ui.Box().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {
 				ui.DynamicOn(tab.PreviewEpoch.Get, func(_ uint64) {
-					mount := &PreviewMount{
-						Sentinels: make(map[int]*HeadingSentinel),
-						ScrollEl:  scrollEl,
+					mount := &previewMount{
+						sentinels: make(map[int]*ui.Element),
+						scrollEl:  scrollEl,
 					}
 
 					// Per-tab independent Options: explicit GFM extensions, local standalone images only,
 					// zero-fork heading ordinal AnchorBlock and 0-height heading sentinels for scroll-spy.
-					mount.Opts = &markdown.Options{
+					opts := &markdown.Options{
 						Theme:      markdownTheme(),
 						Extensions: parser.GFM,
 						LoadImage:  markdown.FileImages(filepath.Dir(tab.Path)),
@@ -169,21 +170,20 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 							if d.Block(i).Kind != parser.Heading {
 								return false
 							}
-							ord := headingOrdinal(d, i)
-							var el ui.Element
-							ui.Box().Ref(&el).Role(ui.RoleNone).Style(s.Height(0))
-							cur := &HeadingSentinel{Ordinal: ord, El: el}
-							mount.Sentinels[ord] = cur
+							ord := mdxmd.HeadingOrdinal(d, i)
+							el := new(ui.Element)
+							ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
+							mount.sentinels[ord] = el
 							ui.OnCleanup(func() {
-								if mount.Sentinels[ord] == cur {
-									delete(mount.Sentinels, ord)
+								if mount.sentinels[ord] == el {
+									delete(mount.sentinels, ord)
 								}
 							})
 							return false
 						},
 					}
 
-					mount.View = markdown.View(tab.PreviewText, mount.Opts)
+					mount.view = markdown.View(tab.PreviewText, opts)
 					vb.mounts[tab.ID] = mount
 					ui.OnCleanup(func() {
 						if vb.mounts[tab.ID] == mount {
@@ -192,7 +192,7 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 					})
 
 					if ord := tab.ActiveHeading.Peek(); ord >= 0 {
-						mount.View.ScrollToAnchor(mdxmd.OutlineAnchor(ord))
+						mount.view.ScrollToAnchor(mdxmd.OutlineAnchor(ord))
 					}
 
 					// Watch committed scroll offset & content height changes to sync active outline heading.
@@ -214,28 +214,18 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 	})
 }
 
-func headingOrdinal(d *parser.Document, blockIdx int) int {
-	ord := 0
-	for j := 1; j < blockIdx; j++ {
-		if d.Block(j).Kind == parser.Heading {
-			ord++
-		}
-	}
-	return ord
-}
-
-func updatePreviewActiveHeading(tab *app.Tab, mount *PreviewMount) {
-	if mount == nil || !mount.ScrollEl.Valid() || len(mount.Sentinels) == 0 {
+func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount) {
+	if !mount.scrollEl.Valid() || len(mount.sentinels) == 0 {
 		return
 	}
-	topThreshold := mount.ScrollEl.Bounds().Y + 20
+	topThreshold := mount.scrollEl.Bounds().Y + 20
 	bestOrd := -1
 	bestY := float32(-1e9)
-	for ord, sent := range mount.Sentinels {
-		if sent == nil || !sent.El.Valid() {
+	for ord, sent := range mount.sentinels {
+		if !sent.Valid() {
 			continue
 		}
-		y := sent.El.Bounds().Y
+		y := sent.Bounds().Y
 		if y <= topThreshold && (bestOrd == -1 || y > bestY || (y == bestY && ord > bestOrd)) {
 			bestOrd = ord
 			bestY = y

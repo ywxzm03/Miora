@@ -19,7 +19,6 @@ var ErrBinaryFile = errors.New("file contains binary data")
 type FileStamp struct {
 	Size    int64
 	ModTime time.Time
-	Mode    fs.FileMode
 }
 
 // Same reports whether two stamps have matching size and modification time.
@@ -92,7 +91,6 @@ func StatFile(path string) (FileStamp, error) {
 	return FileStamp{
 		Size:    info.Size(),
 		ModTime: info.ModTime(),
-		Mode:    info.Mode().Perm(),
 	}, nil
 }
 
@@ -102,27 +100,31 @@ func ReadFile(path string) (ReadResult, error) {
 	if err != nil {
 		return ReadResult{}, err
 	}
-	info, err := os.Stat(canon)
+	f, err := os.Open(canon)
 	if err != nil {
 		return ReadResult{}, err
 	}
-	data, err := os.ReadFile(canon)
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return ReadResult{}, err
+	}
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return ReadResult{}, err
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
 		return ReadResult{}, ErrBinaryFile
 	}
-	perm := info.Mode().Perm()
 	return ReadResult{
 		CanonicalPath: canon,
 		Content:       data,
 		Stamp: FileStamp{
 			Size:    info.Size(),
 			ModTime: info.ModTime(),
-			Mode:    perm,
 		},
-		ReadOnly: perm&0o222 == 0,
+		ReadOnly: info.Mode().Perm()&0o222 == 0,
 	}, nil
 }
 
@@ -194,35 +196,9 @@ func ReadDir(dir string, opts ScanOptions) ([]DirEntry, error) {
 	}
 	out := make([]DirEntry, 0, len(entries))
 	for _, de := range entries {
-		name := de.Name()
-		if shouldSkipName(name, opts) {
-			continue
+		if entry, ok := classifyDirEntry(canonDir, de, opts); ok {
+			out = append(out, entry)
 		}
-		if de.Type()&fs.ModeSymlink != 0 {
-			// Skip directory symlinks to prevent traversal cycles; allow file symlinks matching Markdown extensions.
-			info, err := os.Stat(filepath.Join(canonDir, name))
-			if err != nil || info.IsDir() {
-				continue
-			}
-			if !hasMarkdownExt(name, opts.MarkdownExts) {
-				continue
-			}
-			out = append(out, DirEntry{
-				Path:  filepath.Join(canonDir, name),
-				Name:  name,
-				IsDir: false,
-			})
-			continue
-		}
-		isDir := de.IsDir()
-		if !isDir && !hasMarkdownExt(name, opts.MarkdownExts) {
-			continue
-		}
-		out = append(out, DirEntry{
-			Path:  filepath.Join(canonDir, name),
-			Name:  name,
-			IsDir: isDir,
-		})
 	}
 	sortDirEntries(out)
 	return out, nil
@@ -234,76 +210,46 @@ func ScanBounded(rootDir string, opts ScanOptions) (ScanResult, error) {
 	if err != nil {
 		return ScanResult{}, err
 	}
+	rootEntries, err := os.ReadDir(canonRoot)
+	if err != nil {
+		return ScanResult{}, err
+	}
+
 	res := ScanResult{RootPath: canonRoot}
 	var visited int
-	var walk func(dir string) error
-	walk = func(dir string) error {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			if dir == canonRoot {
-				return err
-			}
-			return nil
-		}
+	var walk func(dir string, entries []fs.DirEntry)
+	walk = func(dir string, entries []fs.DirEntry) {
 		var dirs []string
 		for _, de := range entries {
-			name := de.Name()
-			if shouldSkipName(name, opts) {
+			entry, ok := classifyDirEntry(dir, de, opts)
+			if !ok {
 				continue
 			}
-			full := filepath.Join(dir, name)
-			if de.Type()&fs.ModeSymlink != 0 {
-				info, err := os.Stat(full)
-				if err != nil || info.IsDir() {
-					continue
-				}
-				if !hasMarkdownExt(name, opts.MarkdownExts) {
-					continue
-				}
-				if opts.MaxEntries > 0 && visited >= opts.MaxEntries {
-					res.Truncated = true
-					return nil
-				}
-				visited++
-				res.Entries = append(res.Entries, DirEntry{
-					Path:  full,
-					Name:  name,
-					IsDir: false,
-				})
-				continue
-			}
-			if de.IsDir() {
-				dirs = append(dirs, full)
-				continue
-			}
-			if !hasMarkdownExt(name, opts.MarkdownExts) {
+			if entry.IsDir {
+				dirs = append(dirs, entry.Path)
 				continue
 			}
 			if opts.MaxEntries > 0 && visited >= opts.MaxEntries {
 				res.Truncated = true
-				return nil
+				return
 			}
 			visited++
-			res.Entries = append(res.Entries, DirEntry{
-				Path:  full,
-				Name:  name,
-				IsDir: false,
-			})
+			res.Entries = append(res.Entries, entry)
 		}
 		slices.Sort(dirs)
 		for _, sub := range dirs {
 			if res.Truncated {
-				return nil
+				return
 			}
-			if err := walk(sub); err != nil {
-				return err
+			subEntries, err := os.ReadDir(sub)
+			if err != nil {
+				continue
 			}
+			walk(sub, subEntries)
 		}
-		return nil
 	}
-	if err := walk(canonRoot); err != nil {
-		return ScanResult{}, err
-	}
+	walk(canonRoot, rootEntries)
+
 	slices.SortFunc(res.Entries, func(a, b DirEntry) int {
 		if c := strings.Compare(strings.ToLower(a.Path), strings.ToLower(b.Path)); c != 0 {
 			return c
@@ -311,6 +257,28 @@ func ScanBounded(rootDir string, opts ScanOptions) (ScanResult, error) {
 		return strings.Compare(a.Path, b.Path)
 	})
 	return res, nil
+}
+
+// classifyDirEntry filters hidden/ignored entries, skips directory symlinks to avoid cycles,
+// and keeps regular directories plus Markdown files (including file symlinks).
+func classifyDirEntry(dir string, de fs.DirEntry, opts ScanOptions) (DirEntry, bool) {
+	name := de.Name()
+	if shouldSkipName(name, opts) {
+		return DirEntry{}, false
+	}
+	full := filepath.Join(dir, name)
+	if de.Type()&fs.ModeSymlink != 0 {
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() || !hasMarkdownExt(name, opts.MarkdownExts) {
+			return DirEntry{}, false
+		}
+		return DirEntry{Path: full, Name: name, IsDir: false}, true
+	}
+	isDir := de.IsDir()
+	if !isDir && !hasMarkdownExt(name, opts.MarkdownExts) {
+		return DirEntry{}, false
+	}
+	return DirEntry{Path: full, Name: name, IsDir: isDir}, true
 }
 
 func shouldSkipName(name string, opts ScanOptions) bool {

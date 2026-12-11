@@ -11,42 +11,43 @@ import (
 )
 
 func (a *App) watchTabDir(filePath string) {
-	if a.Watcher == nil {
+	if a.watcher == nil {
 		return
 	}
 	dir := filepath.Dir(filePath)
-	a.DirWatchRef[dir]++
-	if a.DirWatchRef[dir] > 1 {
+	if a.dirWatchRef[dir] > 0 {
+		a.dirWatchRef[dir]++
 		return
 	}
-	h, err := a.Watcher.WatchDir(dir, func(ev WatchEvent) {
+	h, err := a.watcher.WatchDir(dir, func(ev WatchEvent) {
 		a.post(func() { a.handleDirWatchEvent(ev.DirPath) })
 	})
 	if err != nil {
 		slog.Warn("watch dir failed", "dir", dir, "err", err)
 		return
 	}
-	a.DirWatches[dir] = h
+	a.dirWatchRef[dir] = 1
+	a.dirWatches[dir] = h
 }
 
 func (a *App) unwatchTabDir(filePath string) {
 	dir := filepath.Dir(filePath)
-	n := a.DirWatchRef[dir]
+	n := a.dirWatchRef[dir]
 	if n <= 1 {
-		delete(a.DirWatchRef, dir)
-		if h, ok := a.DirWatches[dir]; ok {
+		delete(a.dirWatchRef, dir)
+		if h, ok := a.dirWatches[dir]; ok {
 			_ = h.Close()
-			delete(a.DirWatches, dir)
+			delete(a.dirWatches, dir)
 		}
 		return
 	}
-	a.DirWatchRef[dir] = n - 1
+	a.dirWatchRef[dir] = n - 1
 }
 
 func (a *App) handleDirWatchEvent(dir string) {
-	if a.Workspace.FilesOnly && dir == a.Workspace.RootPath {
-		if err := a.Workspace.RefreshExpanded(); err == nil {
-			a.rebuildFileRows()
+	if a.workspace.FilesOnly() && dir == a.workspace.RootPath() {
+		if err := a.workspace.RefreshExpanded(); err == nil {
+			a.RebuildFileRows()
 		}
 	}
 	type checkItem struct {
@@ -57,14 +58,14 @@ func (a *App) handleDirWatchEvent(dir string) {
 	}
 	var targets []checkItem
 	for _, tab := range a.Tabs.Peek() {
-		if filepath.Dir(tab.Path) != dir || tab.Saving {
+		if filepath.Dir(tab.Path) != dir || tab.saving {
 			continue
 		}
 		targets = append(targets, checkItem{
 			tabID:      tab.ID,
 			path:       tab.Path,
-			savedBytes: append([]byte(nil), tab.SavedBytes...),
-			textVer:    tab.Buffer.Version(),
+			savedBytes: append([]byte(nil), tab.savedBytes...),
+			textVer:    tab.Editor.Buffer.Version(),
 		})
 	}
 	if len(targets) == 0 {
@@ -78,7 +79,7 @@ func (a *App) handleDirWatchEvent(dir string) {
 				if errors.Is(err, os.ErrNotExist) {
 					a.post(func() {
 						tab := a.TabByID(item.tabID)
-						if tab == nil || tab.Saving {
+						if tab == nil || tab.saving {
 							return
 						}
 						tab.Conflict.Set(ConflictDeleted)
@@ -93,13 +94,13 @@ func (a *App) handleDirWatchEvent(dir string) {
 			}
 			a.post(func() {
 				tab := a.TabByID(item.tabID)
-				if tab == nil || tab.Saving {
+				if tab == nil || tab.saving {
 					return
 				}
-				if bytes.Equal(res.Content, tab.SavedBytes) {
+				if bytes.Equal(res.Content, tab.savedBytes) {
 					return
 				}
-				if !tab.Dirty.Peek() && tab.Buffer.Version() == item.textVer {
+				if !tab.Dirty.Peek() && tab.Editor.Buffer.Version() == item.textVer {
 					a.applyDiskReload(tab, res, "文件已从磁盘重载")
 					return
 				}

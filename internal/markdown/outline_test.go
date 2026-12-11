@@ -74,11 +74,12 @@ func TestAnchorBlockResolution(t *testing.T) {
 	doc := parser.New(parser.GFM)
 	doc.Set(src)
 
-	if got := ResolveAnchorBlock(doc, idx, OutlineAnchor(2)); got != idx.Items[2].BlockIndex {
-		t.Fatalf("ResolveAnchorBlock(mdx-h:2) = %d, want %d", got, idx.Items[2].BlockIndex)
+	gotOrd := ResolveAnchorBlock(doc, idx, OutlineAnchor(2))
+	if gotOrd < 0 || HeadingOrdinal(doc, gotOrd) != 2 {
+		t.Fatalf("ResolveAnchorBlock(mdx-h:2) = %d (ordinal %d), want ordinal 2", gotOrd, HeadingOrdinal(doc, gotOrd))
 	}
-	if got := ResolveAnchorBlock(doc, idx, "dup-1"); got != idx.Items[2].BlockIndex {
-		t.Fatalf("ResolveAnchorBlock(dup-1) = %d, want %d", got, idx.Items[2].BlockIndex)
+	if gotSlug := ResolveAnchorBlock(doc, idx, "dup-1"); gotSlug != gotOrd {
+		t.Fatalf("ResolveAnchorBlock(dup-1) = %d, want %d", gotSlug, gotOrd)
 	}
 	if got := ResolveAnchorBlock(doc, idx, "missing"); got != -1 {
 		t.Fatalf("ResolveAnchorBlock(missing) = %d, want -1", got)

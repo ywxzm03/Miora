@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-// Palette 定义贴合设计图的极简圆润配色与尺寸常量。
-type Palette struct {
+// palette 定义贴合设计图的极简圆润配色与尺寸常量。
+type palette struct {
 	SidebarBg         s.Color
 	EditorBg          s.Color
 	PillBg            s.Color
@@ -23,6 +23,14 @@ type Palette struct {
 	GuideLine         s.Color
 	DirtyDot          s.Color
 	BorderSubtle      s.Color
+	ButtonBorder      s.Color
+	ButtonBorderHover s.Color
+	RecentHoverBg     s.Color
+	RecentIcon        s.Color
+	RecentIconHover   s.Color
+	RecentTitle       s.Color
+	RecentTitleHover  s.Color
+	RecentPath        s.Color
 	ConflictBg        s.Color
 	ConflictBorder    s.Color
 	PillRadius        float32
@@ -30,7 +38,7 @@ type Palette struct {
 	TopBarMinHeight   float32
 }
 
-var lightPalette = Palette{
+var lightPalette = palette{
 	SidebarBg:         s.Hex("#F8F8FA"),
 	EditorBg:          s.Hex("#FFFFFF"),
 	PillBg:            s.Hex("#EAEAEF"),
@@ -45,6 +53,14 @@ var lightPalette = Palette{
 	GuideLine:         s.Hex("#C8C7CC"),
 	DirtyDot:          s.Hex("#3B82F6"),
 	BorderSubtle:      s.Hex("#EAEAEF"),
+	ButtonBorder:      s.Hex("#E2E2E8"),
+	ButtonBorderHover: s.Hex("#D4D4DC"),
+	RecentHoverBg:     s.Hex("#EDEDED"),
+	RecentIcon:        s.Hex("#B3B3B3"),
+	RecentIconHover:   s.Hex("#6B6B6B"),
+	RecentTitle:       s.Hex("#6B6B6B"),
+	RecentTitleHover:  s.Hex("#2E2E2E"),
+	RecentPath:        s.Hex("#9E9E9E"),
 	ConflictBg:        s.Hex("#FEF9E7"),
 	ConflictBorder:    s.Hex("#F3DF99"),
 	PillRadius:        999,
@@ -100,14 +116,7 @@ func editorTheme(base *ui.Theme) *editor.Theme {
 }
 
 func topBarHeight(bar ui.TitleBar) float32 {
-	h := lightPalette.TopBarMinHeight
-	if bar.Height > h {
-		h = bar.Height
-	}
-	if bar.Bottom > h {
-		h = bar.Bottom
-	}
-	return h
+	return max(lightPalette.TopBarMinHeight, bar.Height, bar.Bottom)
 }
 
 func iconButtonStyle() s.Attr {

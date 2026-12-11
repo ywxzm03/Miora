@@ -54,9 +54,7 @@ func fileRowView(a *app.App, row workspace.FileTreeRow, isActive *ui.Selector[st
 			el.Draw(draw)
 		}
 		el.Children(func() {
-			if row.Depth > 0 {
-				ui.Box().Style(s.Width(float32(row.Depth)*fileGuideSpec.indent), s.Height(1), s.NoShrink(true))
-			}
+			treeRowIndent(row.Depth, fileGuideSpec.indent)
 			ui.Row().Role(ui.RoleButton).Label(row.Name).Style(
 				s.Grow(1),
 				s.MinWidth(0),
@@ -115,41 +113,25 @@ func fileRowView(a *app.App, row workspace.FileTreeRow, isActive *ui.Selector[st
 		el.Draw(draw)
 	}
 	el.Children(func() {
-		if row.Depth > 0 {
-			ui.Box().Style(s.Width(float32(row.Depth)*fileGuideSpec.indent), s.Height(1), s.NoShrink(true))
-		}
+		treeRowIndent(row.Depth, fileGuideSpec.indent)
+		base := s.Of(
+			s.Grow(1),
+			s.MinWidth(0),
+			s.Height(34),
+			s.Padding(0, 14, 0, 11),
+			s.Gap(9),
+			s.Align(s.Center),
+			s.Radius(lightPalette.PillRadius),
+			s.Cursor(s.CursorPointer),
+		)
 		ui.Row().Role(ui.RoleButton).Label(row.Name).Style(s.Dynamic(func() s.Attr {
-			base := s.Of(
-				s.Grow(1),
-				s.MinWidth(0),
-				s.Height(34),
-				s.Padding(0, 14, 0, 11),
-				s.Gap(9),
-				s.Align(s.Center),
-				s.Radius(lightPalette.PillRadius),
-				s.Cursor(s.CursorPointer),
-			)
-			if isActive.Is(row.Path) {
-				return s.Of(base, s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary))
-			}
-			return s.Of(base, s.TextColor(lightPalette.TextSecondary), s.Hover(s.Background(lightPalette.HoverBg)))
+			return selectablePillStyle(isActive.Is(row.Path), base)
 		})).OnClick(func() {
 			a.OpenFile(row.Path)
 		}).Children(func() {
 			ui.Icon(iconDoc).Style(s.Width(16), s.Height(16), s.NoShrink(true))
 			ui.Text(row.Name).Style(s.Dynamic(func() s.Attr {
-				w := s.Weight(400)
-				if isActive.Is(row.Path) {
-					w = s.Weight(500)
-				}
-				return s.Of(
-					s.FontSize(14),
-					s.FontWeight(w),
-					s.SingleLine(true),
-					s.Ellipsis("..."),
-					s.Grow(1),
-					s.MinWidth(0),
-				)
+				return selectableRowTextStyle(isActive.Is(row.Path))
 			}))
 		})
 	})

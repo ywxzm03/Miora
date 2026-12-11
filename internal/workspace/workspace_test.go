@@ -41,18 +41,11 @@ func TestTreeGuideBitmask(t *testing.T) {
 		t.Fatalf("ToggleDir failed: %v", err)
 	}
 
-	rows := idx.VisibleRows("", nil)
-	// Expected visible order:
-	// 0: <root>   depth 0, guides=nil, isLast=true
-	// 1: ch1      depth 1, guides=nil, isLast=false
-	// 2: a.md     depth 2, guides=[true], isLast=false (rail 0 continues past ch1 to ch2/root.md)
-	// 3: b.md     depth 2, guides=[true], isLast=true
-	// 4: ch2      depth 1, guides=nil, isLast=false
-	// 5: root.md  depth 1, guides=nil, isLast=true
+	rows := idx.VisibleRows("")
 	if len(rows) != 6 {
 		t.Fatalf("len(rows) = %d, want 6: %+v", len(rows), rows)
 	}
-	wantNames := []string{filepath.Base(idx.RootPath), "ch1", "a.md", "b.md", "ch2", "root.md"}
+	wantNames := []string{filepath.Base(idx.RootPath()), "ch1", "a.md", "b.md", "ch2", "root.md"}
 	wantDepths := []int{0, 1, 2, 2, 1, 1}
 	wantLast := []bool{true, false, false, true, false, true}
 	wantGuides := [][]bool{
@@ -86,40 +79,23 @@ func TestSearchMatchesUnexpandedDirs(t *testing.T) {
 	if err := idx.OpenRoot(dir); err != nil {
 		t.Fatal(err)
 	}
-	scan, err := fileio.ScanBounded(idx.RootPath, fileio.DefaultScanOptions())
+	gen, rootPath, opts := idx.NextScan()
+	scan, err := fileio.ScanBounded(rootPath, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx.ApplyScan(idx.ScanGen, scan)
+	idx.ApplyScan(gen, scan)
 
 	// Subdirectory "nested" is still collapsed, yet search must find Chapter-08.md.
-	hits := idx.VisibleRows("chapter-08", nil)
+	hits := idx.VisibleRows("chapter-08")
 	if len(hits) != 1 || hits[0].Name != "Chapter-08.md" {
 		t.Fatalf("search hits = %+v, want [Chapter-08.md]", hits)
 	}
 
 	// Clearing search restores collapsed tree (root + nested).
-	restored := idx.VisibleRows("", nil)
+	restored := idx.VisibleRows("")
 	if len(restored) != 2 || restored[1].Name != "nested" || restored[1].Expanded {
 		t.Fatalf("restored rows = %+v", restored)
-	}
-}
-
-func TestSingleFileModeListsOpenTabs(t *testing.T) {
-	idx := NewIndex()
-	openFiles := []fileio.DirEntry{
-		{Path: "/tmp/a.md", Name: "a.md"},
-		{Path: "/tmp/b.md", Name: "b.md"},
-	}
-
-	rows := idx.VisibleRows("", openFiles)
-	if len(rows) != 2 || rows[0].Name != "a.md" || rows[1].Name != "b.md" {
-		t.Fatalf("single-file rows = %+v", rows)
-	}
-
-	filtered := idx.VisibleRows("B.MD", openFiles)
-	if len(filtered) != 1 || filtered[0].Name != "b.md" {
-		t.Fatalf("filtered single-file rows = %+v", filtered)
 	}
 }
 
@@ -143,7 +119,7 @@ func TestOpenFileParentShowsParentAndSiblingMarkdownOnly(t *testing.T) {
 		t.Fatalf("OpenFileParent failed: %v", err)
 	}
 
-	rows := idx.VisibleRows("", nil)
+	rows := idx.VisibleRows("")
 	if len(rows) != 3 {
 		t.Fatalf("len(rows) = %d, want 3 (parent dir + 2 sibling md): %+v", len(rows), rows)
 	}

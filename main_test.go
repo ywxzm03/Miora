@@ -6,10 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"mdx/internal/app"
-	mdxui "mdx/internal/ui"
 )
 
 func TestOpenArgPathsHandlesFolderAndFile(t *testing.T) {
@@ -19,21 +16,22 @@ func TestOpenArgPathsHandlesFolderAndFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	controller := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	posted := make(chan func(), 32)
+	controller := app.New(app.Config{
+		Post:            func(fn func()) { posted <- fn },
+		OutlineDebounce: 5 * time.Millisecond,
+	})
 	t.Cleanup(func() { controller.Shutdown() })
 
-	tt := ui.NewTester(mdxui.NewView(controller), 1000, 680)
 	openArgPaths(controller, []string{"--ignored-flag", dir, doc})
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		tt.Frame()
-		if controller.Workspace.RootPath != "" && controller.ActiveTab() != nil {
-			break
+	deadline := time.After(2 * time.Second)
+	for controller.WorkspaceRoot.Peek() == "" || controller.ActiveTab() == nil {
+		select {
+		case fn := <-posted:
+			fn()
+		case <-deadline:
+			t.Fatalf("expected folder and file opened, root=%q active=%v", controller.WorkspaceRoot.Peek(), controller.ActiveTab())
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if controller.Workspace.RootPath == "" || controller.ActiveTab() == nil {
-		t.Fatalf("expected folder and file opened, root=%q active=%v", controller.Workspace.RootPath, controller.ActiveTab())
 	}
 }

@@ -130,12 +130,12 @@ func welcomeActionButton(label string, onClick func()) {
 		s.Background(lightPalette.SidebarBg),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(s.Hex("#E2E2E8")),
+		s.BorderColor(lightPalette.ButtonBorder),
 		s.Cursor(s.CursorPointer),
 		s.NoShrink(true),
 		s.Hover(
 			s.Background(lightPalette.PillBg),
-			s.BorderColor(s.Hex("#D4D4DC")),
+			s.BorderColor(lightPalette.ButtonBorderHover),
 		),
 	).OnClick(onClick).Children(func() {
 		ui.Text(label).Style(
@@ -173,14 +173,14 @@ func welcomeOpenActions(a *app.App) {
 
 func recentDirRow(a *app.App, dir string) {
 	name := filepath.Base(dir)
-	if name == "" || name == "." || name == string(filepath.Separator) {
+	if name == "." || name == string(filepath.Separator) {
 		name = dir
 	}
 	hovered := ui.NewSignal(false)
 	ui.Row().Role(ui.RoleButton).Label(dir).Style(s.Dynamic(func() s.Attr {
 		bg := s.Transparent
 		if hovered.Get() {
-			bg = s.Hex("#EDEDED")
+			bg = lightPalette.RecentHoverBg
 		}
 		return s.Of(
 			s.Width(s.Fill),
@@ -197,9 +197,9 @@ func recentDirRow(a *app.App, dir string) {
 		a.OpenFolderPath(dir)
 	}).Children(func() {
 		ui.Icon(iconFolder).Style(s.Dynamic(func() s.Attr {
-			c := s.Hex("#B3B3B3")
+			c := lightPalette.RecentIcon
 			if hovered.Get() {
-				c = s.Hex("#6B6B6B")
+				c = lightPalette.RecentIconHover
 			}
 			return s.Of(
 				s.Width(17),
@@ -214,9 +214,9 @@ func recentDirRow(a *app.App, dir string) {
 			s.Gap(2),
 		).Children(func() {
 			ui.Text(name).Style(s.Dynamic(func() s.Attr {
-				c := s.Hex("#6B6B6B")
+				c := lightPalette.RecentTitle
 				if hovered.Get() {
-					c = s.Hex("#2E2E2E")
+					c = lightPalette.RecentTitleHover
 				}
 				return s.Of(
 					s.FontSize(13),
@@ -227,9 +227,9 @@ func recentDirRow(a *app.App, dir string) {
 				)
 			}))
 			ui.Text(dir).Style(s.Dynamic(func() s.Attr {
-				c := s.Hex("#9E9E9E")
+				c := lightPalette.RecentPath
 				if hovered.Get() {
-					c = s.Hex("#6B6B6B")
+					c = lightPalette.RecentIconHover
 				}
 				return s.Of(
 					s.FontSize(11.5),
@@ -240,9 +240,9 @@ func recentDirRow(a *app.App, dir string) {
 			}))
 		})
 		ui.Icon(iconChevronRight).Style(s.Dynamic(func() s.Attr {
-			c := s.Hex("#B3B3B3")
+			c := lightPalette.RecentIcon
 			if hovered.Get() {
-				c = s.Hex("#6B6B6B")
+				c = lightPalette.RecentIconHover
 			}
 			return s.Of(
 				s.Width(13),

@@ -96,3 +96,31 @@ func treeGuideDrawer(depth int, guides []bool, isLast, drawStub bool, spec guide
 		p.StrokePath(&path, spec.strokeWidth, lineColor)
 	}
 }
+
+func treeRowIndent(depth int, indent float32) {
+	if depth > 0 {
+		ui.Box().Style(s.Width(float32(depth)*indent), s.Height(1), s.NoShrink(true))
+	}
+}
+
+func selectablePillStyle(active bool, base s.Attr) s.Attr {
+	if active {
+		return s.Of(base, s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary))
+	}
+	return s.Of(base, s.TextColor(lightPalette.TextSecondary), s.Hover(s.Background(lightPalette.HoverBg)))
+}
+
+func selectableRowTextStyle(active bool) s.Attr {
+	w := s.Weight(400)
+	if active {
+		w = s.Weight(500)
+	}
+	return s.Of(
+		s.FontSize(14),
+		s.FontWeight(w),
+		s.SingleLine(true),
+		s.Ellipsis("..."),
+		s.Grow(1),
+		s.MinWidth(0),
+	)
+}

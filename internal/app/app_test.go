@@ -1,9 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,8 +31,7 @@ func (d *fakeDialogs) OpenFolder(context.Context) (string, error)  { return d.op
 func (d *fakeDialogs) ConfirmUnsaved(_ context.Context, titles []string) (ConfirmChoice, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	cp := append([]string(nil), titles...)
-	d.unsavedCalls = append(d.unsavedCalls, cp)
+	d.unsavedCalls = append(d.unsavedCalls, append([]string(nil), titles...))
 	return d.unsavedChoice, nil
 }
 func (d *fakeDialogs) ConfirmOverwrite(context.Context, string) (ConfirmChoice, error) {
@@ -99,7 +98,7 @@ type testHarness struct {
 	posted  chan func()
 }
 
-func newHarness(t *testing.T) *testHarness {
+func newHarness(t *testing.T, recent RecentStore) *testHarness {
 	t.Helper()
 	posted := make(chan func(), 128)
 	d := &fakeDialogs{}
@@ -107,6 +106,7 @@ func newHarness(t *testing.T) *testHarness {
 	a := New(Config{
 		Dialogs:         d,
 		Watcher:         w,
+		Recent:          recent,
 		Post:            func(fn func()) { posted <- fn },
 		OutlineDebounce: 5 * time.Millisecond,
 	})
@@ -137,7 +137,7 @@ func (h *testHarness) waitUntil(desc string, cond func() bool) {
 }
 
 func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, nil)
 	dir := filepath.Join(t.TempDir(), "CSAPP")
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 	})
 
 	if h.app.SidebarMode.Peek() != SidebarFiles {
-		t.Fatalf("single-file open should stay on SidebarFiles to show parent dir and sibling md files, got %v", h.app.SidebarMode.Peek())
+		t.Fatalf("single-file open should stay on SidebarFiles, got %v", h.app.SidebarMode.Peek())
 	}
 	rows := h.app.FileRows.Peek()
 	if len(rows) < 3 || !rows[0].IsDir || rows[0].Name != "CSAPP" {
@@ -181,7 +181,6 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 	}
 
 	h.app.OpenFile(link)
-	// Drain any posted callback if spawned; tab count must stay 1.
 	time.Sleep(20 * time.Millisecond)
 	for len(h.posted) > 0 {
 		(<-h.posted)()
@@ -195,7 +194,7 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 }
 
 func TestOpenFolderAndSearchFilter(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, nil)
 	dir := t.TempDir()
 	deep := filepath.Join(dir, "CSAPP", "Chapter-08.md")
 	if err := os.MkdirAll(filepath.Dir(deep), 0o755); err != nil {
@@ -206,18 +205,15 @@ func TestOpenFolderAndSearchFilter(t *testing.T) {
 	}
 
 	h.app.OpenFolderPath(dir)
-	h.waitUntil("background scan applied", func() bool {
-		return len(h.app.Workspace.FlatFiles) == 1
-	})
 	if h.app.SidebarMode.Peek() != SidebarFiles {
 		t.Fatalf("OpenFolder should switch to SidebarFiles")
 	}
 
 	h.app.SetSearchQuery("chapter-08")
-	rows := h.app.FileRows.Peek()
-	if len(rows) != 1 || rows[0].Name != "Chapter-08.md" {
-		t.Fatalf("filtered FileRows = %+v", rows)
-	}
+	h.waitUntil("background scan updates filtered FileRows", func() bool {
+		rows := h.app.FileRows.Peek()
+		return len(rows) == 1 && rows[0].Name == "Chapter-08.md"
+	})
 
 	h.app.ToggleSidebarMode()
 	if h.app.SidebarMode.Peek() != SidebarOutline || h.app.SearchQuery.Peek() != "" {
@@ -226,7 +222,7 @@ func TestOpenFolderAndSearchFilter(t *testing.T) {
 }
 
 func TestSaveAsyncRaceKeepsDirtyAndUndoClears(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, nil)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "doc.md")
 	if err := os.WriteFile(path, []byte("hello\r\n"), 0o644); err != nil {
@@ -235,39 +231,31 @@ func TestSaveAsyncRaceKeepsDirtyAndUndoClears(t *testing.T) {
 
 	started := make(chan struct{})
 	release := make(chan struct{})
-	h.app.SaveFunc = func(p string, snap editor.Snapshot, _ fileio.FileStamp) (fileio.FileStamp, error) {
+	h.app.saveFunc = func(p string, content []byte) (fileio.FileStamp, error) {
 		close(started)
 		<-release
-		r, w := io.Pipe()
-		go func() {
-			_, err := snap.WriteTo(w)
-			_ = w.CloseWithError(err)
-		}()
-		return fileio.SaveAtomic(p, r)
+		return fileio.SaveAtomic(p, bytes.NewReader(content))
 	}
 
 	h.app.OpenFile(path)
 	h.waitUntil("tab opened", func() bool { return h.app.ActiveTab() != nil })
 	tab := h.app.ActiveTab()
 
-	// First edit -> dirty becomes true.
-	tab.Buffer.Edit(editor.Edit{Start: 5, End: 5, Text: " world"})
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 5, End: 5, Text: " world"})
 	h.app.SyncTabText(tab)
 	if !tab.Dirty.Peek() {
 		t.Fatalf("expected Dirty=true after edit")
 	}
 
-	// Start async save and wait until save goroutine has captured the snapshot.
 	h.app.SaveTab(tab)
 	<-started
 
 	// Edit again while async save is in flight.
-	tab.Buffer.Edit(editor.Edit{Start: 11, End: 11, Text: "!"})
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 11, End: 11, Text: "!"})
 	h.app.SyncTabText(tab)
 
-	// Finish the first save.
 	close(release)
-	h.waitUntil("save finished", func() bool { return !tab.Saving })
+	h.waitUntil("save finished", func() bool { return !tab.saving })
 
 	// Because user typed "!" during save, Dirty MUST remain true.
 	if !tab.Dirty.Peek() {
@@ -275,7 +263,7 @@ func TestSaveAsyncRaceKeepsDirtyAndUndoClears(t *testing.T) {
 	}
 
 	// Undoing "!" returns buffer to exact saved bytes -> Dirty MUST clear.
-	tab.Buffer.Undo()
+	tab.Editor.Buffer.Undo()
 	h.app.SyncTabText(tab)
 	if tab.Dirty.Peek() {
 		t.Fatalf("expected Dirty=false after undoing back to written snapshot")
@@ -291,7 +279,7 @@ func TestSaveAsyncRaceKeepsDirtyAndUndoClears(t *testing.T) {
 }
 
 func TestSaveSerializesPendingSaves(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, nil)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "serial.md")
 	if err := os.WriteFile(path, []byte("v0\n"), 0o644); err != nil {
@@ -304,7 +292,7 @@ func TestSaveSerializesPendingSaves(t *testing.T) {
 	firstStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
 
-	h.app.SaveFunc = func(p string, snap editor.Snapshot, _ fileio.FileStamp) (fileio.FileStamp, error) {
+	h.app.saveFunc = func(p string, content []byte) (fileio.FileStamp, error) {
 		cur := active.Add(1)
 		defer active.Add(-1)
 		for {
@@ -313,37 +301,31 @@ func TestSaveSerializesPendingSaves(t *testing.T) {
 				break
 			}
 		}
-		n := calls.Add(1)
-		if n == 1 {
+		if calls.Add(1) == 1 {
 			close(firstStarted)
 			<-releaseFirst
 		}
-		r, w := io.Pipe()
-		go func() {
-			_, err := snap.WriteTo(w)
-			_ = w.CloseWithError(err)
-		}()
-		return fileio.SaveAtomic(p, r)
+		return fileio.SaveAtomic(p, bytes.NewReader(content))
 	}
 
 	h.app.OpenFile(path)
 	h.waitUntil("open", func() bool { return h.app.ActiveTab() != nil })
 	tab := h.app.ActiveTab()
 
-	tab.Buffer.Edit(editor.Edit{Start: 0, End: 2, Text: "v1"})
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 2, Text: "v1"})
 	h.app.SyncTabText(tab)
 	h.app.SaveTab(tab)
 	<-firstStarted
 
-	tab.Buffer.Edit(editor.Edit{Start: 0, End: 2, Text: "v2"})
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 2, Text: "v2"})
 	h.app.SyncTabText(tab)
 	h.app.SaveTab(tab)
-	if !tab.PendingSave {
-		t.Fatalf("expected PendingSave=true while first save is active")
+	if !tab.pendingSave {
+		t.Fatalf("expected pendingSave=true while first save is active")
 	}
 
 	close(releaseFirst)
-	h.waitUntil("both saves done", func() bool { return calls.Load() == 2 && !tab.Saving && !tab.Dirty.Peek() })
+	h.waitUntil("both saves done", func() bool { return calls.Load() == 2 && !tab.saving && !tab.Dirty.Peek() })
 
 	if maxConcurrent.Load() != 1 {
 		t.Fatalf("max concurrent saves = %d, want 1", maxConcurrent.Load())
@@ -355,7 +337,7 @@ func TestSaveSerializesPendingSaves(t *testing.T) {
 }
 
 func TestExternalModifyCleanReloadAndDirtyConflict(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, nil)
 	dir := t.TempDir()
 	cleanPath := filepath.Join(dir, "clean.md")
 	dirtyPath := filepath.Join(dir, "dirty.md")
@@ -373,7 +355,7 @@ func TestExternalModifyCleanReloadAndDirtyConflict(t *testing.T) {
 
 	cleanTab := h.app.Tabs.Peek()[0]
 	dirtyTab := h.app.Tabs.Peek()[1]
-	dirtyTab.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "unsaved "})
+	dirtyTab.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "unsaved "})
 	h.app.SyncTabText(dirtyTab)
 
 	// Modify both files externally on disk.
@@ -388,14 +370,14 @@ func TestExternalModifyCleanReloadAndDirtyConflict(t *testing.T) {
 	h.watcher.emit(watchDir)
 
 	h.waitUntil("clean reloaded & dirty conflicted", func() bool {
-		return cleanTab.Buffer.String() == "# Reloaded\n" && dirtyTab.Conflict.Peek() == ConflictChanged
+		return cleanTab.Editor.Buffer.String() == "# Reloaded\n" && dirtyTab.Conflict.Peek() == ConflictChanged
 	})
 
 	if cleanTab.Dirty.Peek() {
 		t.Fatalf("clean reloaded tab must not be dirty")
 	}
-	if dirtyTab.Buffer.String() != "unsaved # Mine\n" {
-		t.Fatalf("dirty tab memory content overwritten: %q", dirtyTab.Buffer.String())
+	if dirtyTab.Editor.Buffer.String() != "unsaved # Mine\n" {
+		t.Fatalf("dirty tab memory content overwritten: %q", dirtyTab.Editor.Buffer.String())
 	}
 
 	// Delete clean file on disk -> ConflictDeleted and Dirty=true.
@@ -409,7 +391,7 @@ func TestExternalModifyCleanReloadAndDirtyConflict(t *testing.T) {
 }
 
 func TestCloseDirtyTabCancelSaveDiscard(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, nil)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "close.md")
 	if err := os.WriteFile(path, []byte("base\n"), 0o644); err != nil {
@@ -421,7 +403,7 @@ func TestCloseDirtyTabCancelSaveDiscard(t *testing.T) {
 	tab := h.app.ActiveTab()
 	watchDir := filepath.Dir(tab.Path)
 
-	tab.Buffer.Edit(editor.Edit{Start: 4, End: 4, Text: " edited"})
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 4, End: 4, Text: " edited"})
 	h.app.SyncTabText(tab)
 
 	// 1) Cancel keeps tab open.
@@ -438,17 +420,17 @@ func TestCloseDirtyTabCancelSaveDiscard(t *testing.T) {
 
 	// 2) Save choice with failing write keeps tab open.
 	h.dialogs.setUnsavedChoice(ChoiceSave)
-	h.app.SaveFunc = func(string, editor.Snapshot, fileio.FileStamp) (fileio.FileStamp, error) {
+	h.app.saveFunc = func(string, []byte) (fileio.FileStamp, error) {
 		return fileio.FileStamp{}, errors.New("disk full")
 	}
 	h.app.RequestCloseTab(tab.ID)
-	h.waitUntil("failed save toast", func() bool { return h.dialogs.unsavedCallCount() == 2 && !tab.Saving && h.app.StatusSeq.Peek() > 0 })
+	h.waitUntil("failed save toast", func() bool { return h.dialogs.unsavedCallCount() == 2 && !tab.saving && h.app.StatusSeq.Peek() > 0 })
 	if len(h.app.Tabs.Peek()) != 1 {
 		t.Fatalf("failed save must not close tab")
 	}
 
 	// 3) Save choice succeeding writes file, closes tab, and releases watch handle.
-	h.app.SaveFunc = nil
+	h.app.saveFunc = nil
 	h.app.RequestCloseTab(tab.ID)
 	h.waitUntil("tab closed after save", func() bool { return len(h.app.Tabs.Peek()) == 0 })
 
@@ -464,7 +446,7 @@ func TestCloseDirtyTabCancelSaveDiscard(t *testing.T) {
 	h.app.OpenFile(path)
 	h.waitUntil("reopened", func() bool { return h.app.ActiveTab() != nil })
 	tab2 := h.app.ActiveTab()
-	tab2.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "discard me "})
+	tab2.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "discard me "})
 	h.app.SyncTabText(tab2)
 
 	h.dialogs.setUnsavedChoice(ChoiceDiscard)
@@ -474,46 +456,6 @@ func TestCloseDirtyTabCancelSaveDiscard(t *testing.T) {
 	got2, _ := os.ReadFile(path)
 	if string(got2) != "base edited\n" {
 		t.Fatalf("discard should not modify disk, got %q", string(got2))
-	}
-}
-
-func TestModeToggleAndSidebarCollapse(t *testing.T) {
-	h := newHarness(t)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "view.md")
-	if err := os.WriteFile(path, []byte("# Title\n\nBody\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	h.app.OpenFile(path)
-	h.waitUntil("opened", func() bool { return h.app.ActiveTab() != nil })
-	tab := h.app.ActiveTab()
-
-	if h.app.ViewMode.Peek() != ModeEdit {
-		t.Fatalf("default ViewMode = %v, want ModeEdit", h.app.ViewMode.Peek())
-	}
-
-	tab.Buffer.Edit(editor.Edit{Start: 0, End: 7, Text: "# Hello"})
-	h.app.SyncTabText(tab)
-
-	h.app.ToggleViewMode()
-	if h.app.ViewMode.Peek() != ModePreview {
-		t.Fatalf("ViewMode = %v, want ModePreview", h.app.ViewMode.Peek())
-	}
-	if tab.PreviewText.Peek() != "# Hello\n\nBody\n" {
-		t.Fatalf("PreviewText = %q", tab.PreviewText.Peek())
-	}
-	if h.app.StatusMessage.Peek() == "" {
-		t.Fatalf("expected status reminder message on mode toggle")
-	}
-
-	h.app.ToggleSidebarOpen()
-	if h.app.SidebarOpen.Peek() {
-		t.Fatalf("expected SidebarOpen=false")
-	}
-	h.app.ToggleSidebarOpen()
-	if !h.app.SidebarOpen.Peek() {
-		t.Fatalf("expected SidebarOpen=true")
 	}
 }
 
@@ -552,39 +494,24 @@ func TestRecentDirsRecordsFolderAndFileParent(t *testing.T) {
 	canonA, _ := fileio.CanonicalPath(dirA)
 	canonB, _ := fileio.CanonicalPath(dirB)
 
-	store := &memRecentStore{}
-	posted := make(chan func(), 64)
-	a := New(Config{
-		Recent:          store,
-		Post:            func(fn func()) { posted <- fn },
-		OutlineDebounce: 5 * time.Millisecond,
-	})
-	t.Cleanup(func() { a.Shutdown() })
+	h := newHarness(t, &memRecentStore{})
 
 	// Opening a file must record its parent directory (dirA), never the file path.
-	a.OpenFile(fileA)
-	deadline := time.After(2 * time.Second)
-	for len(a.Tabs.Peek()) == 0 {
-		select {
-		case fn := <-posted:
-			fn()
-		case <-deadline:
-			t.Fatal("timeout waiting for OpenFile")
-		}
-	}
-	got := a.RecentDirs.Peek()
+	h.app.OpenFile(fileA)
+	h.waitUntil("open file", func() bool { return len(h.app.Tabs.Peek()) == 1 })
+	got := h.app.RecentDirs.Peek()
 	if len(got) != 1 || got[0] != canonA {
 		t.Fatalf("RecentDirs after OpenFile = %v, want [%s]", got, canonA)
 	}
 
 	// Opening folder B puts B first and keeps A second; reopening A moves A back to front.
-	a.OpenFolderPath(dirB)
-	got = a.RecentDirs.Peek()
+	h.app.OpenFolderPath(dirB)
+	got = h.app.RecentDirs.Peek()
 	if len(got) != 2 || got[0] != canonB || got[1] != canonA {
 		t.Fatalf("RecentDirs after OpenFolder B = %v, want [%s %s]", got, canonB, canonA)
 	}
-	a.OpenFolderPath(dirA)
-	got = a.RecentDirs.Peek()
+	h.app.OpenFolderPath(dirA)
+	got = h.app.RecentDirs.Peek()
 	if len(got) != 2 || got[0] != canonA || got[1] != canonB {
 		t.Fatalf("RecentDirs after reopen A = %v, want [%s %s]", got, canonA, canonB)
 	}
@@ -598,15 +525,14 @@ func TestRecentDirsRecordsFolderAndFileParent(t *testing.T) {
 		}
 		canon, _ := fileio.CanonicalPath(d)
 		extra[i] = canon
-		a.OpenFolderPath(d)
+		h.app.OpenFolderPath(d)
 	}
-	got = a.RecentDirs.Peek()
+	got = h.app.RecentDirs.Peek()
 	if len(got) != 5 {
 		t.Fatalf("RecentDirs len = %d, want 5 (%v)", len(got), got)
 	}
 	for i := range 5 {
-		want := extra[4-i]
-		if got[i] != want {
+		if want := extra[4-i]; got[i] != want {
 			t.Fatalf("RecentDirs[%d] = %q, want %q", i, got[i], want)
 		}
 	}

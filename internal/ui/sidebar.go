@@ -10,13 +10,6 @@ import (
 func sidebarView(a *app.App, vb *viewBridge) {
 	bar := ui.Current().TitleBar()
 
-	// Sync filtered file rows whenever SearchQuery changes via TextInput.
-	ui.Watch(a.SearchQuery.Get, func(q, prev string) {
-		if q != prev {
-			a.SetSearchQuery(q)
-		}
-	})
-
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
@@ -100,6 +93,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 				ui.TextInput(a.SearchQuery).
 					Placeholder("搜索...").
 					Label("侧栏搜索").
+					OnChange(a.RebuildFileRows).
 					Style(
 						s.Width(s.Fill),
 						s.Radius(lightPalette.CardRadius),

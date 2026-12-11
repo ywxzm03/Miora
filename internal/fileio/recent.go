@@ -58,10 +58,7 @@ func (s *RecentFileStore) Save(dirs []string) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(recentPayload{Dirs: dirs}, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = SaveAtomic(s.path, bytes.NewReader(data))
+	data, _ := json.MarshalIndent(recentPayload{Dirs: dirs}, "", "  ")
+	_, err := SaveAtomic(s.path, bytes.NewReader(data))
 	return err
 }
