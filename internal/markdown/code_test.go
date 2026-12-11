@@ -36,3 +36,78 @@ func TestNormalizeCodeLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceCodeFenceLanguage(t *testing.T) {
+	cases := []struct {
+		name    string
+		src     string
+		line    int
+		newLang string
+		want    string
+		wantOK  bool
+	}{
+		{
+			name:    "replace existing backtick language",
+			src:     "# Title\n\n```go\nfmt.Println()\n```\n",
+			line:    3,
+			newLang: "rust",
+			want:    "# Title\n\n```rust\nfmt.Println()\n```\n",
+			wantOK:  true,
+		},
+		{
+			name:    "add language to unlabeled fence",
+			src:     "```\nSELECT 1;\n```\n",
+			line:    1,
+			newLang: "sql",
+			want:    "```sql\nSELECT 1;\n```\n",
+			wantOK:  true,
+		},
+		{
+			name:    "clear language to plain text",
+			src:     "```java\nclass A {}\n```\n",
+			line:    1,
+			newLang: "",
+			want:    "```\nclass A {}\n```\n",
+			wantOK:  true,
+		},
+		{
+			name:    "preserve trailing metadata and CRLF",
+			src:     "```go title=\"main.go\"\r\npackage main\r\n```\r\n",
+			line:    1,
+			newLang: "java",
+			want:    "```java title=\"main.go\"\r\npackage main\r\n```\r\n",
+			wantOK:  true,
+		},
+		{
+			name:    "preserve tilde fence inside blockquote and list",
+			src:     "> - ~~~python\n>   print(1)\n>   ~~~\n",
+			line:    1,
+			newLang: "go",
+			want:    "> - ~~~go\n>   print(1)\n>   ~~~\n",
+			wantOK:  true,
+		},
+		{
+			name:    "indented code block returns false",
+			src:     "    plain indented code\n",
+			line:    1,
+			newLang: "go",
+			wantOK:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			start, end, repl, ok := ReplaceCodeFenceLanguage(tc.src, tc.line, tc.newLang)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			if !ok {
+				return
+			}
+			got := tc.src[:start] + repl + tc.src[end:]
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

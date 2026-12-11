@@ -39,7 +39,7 @@ func readerPaneView(a *app.App, vb *viewBridge) {
 				conflictBannerView(a, tab)
 				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 					ui.Show(func() bool { return a.ViewMode.Get() == app.ModePreview }, func() {
-						previewTabView(tab, vb)
+						previewTabView(a, tab, vb)
 					}, func() {
 						editTabView(tab)
 					})
@@ -135,7 +135,7 @@ func editTabView(tab *app.Tab) {
 	})
 }
 
-func previewTabView(tab *app.Tab, vb *viewBridge) {
+func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 	var scrollEl ui.Element
 
 	ui.ScrollView().
@@ -182,7 +182,9 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 							return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
 						},
 						CodeBlock: func(b *markdown.CodeBlockView) {
-							codeBlockView(b, th)
+							codeBlockView(b, th, func(sourceLine int, newLang string) bool {
+								return a.SetCodeBlockLanguage(tab, sourceLine, newLang)
+							})
 						},
 						Block: func(d *parser.Document, i int) bool {
 							switch d.Block(i).Kind {

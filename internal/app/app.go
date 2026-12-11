@@ -452,6 +452,25 @@ func (a *App) SyncTabText(tab *Tab) {
 	a.syncCursorHeading(tab)
 }
 
+// SetCodeBlockLanguage updates the opening fence language of the code block at 1-based sourceLine,
+// marking the tab dirty and syncing preview text immediately. Returns false for unfenced indented blocks.
+func (a *App) SetCodeBlockLanguage(tab *Tab, sourceLine int, newLang string) bool {
+	if tab == nil {
+		return false
+	}
+	src := tab.Editor.Buffer.Snapshot().String()
+	start, end, repl, ok := markdown.ReplaceCodeFenceLanguage(src, sourceLine, newLang)
+	if !ok {
+		return false
+	}
+	if src[start:end] == repl {
+		return true
+	}
+	tab.Editor.Buffer.Edit(editor.Edit{Start: start, End: end, Text: repl})
+	a.SyncTabText(tab)
+	return true
+}
+
 func (a *App) syncCursorHeading(tab *Tab) {
 	if a.ViewMode.Peek() != ModeEdit {
 		return

@@ -526,19 +526,26 @@ func TestCodeBlockHighlightCopyAndDarkOSContrast(t *testing.T) {
 	a.ToggleViewMode()
 	tt.Frame()
 
-	// Normalized language label strips "language-" prefix and renders Chinese copy action.
-	if !tt.HasText("python") || tt.HasText("language-python") {
-		t.Fatalf("expected normalized language label 'python', got texts=%q", tt.Texts())
-	}
-	if !tt.HasText("复制") {
-		t.Fatalf("expected Chinese copy button, got texts=%q", tt.Texts())
+	// Normalized language label strips "language-" prefix; unlabeled block shows "纯文本".
+	if !tt.HasText("python") || tt.HasText("language-python") || !tt.HasText("纯文本") {
+		t.Fatalf("expected normalized language labels, got texts=%q", tt.Texts())
 	}
 
-	// Verify dark ink pixels exist inside the unlabeled code block even under OS Dark Mode.
+	// Copy icon must be hidden by default AND when hovering the code body (only top-right corner reveals it).
+	if _, ok := tt.Find("复制代码"); ok {
+		t.Fatalf("copy icon should be hidden before hovering top-right corner")
+	}
 	r, ok := tt.Find("plain text block")
 	if !ok {
 		t.Fatalf("plain code block text not found in %q", tt.Texts())
 	}
+	tt.MoveTo(ui.Point{X: r.X + 10, Y: r.Y + 4})
+	tt.Frame()
+	if _, ok := tt.Find("复制代码"); ok {
+		t.Fatalf("copy icon should stay hidden when hovering code body")
+	}
+
+	// Verify dark ink pixels exist inside the unlabeled code block even under OS Dark Mode.
 	img := tt.Image()
 	darkPixels := 0
 	x0, y0 := max(0, int(r.X)), max(0, int(r.Y))
@@ -555,7 +562,16 @@ func TestCodeBlockHighlightCopyAndDarkOSContrast(t *testing.T) {
 		t.Fatalf("expected dark readable code text under OS dark mode, got only %d dark pixels in %+v", darkPixels, r)
 	}
 
-	// Click copy button on the first code block -> copies code and shows "已复制".
+	// Hover top-right corner of the first code block -> copy icon appears and copies code on click.
+	corner, ok := tt.Find("代码块右上角")
+	if !ok {
+		t.Fatalf("top-right hover zone not found")
+	}
+	tt.MoveTo(ui.Point{X: corner.X + corner.W/2, Y: corner.Y + corner.H/2})
+	tt.Frame()
+	if _, ok := tt.Find("复制代码"); !ok {
+		t.Fatalf("expected copy icon visible when hovering top-right corner")
+	}
 	if err := tt.Click("复制代码"); err != nil {
 		t.Fatalf("click copy code: %v", err)
 	}
@@ -563,8 +579,27 @@ func TestCodeBlockHighlightCopyAndDarkOSContrast(t *testing.T) {
 	if got := tt.Clipboard(); got != "def fib(n: int) -> int:\n    return n\n" {
 		t.Fatalf("clipboard = %q", got)
 	}
-	if !tt.HasText("已复制") {
-		t.Fatalf("expected 已复制 state after click, got %q", tt.Texts())
+
+	// Switch language of the first code block from python -> rust directly in Preview mode.
+	if err := tt.Click("切换代码块语言"); err != nil {
+		t.Fatalf("click language selector: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("选择语言 rust"); err != nil {
+		t.Fatalf("select rust language: %v", err)
+	}
+	tt.Frame()
+
+	tab := a.ActiveTab()
+	wantSrc := "```rust\ndef fib(n: int) -> int:\n    return n\n```\n\n```\nplain text block\n```\n"
+	if got := tab.Editor.Buffer.Snapshot().String(); got != wantSrc {
+		t.Fatalf("source after language switch = %q, want %q", got, wantSrc)
+	}
+	if !tab.Dirty.Peek() {
+		t.Fatalf("expected tab.Dirty=true after switching code block language")
+	}
+	if !tt.HasText("rust") {
+		t.Fatalf("expected updated language label 'rust' in preview, got texts=%q", tt.Texts())
 	}
 	assertNoReactiveIssues(t, tt)
 }

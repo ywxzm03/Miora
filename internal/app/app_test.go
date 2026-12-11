@@ -545,3 +545,40 @@ func TestRecentDirsRecordsFolderAndFileParent(t *testing.T) {
 		t.Fatalf("startup RecentDirs len = %d, want 5 (%v)", len(got2), got2)
 	}
 }
+
+func TestSetCodeBlockLanguageUpdatesBufferDirtyAndPreview(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "snippet.md")
+	orig := "# Demo\n\n```go\nfmt.Println(1)\n```\n"
+	if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newHarness(t, nil)
+	h.app.OpenFile(path)
+	h.waitUntil("tab open", func() bool { return h.app.ActiveTab() != nil })
+
+	tab := h.app.ActiveTab()
+	h.app.ToggleViewMode()
+	if !h.app.SetCodeBlockLanguage(tab, 3, "rust") {
+		t.Fatalf("expected fenced code block language update to succeed")
+	}
+	want := "# Demo\n\n```rust\nfmt.Println(1)\n```\n"
+	if got := tab.Editor.Buffer.Snapshot().String(); got != want {
+		t.Fatalf("buffer = %q, want %q", got, want)
+	}
+	if got := tab.PreviewText.Peek(); got != want {
+		t.Fatalf("PreviewText = %q, want %q", got, want)
+	}
+	if !tab.Dirty.Peek() {
+		t.Fatalf("expected tab.Dirty=true after switching language")
+	}
+
+	// Switching back to original language clears Dirty cleanly.
+	if !h.app.SetCodeBlockLanguage(tab, 3, "go") {
+		t.Fatalf("expected revert to go to succeed")
+	}
+	if tab.Dirty.Peek() {
+		t.Fatalf("expected tab.Dirty=false after reverting to original language")
+	}
+}
