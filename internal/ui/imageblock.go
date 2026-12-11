@@ -22,7 +22,6 @@ const (
 type imageLoadResult struct {
 	status imageLoadStatus
 	src    ui.ImageSource
-	errMsg string
 }
 
 func imageBlockView(loader *media.Loader, baseDir string, blk mdxmd.ImageBlock, onLink func(string)) {
@@ -84,12 +83,8 @@ func imageItemView(loader *media.Loader, baseDir string, item mdxmd.ImageItem, o
 				return
 			}
 			res := imageLoadResult{status: imgReady, src: src}
-			if err != nil || src == nil {
-				msg := ""
-				if err != nil {
-					msg = err.Error()
-				}
-				res = imageLoadResult{status: imgFailed, errMsg: msg}
+			if err != nil {
+				res = imageLoadResult{status: imgFailed}
 			}
 			c.Post(func() {
 				if alive {
@@ -146,7 +141,7 @@ func renderLoadedImage(item mdxmd.ImageItem, src ui.ImageSource, onLink func(str
 		}
 	}
 
-	if item.Link != "" && onLink != nil {
+	if item.Link != "" {
 		link := item.Link
 		box := ui.Box().
 			Role(ui.RoleLink).
@@ -223,7 +218,7 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 					).Unselectable()
 				}
 			})
-			if canRetry && onRetry != nil {
+			if canRetry {
 				ui.Box().
 					Role(ui.RoleButton).
 					Label("重试加载图片").
