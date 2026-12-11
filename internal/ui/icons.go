@@ -1,0 +1,44 @@
+package ui
+
+import "github.com/egoist/mygo/ui"
+
+// Inline crisp SVG icons matching the minimalist rounded design language across macOS and Windows.
+var (
+	// Top-left icon in Files panel: 3 wide rounded horizontal bars centered at (10, 10).
+	iconSwitchToOutline = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><line x1="2.5" y1="4.8" x2="17.5" y2="4.8"/><line x1="2.5" y1="10" x2="17.5" y2="10"/><line x1="2.5" y1="15.2" x2="17.5" y2="15.2"/></svg>`))
+
+	// Top-left icon in Outline panel: stacked rounded card + two filled pills centered at (10, 10)
+	// matching the horizontal span and optical center of iconSwitchToOutline.
+	iconSwitchToFiles = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none"><path d="M5.5 3.2h5.0c1.2 0 2.1.9 2.1 2.1v1.0H7.8c-1.4 0-2.5 1.1-2.5 2.5v4.8h-.6c-1.2 0-2.2-1.0-2.2-2.2V6.2c0-1.7 1.3-3.0 3.0-3.0Z" fill="currentColor"/><path d="M12.6 6.3H7.6c-1.3 0-2.3 1.0-2.3 2.3v5.1c0 1.1.9 2.0 2.0 2.0h.7" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><rect x="6.9" y="7.8" width="10.6" height="4.0" rx="2.0" fill="currentColor"/><rect x="6.9" y="13.0" width="10.6" height="4.0" rx="2.0" fill="currentColor"/></svg>`))
+
+	// Top-right search magnifying glass icon.
+	iconSearch = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.6" cy="8.6" r="5.5"/><line x1="12.7" y1="12.7" x2="17.3" y2="17.3"/></svg>`))
+
+	// Filled rounded folder icon for directory rows matching reference image 1.
+	iconFolder = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path d="M2.2 6.1A2.8 2.8 0 0 1 5 3.3h2.85c.72 0 1.38.37 1.77.98l.56.86c.15.23.4.37.68.37H15a2.8 2.8 0 0 1 2.8 2.8v6.1A2.8 2.8 0 0 1 15 17.2H5a2.8 2.8 0 0 1-2.8-2.8V6.1Z"/></svg>`))
+
+	// Crisp rounded chevrons for folder expansion.
+	iconChevronDown  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6 8 9.8 11.8 6"/></svg>`))
+	iconChevronRight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.2 9.8 8 6 11.8"/></svg>`))
+
+	// Minimal rounded document icon with dog-ear corner and 2 centered bars matching reference image 1.
+	iconDoc = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6.1 2.7h5l4.8 4.8v7.3a2.5 2.5 0 0 1-2.5 2.5H6.1a2.5 2.5 0 0 1-2.5-2.5V5.2a2.5 2.5 0 0 1 2.5-2.5Z"/><path d="M11 2.8v3.4a1.3 1.3 0 0 0 1.3 1.3h3.4"/><line x1="6.9" y1="10.8" x2="12.9" y2="10.8"/><line x1="6.9" y1="13.8" x2="12.9" y2="13.8"/></svg>`))
+
+	// Tab close x icon.
+	iconClose = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="4.5" y1="4.5" x2="11.5" y2="11.5"/><line x1="11.5" y1="4.5" x2="4.5" y2="11.5"/></svg>`))
+
+	// Top-right immersive mode toggle icons (outward corners to enter, inward corners to exit).
+	iconImmersiveEnter = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5V5.2a1.7 1.7 0 0 1 1.7-1.7h2.3"/><path d="M12.5 3.5h2.3a1.7 1.7 0 0 1 1.7 1.7v2.3"/><path d="M16.5 12.5v2.3a1.7 1.7 0 0 1-1.7 1.7h-2.3"/><path d="M7.5 16.5H5.2a1.7 1.7 0 0 1-1.7-1.7v-2.3"/></svg>`))
+	iconImmersiveExit  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 3.5v2.3a1.7 1.7 0 0 1-1.7 1.7H3.5"/><path d="M16.5 7.5h-2.3a1.7 1.7 0 0 1-1.7-1.7V3.5"/><path d="M12.5 16.5v-2.3a1.7 1.7 0 0 1 1.7-1.7h2.3"/><path d="M3.5 12.5h2.3a1.7 1.7 0 0 1 1.7 1.7v2.3"/></svg>`))
+
+	// Top-right mode toggle icons (pure UI, no persistent mode label text).
+	iconModePreview = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 10s2.8-5 7.4-5 7.4 5 7.4 5-2.8 5-7.4 5-7.4-5-7.4-5Z"/><circle cx="10" cy="10" r="2.2"/></svg>`))
+	iconModeEdit    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M13.6 3.7a1.8 1.8 0 0 1 2.6 2.6L7.6 14.9l-3.4.9.9-3.4 8.5-8.7Z"/><line x1="11.8" y1="5.5" x2="14.4" y2="8.1"/></svg>`))
+
+	// Top-right sidebar toggle icon (hollow rounded frame with vertical divider).
+	// Active/open vs collapsed state is conveyed via the button's tinted background.
+	iconSidebarToggle = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="3.5" width="13.6" height="13" rx="2.6"/><line x1="7.4" y1="3.5" x2="7.4" y2="16.5"/></svg>`))
+
+	// Brand slanted '#' watermark shown in the calm workspace-empty state when all tabs are closed.
+	iconBrandHash = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><polygon points="9.2,3.5 12,3.5 8.8,20.5 6,20.5"/><polygon points="15.2,3.5 18,3.5 14.8,20.5 12,20.5"/><polygon points="5.2,7.7 20.4,7.7 19.9,10.4 4.7,10.4"/><polygon points="4.1,13.6 19.3,13.6 18.8,16.3 3.6,16.3"/></svg>`))
+)

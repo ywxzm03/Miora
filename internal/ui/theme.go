@@ -1,0 +1,125 @@
+package ui
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+// Palette 定义贴合设计图的极简圆润配色与尺寸常量。
+type Palette struct {
+	SidebarBg         s.Color
+	EditorBg          s.Color
+	PillBg            s.Color
+	HoverBg           s.Color
+	TextPrimary       s.Color
+	TextSecondary     s.Color
+	TextMuted         s.Color
+	HeaderIcon        s.Color
+	OutlineToggleIcon s.Color
+	Chevron           s.Color
+	FolderIcon        s.Color
+	GuideLine         s.Color
+	DirtyDot          s.Color
+	BorderSubtle      s.Color
+	ConflictBg        s.Color
+	ConflictBorder    s.Color
+	PillRadius        float32
+	CardRadius        float32
+	TopBarMinHeight   float32
+}
+
+var lightPalette = Palette{
+	SidebarBg:         s.Hex("#F8F8FA"),
+	EditorBg:          s.Hex("#FFFFFF"),
+	PillBg:            s.Hex("#EAEAEF"),
+	HoverBg:           s.Hex("#F1F1F4"),
+	TextPrimary:       s.Hex("#2C2C31"),
+	TextSecondary:     s.Hex("#55555B"),
+	TextMuted:         s.Hex("#84848A"),
+	HeaderIcon:        s.Hex("#3C3C40"),
+	OutlineToggleIcon: s.Hex("#828288"),
+	Chevron:           s.Hex("#3A3A3E"),
+	FolderIcon:        s.Hex("#9CA1AF"),
+	GuideLine:         s.Hex("#C8C7CC"),
+	DirtyDot:          s.Hex("#3B82F6"),
+	BorderSubtle:      s.Hex("#EAEAEF"),
+	ConflictBg:        s.Hex("#FEF9E7"),
+	ConflictBorder:    s.Hex("#F3DF99"),
+	PillRadius:        999,
+	CardRadius:        8,
+	TopBarMinHeight:   44,
+}
+
+func markdownTheme() *markdown.Theme {
+	return &markdown.Theme{
+		FontSize:            15,
+		LineHeight:          1.7,
+		Text:                lightPalette.TextPrimary,
+		Muted:               lightPalette.TextMuted,
+		Link:                s.Hex("#2563EB"),
+		Strong:              lightPalette.TextPrimary,
+		StrongWeight:        s.Weight(600),
+		Code:                s.Hex("#27272A"),
+		CodeBackground:      s.Hex("#F2F2F4"),
+		CodeSize:            0.875,
+		InlineCodeSize:      0.88,
+		BlockSpacing:        0.9,
+		ItemSpacing:         0.35,
+		ListIndent:          1.6,
+		QuoteBar:            s.Hex("#DCDCE0"),
+		QuoteText:           s.Hex("#6B6B72"),
+		QuoteBarWidth:       3.5,
+		Rule:                s.Hex("#EAEAEF"),
+		CodeBlockBackground: s.Hex("#F7F7F9"),
+		CodeBlockBorder:     s.Hex("#EAEAEF"),
+		CodeBlockRadius:     8,
+		CodeBlockPadding:    0.9,
+		TableBorder:         s.Hex("#E5E5EA"),
+		TableHeader:         s.Hex("#F7F7F8"),
+		TableCellPadding:    [2]float32{0.75, 0.5},
+		Headings: [6]markdown.HeadingStyle{
+			{Size: 1.75, Weight: s.Bold, Top: 1.0, Bottom: 0.55, Rule: true},
+			{Size: 1.4, Weight: s.Bold, Top: 1.25, Bottom: 0.45},
+			{Size: 1.18, Weight: s.Weight(600), Top: 1.1, Bottom: 0.35},
+			{Size: 1.05, Weight: s.Weight(600), Top: 1.0, Bottom: 0.3},
+			{Size: 0.98, Weight: s.Weight(600), Top: 0.9, Bottom: 0.25},
+			{Size: 0.92, Weight: s.Weight(600), Color: lightPalette.TextSecondary, Top: 0.9, Bottom: 0.25},
+		},
+	}
+}
+
+func editorTheme(base *ui.Theme) *editor.Theme {
+	th := editor.DefaultTheme(base)
+	th.Background = lightPalette.EditorBg
+	th.Text = lightPalette.TextPrimary
+	th.Selection = s.RGBA(59, 130, 246, 0.16)
+	th.Cursor = lightPalette.TextPrimary
+	return th
+}
+
+func topBarHeight(bar ui.TitleBar) float32 {
+	h := lightPalette.TopBarMinHeight
+	if bar.Height > h {
+		h = bar.Height
+	}
+	if bar.Bottom > h {
+		h = bar.Bottom
+	}
+	return h
+}
+
+func iconButtonStyle() s.Attr {
+	return s.Of(
+		s.Width(28),
+		s.Height(28),
+		s.Radius(8),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.NoShrink(true),
+		s.Cursor(s.CursorPointer),
+		s.TextColor(lightPalette.TextSecondary),
+		s.Hover(s.Background(lightPalette.HoverBg), s.TextColor(lightPalette.TextPrimary)),
+	)
+}
