@@ -1011,3 +1011,163 @@ func TestEditModeDarkBlueHighlightsAndURLCmdHover(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestPreviewExtensionsAlertsFrontmatterFootnotesMathMermaidAndHTML(t *testing.T) {
+	dir := t.TempDir()
+	mdPath := filepath.Join(dir, "extended.md")
+	content := strings.Join([]string{
+		"---",
+		"title: MDX 扩展渲染",
+		"author: tester",
+		"---",
+		"",
+		"<!-- top hidden comment -->",
+		"",
+		"# 扩展能力测试",
+		"",
+		"> [!NOTE]",
+		"> 这是一条 Note 提示框。",
+		"",
+		"> [!WARNING]",
+		"> 这是一条 Warning 警告框。",
+		"",
+		"正文中包含脚注[^1]、行内公式 $E = mc^2$、<!-- inline hidden -->",
+		`<span style="color: #E11D48">红色文字</span> 和 <a href="https://example.com/inline">行内链接</a>。`,
+		"",
+		"$$",
+		`\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}`,
+		"$$",
+		"",
+		"```mermaid",
+		"graph LR",
+		"  A[输入] --> B{校验}",
+		"  B -->|通过| C([完成])",
+		"```",
+		"",
+		"<details>",
+		"<summary>点击展开详情</summary>",
+		"",
+		"隐藏详情中的 **加粗内容**。",
+		"",
+		"</details>",
+		"",
+		"<table>",
+		"  <thead>",
+		`    <tr><th rowspan="2">模块</th><th colspan="2" align="center">指标</th></tr>`,
+		"    <tr><th>项A</th><th>项B</th></tr>",
+		"  </thead>",
+		"  <tbody>",
+		`    <tr><td><span style="color: #16A34A">核心</span></td><td>10</td><td>20</td></tr>`,
+		"  </tbody>",
+		"</table>",
+		"",
+		"| 列1 | 列2 |",
+		"| --- | --- |",
+		`| <span style="color: #2563EB">GFM蓝字</span> | <a href="https://example.com/tbl">表内链接</a> |`,
+		"",
+		"[^1]: 这是第一条脚注内容。",
+	}, "\n")
+	if err := os.WriteFile(mdPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(func() { a.Shutdown() })
+
+	tt := ui.NewTester(newViewWithMedia(a, media.NewLoader(media.Options{DisableDiskCache: true})), 1100, 1500)
+	tt.SetDark(true)
+	a.OpenFile(mdPath)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+	a.ToggleSidebarOpen()
+	a.ToggleViewMode()
+	tt.Frame()
+	tt.Frame()
+
+	// 1. YAML Front Matter: rendered as collapsible group, collapsed by default, expands on click.
+	if !tt.HasText("YAML Front Matter") {
+		t.Fatalf("expected YAML Front Matter toggle to render")
+	}
+	if tt.HasText("title: MDX 扩展渲染") {
+		t.Fatalf("front matter body should be collapsed by default")
+	}
+	if err := tt.Click("YAML Front Matter"); err != nil {
+		t.Fatalf("click YAML Front Matter: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("title: MDX 扩展渲染") {
+		t.Fatalf("expected front matter body after clicking toggle")
+	}
+
+	// 2. GFM Alerts: Note and Warning titles rendered without literal [!NOTE] marker.
+	if !tt.HasText("Note") || !tt.HasText("Warning") {
+		t.Fatalf("expected GFM Note and Warning alert titles")
+	}
+	if tt.HasText("[!NOTE]") {
+		t.Fatalf("raw [!NOTE] marker should not remain visible")
+	}
+
+	// 3. HTML comments completely hidden.
+	if tt.HasText("top hidden comment") || tt.HasText("inline hidden") {
+		t.Fatalf("HTML comments should be hidden in preview")
+	}
+
+	// 4. Footnote definition rendered and numbered.
+	if !tt.HasText("这是第一条脚注内容。") {
+		t.Fatalf("expected footnote definition text to render")
+	}
+
+	// 5. Display math and Mermaid rendered as visual elements with non-zero bounds.
+	if r, ok := tt.Find("数学公式"); !ok || r.W <= 0 || r.H <= 0 {
+		t.Fatalf("expected display math element with non-zero bounds, ok=%v rect=%+v", ok, r)
+	}
+	if r, ok := tt.Find("Mermaid 图表"); !ok || r.W <= 0 || r.H <= 0 {
+		t.Fatalf("expected Mermaid diagram element with non-zero bounds, ok=%v rect=%+v", ok, r)
+	}
+
+	// 6. <details> collapsed by default and expands on click to reveal Markdown body.
+	if tt.HasText("加粗内容") {
+		t.Fatalf("<details> body should be hidden while collapsed")
+	}
+	if err := tt.Click("点击展开详情"); err != nil {
+		t.Fatalf("click details summary: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("加粗内容") {
+		t.Fatalf("expected <details> body to appear after clicking summary")
+	}
+
+	// 7. HTML <table> and GFM table with colored <span> and inline <a> render cleanly.
+	for _, want := range []string{"模块", "指标", "项A", "项B", "核心", "10", "20", "GFM蓝字", "表内链接"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected table cell %q to render", want)
+		}
+	}
+
+	// 8. Colored <span> actually draws red pixels (#E11D48) and inline <a> opens its href on click.
+	if !tt.HasText("红色文字") {
+		t.Fatalf("expected colored span text to render")
+	}
+	img := tt.Image()
+	redPixels := 0
+	for y := 0; y < img.Bounds().Max.Y; y++ {
+		for x := 0; x < img.Bounds().Max.X; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R > 190 && c.G < 80 && c.B < 110 {
+				redPixels++
+			}
+		}
+	}
+	if redPixels < 20 {
+		t.Fatalf("expected red pixels from colored <span>, got %d", redPixels)
+	}
+
+	if err := tt.Click("行内链接"); err != nil {
+		t.Fatalf("click inline <a>: %v", err)
+	}
+	tt.Frame()
+	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != "https://example.com/inline" {
+		t.Fatalf("expected clicking inline <a> to open https://example.com/inline, got %v", got)
+	}
+
+	assertNoReactiveIssues(t, tt)
+}

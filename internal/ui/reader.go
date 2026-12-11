@@ -12,7 +12,27 @@ import (
 
 	"mdx/internal/app"
 	mdxmd "mdx/internal/markdown"
+	"mdx/internal/media"
 )
+
+const footnoteAnchorPrefix = "mdx-fn:"
+
+// previewRenderCtx carries shared per-tab preview callbacks and renderers
+// across top-level markdown.View, custom list views, and <details> bodies.
+type previewRenderCtx struct {
+	th                      *markdown.Theme
+	images                  *media.Loader
+	math                    *media.MathRenderer
+	mermaid                 *media.MermaidRenderer
+	baseDir                 string
+	refDefs                 string
+	onLink                  func(dest string)
+	onFootnote              func(label string)
+	footnoteNumber          func(label string) int
+	onChangeLang            func(sourceLine int, newLang string) bool
+	registerHeadingSentinel func(ord int)
+	anchorBlock             func(d *parser.Document, name string) int
+}
 
 // previewMount 保存单个标签在预览模式下的独立渲染上下文。
 type previewMount struct {
@@ -179,7 +199,7 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 
 					c := ui.Current()
 					baseDir := filepath.Dir(tab.Path)
-					onImageLink := func(dest string) {
+					onLink := func(dest string) {
 						switch {
 						case strings.HasPrefix(dest, "#"):
 							if mount.view != nil {
@@ -190,10 +210,14 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 						}
 					}
 
-					// Per-tab independent Options: explicit GFM extensions, shared cached local/remote image loader,
-					// zero-fork heading ordinal AnchorBlock, custom list styling, and 0-height heading sentinels for scroll-spy.
 					th := markdownTheme()
 					anchorBlock := func(d *parser.Document, name string) int {
+						if label, ok := strings.CutPrefix(name, footnoteAnchorPrefix); ok {
+							if idx, found := d.Footnote(label); found {
+								return idx
+							}
+							return -1
+						}
 						return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
 					}
 					onChangeLang := func(sourceLine int, newLang string) bool {
@@ -209,39 +233,44 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 							}
 						})
 					}
-					opts := &markdown.Options{
-						Theme:       th,
-						Extensions:  parser.GFM,
-						LoadImage:   vb.images.MarkdownLoader(baseDir),
-						AnchorBlock: anchorBlock,
-						CodeBlock: func(b *markdown.CodeBlockView) {
-							codeBlockView(b, th, onChangeLang)
-						},
-						Block: func(d *parser.Document, i int) bool {
-							switch d.Block(i).Kind {
-							case parser.Heading:
-								registerSentinel(mdxmd.HeadingOrdinal(d, i))
-								return false
-							case parser.List:
-								listBlockView(d, i, mdxmd.ListDepth(d, i), &listRenderCtx{
-									th:                      th,
-									images:                  vb.images,
-									baseDir:                 baseDir,
-									refDefs:                 mdxmd.ExtractLinkRefDefs(d.Source()),
-									onImageLink:             onImageLink,
-									onChangeLang:            onChangeLang,
-									registerHeadingSentinel: registerSentinel,
-									anchorBlock:             anchorBlock,
-								})
-								return true
-							case parser.Paragraph, parser.HTMLBlock:
-								if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
-									imageBlockView(vb.images, baseDir, blk, onImageLink)
-									return true
-								}
+
+					var activeDoc *parser.Document
+					var noteNumbers map[string]int
+					footnoteNumber := func(label string) int {
+						if activeDoc == nil {
+							return 0
+						}
+						if noteNumbers == nil {
+							noteNumbers = indexFootnoteNumbers(activeDoc)
+						}
+						return noteNumbers[parser.NormalizeLabel(label)]
+					}
+
+					ctx := &previewRenderCtx{
+						th:      th,
+						images:  vb.images,
+						math:    vb.math,
+						mermaid: vb.mermaid,
+						baseDir: baseDir,
+						onLink:  onLink,
+						onFootnote: func(label string) {
+							if mount.view != nil {
+								mount.view.ScrollToAnchor(footnoteAnchorPrefix + label)
 							}
-							return false
 						},
+						footnoteNumber:          footnoteNumber,
+						onChangeLang:            onChangeLang,
+						registerHeadingSentinel: registerSentinel,
+						anchorBlock:             anchorBlock,
+					}
+					opts := buildPreviewMarkdownOptions(ctx, false)
+					baseBlock := opts.Block
+					opts.Block = func(d *parser.Document, i int) bool {
+						if activeDoc != d {
+							activeDoc = d
+							noteNumbers = nil
+						}
+						return baseBlock(d, i)
 					}
 
 					mount.view = markdown.View(func() string {
@@ -298,4 +327,115 @@ func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount) {
 	if bestOrd >= 0 {
 		tab.ActiveHeading.Set(bestOrd)
 	}
+}
+
+func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *markdown.Options {
+	th := ctx.th
+	return &markdown.Options{
+		Theme:          th,
+		Extensions:     mdxmd.PreviewExtensions,
+		LoadImage:      ctx.images.MarkdownLoader(ctx.baseDir),
+		AnchorBlock:    ctx.anchorBlock,
+		ShareSelection: shareSelection,
+		Math: func(tex string) {
+			displayMathView(ctx.math, th, tex)
+		},
+		InlineMath: func(tex string, size float32) (markdown.InlineObject, bool) {
+			return inlineMathObject(ctx.math, th.Text, tex, size)
+		},
+		Code: map[string]func(*markdown.CodeBlockView){
+			"mermaid": func(b *markdown.CodeBlockView) {
+				mermaidBlockView(b, ctx.mermaid, th)
+			},
+		},
+		CodeBlock: func(b *markdown.CodeBlockView) {
+			if _, syn := mdxmd.NormalizeCodeLanguage(b.Language); syn == "mermaid" {
+				mermaidBlockView(b, ctx.mermaid, th)
+				return
+			}
+			codeBlockView(b, th, ctx.onChangeLang)
+		},
+		Block: func(d *parser.Document, i int) bool {
+			b := d.Block(i)
+			switch b.Kind {
+			case parser.Frontmatter:
+				frontmatterBlockView(b.Info(), d.Lines(i), th)
+				return true
+			case parser.Heading:
+				if !shareSelection && ctx.registerHeadingSentinel != nil {
+					ctx.registerHeadingSentinel(mdxmd.HeadingOrdinal(d, i))
+				}
+				if mdxmd.HasRichInlineHTML(d, i) {
+					richInlineBlockView(d, i, ctx)
+					return true
+				}
+				return false
+			case parser.List:
+				listCtx := *ctx
+				if listCtx.refDefs == "" {
+					listCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
+				}
+				listBlockView(d, i, mdxmd.ListDepth(d, i), &listCtx)
+				return true
+			case parser.Paragraph:
+				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
+					return true
+				}
+				if mdxmd.HasRichInlineHTML(d, i) {
+					richInlineBlockView(d, i, ctx)
+					return true
+				}
+			case parser.Table:
+				if mdxmd.TableHasRichInlineHTML(d, i) {
+					tableCtx := *ctx
+					if tableCtx.refDefs == "" {
+						tableCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
+					}
+					gfmRichTableBlockView(d, i, &tableCtx)
+					return true
+				}
+			case parser.HTMLBlock:
+				raw := d.Lines(i)
+				if det, ok := mdxmd.ParseDetailsBlock(raw); ok {
+					detCtx := *ctx
+					if detCtx.refDefs == "" {
+						detCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
+					}
+					detailsBlockView(det, mdxmd.SourceLineAt(d.Source(), b.Start), &detCtx)
+					return true
+				}
+				if tbl, ok := mdxmd.ParseHTMLTable(raw); ok {
+					tableCtx := *ctx
+					if tableCtx.refDefs == "" {
+						tableCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
+					}
+					htmlTableBlockView(tbl, &tableCtx)
+					return true
+				}
+				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
+					return true
+				}
+			}
+			return false
+		},
+	}
+}
+
+func indexFootnoteNumbers(d *parser.Document) map[string]int {
+	nums := make(map[string]int)
+	n := 0
+	for i := 1; i < d.Len(); i++ {
+		b := d.Block(i)
+		if b.Kind != parser.FootnoteDefinition {
+			continue
+		}
+		key := parser.NormalizeLabel(b.Label())
+		if _, exists := nums[key]; !exists {
+			n++
+			nums[key] = n
+		}
+	}
+	return nums
 }

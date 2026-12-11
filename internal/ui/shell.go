@@ -10,11 +10,13 @@ import (
 	"mdx/internal/media"
 )
 
-// viewBridge coordinates UI-only preview anchor jumps, shared media cache, and immersive-bar hover state
-// without leaking UI types into app.
+// viewBridge coordinates UI-only preview anchor jumps, shared media/math/mermaid renderers,
+// and immersive-bar hover state without leaking UI types into app.
 type viewBridge struct {
 	mounts                 map[string]*previewMount
 	images                 *media.Loader
+	math                   *media.MathRenderer
+	mermaid                *media.MermaidRenderer
 	suppressImmersiveHover bool
 }
 
@@ -23,8 +25,10 @@ func newViewBridge(loader *media.Loader) *viewBridge {
 		loader = media.NewLoader(media.Options{})
 	}
 	return &viewBridge{
-		mounts: make(map[string]*previewMount),
-		images: loader,
+		mounts:  make(map[string]*previewMount),
+		images:  loader,
+		math:    media.NewMathRenderer(),
+		mermaid: media.NewMermaidRenderer(),
 	}
 }
 

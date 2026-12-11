@@ -10,21 +10,9 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	mdxmd "mdx/internal/markdown"
-	"mdx/internal/media"
 )
 
-type listRenderCtx struct {
-	th                      *markdown.Theme
-	images                  *media.Loader
-	baseDir                 string
-	refDefs                 string
-	onImageLink             func(dest string)
-	onChangeLang            func(sourceLine int, newLang string) bool
-	registerHeadingSentinel func(ord int)
-	anchorBlock             func(d *parser.Document, name string) int
-}
-
-func listBlockView(d *parser.Document, listIdx, depth int, ctx *listRenderCtx) {
+func listBlockView(d *parser.Document, listIdx, depth int, ctx *previewRenderCtx) {
 	b := d.Block(listIdx)
 	th := ctx.th
 
@@ -174,7 +162,7 @@ func listTaskCheckboxView(th *markdown.Theme, firstLineH float32, checked bool) 
 	})
 }
 
-func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote bool, ctx *listRenderCtx) {
+func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote bool, ctx *previewRenderCtx) {
 	th := ctx.th
 	ib := d.Block(itemIdx)
 	childGap := th.FontSize * listLooseSpacing
@@ -198,14 +186,43 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 			switch cb.Kind {
 			case parser.List:
 				listBlockView(d, c, depth+1, ctx)
-			case parser.Paragraph, parser.HTMLBlock:
+			case parser.Paragraph:
 				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {
-					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onImageLink)
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
+					return
+				}
+				if mdxmd.HasRichInlineHTML(d, c) {
+					childCtx := listChildRenderCtx(ctx, inQuote)
+					richInlineBlockView(d, c, &childCtx)
+					return
+				}
+				renderListChildMarkdown(d, c, inQuote, ctx)
+			case parser.HTMLBlock:
+				raw := d.Lines(c)
+				if det, ok := mdxmd.ParseDetailsBlock(raw); ok {
+					childCtx := listChildRenderCtx(ctx, inQuote)
+					detailsBlockView(det, mdxmd.SourceLineAt(d.Source(), cb.Start), &childCtx)
+					return
+				}
+				if tbl, ok := mdxmd.ParseHTMLTable(raw); ok {
+					childCtx := listChildRenderCtx(ctx, inQuote)
+					htmlTableBlockView(tbl, &childCtx)
+					return
+				}
+				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
 					return
 				}
 				renderListChildMarkdown(d, c, inQuote, ctx)
 			case parser.Heading:
-				ctx.registerHeadingSentinel(mdxmd.HeadingOrdinal(d, c))
+				if ctx.registerHeadingSentinel != nil {
+					ctx.registerHeadingSentinel(mdxmd.HeadingOrdinal(d, c))
+				}
+				if mdxmd.HasRichInlineHTML(d, c) {
+					childCtx := listChildRenderCtx(ctx, inQuote)
+					richInlineBlockView(d, c, &childCtx)
+					return
+				}
 				renderListChildMarkdown(d, c, inQuote, ctx)
 			default:
 				renderListChildMarkdown(d, c, inQuote, ctx)
@@ -214,7 +231,18 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 	}
 }
 
-func renderListChildMarkdown(d *parser.Document, blockIdx int, inQuote bool, ctx *listRenderCtx) {
+func listChildRenderCtx(ctx *previewRenderCtx, inQuote bool) previewRenderCtx {
+	childTheme := *ctx.th
+	childTheme.LineHeight = listLineHeight
+	if inQuote {
+		childTheme.Text = ctx.th.QuoteText
+	}
+	childCtx := *ctx
+	childCtx.th = &childTheme
+	return childCtx
+}
+
+func renderListChildMarkdown(d *parser.Document, blockIdx int, inQuote bool, ctx *previewRenderCtx) {
 	childSrc := mdxmd.ExtractChildBlockMarkdown(d, blockIdx)
 	if childSrc == "" {
 		return
@@ -223,43 +251,17 @@ func renderListChildMarkdown(d *parser.Document, blockIdx int, inQuote bool, ctx
 		childSrc += "\n\n" + ctx.refDefs
 	}
 
-	childTheme := *ctx.th
-	childTheme.LineHeight = listLineHeight
-	if inQuote {
-		childTheme.Text = ctx.th.QuoteText
-	}
-
 	cb := d.Block(blockIdx)
 	baseLine := mdxmd.SourceLineAt(d.Source(), cb.Start)
 
-	childOpts := &markdown.Options{
-		Theme:          &childTheme,
-		Extensions:     parser.GFM,
-		LoadImage:      ctx.images.MarkdownLoader(ctx.baseDir),
-		AnchorBlock:    ctx.anchorBlock,
-		ShareSelection: true,
-		CodeBlock: func(b *markdown.CodeBlockView) {
-			codeBlockView(b, &childTheme, func(sourceLine int, newLang string) bool {
-				if sourceLine <= 0 {
-					return false
-				}
-				return ctx.onChangeLang(baseLine+sourceLine-1, newLang)
-			})
-		},
-		Block: func(sub *parser.Document, i int) bool {
-			switch sub.Block(i).Kind {
-			case parser.List:
-				listBlockView(sub, i, 0, ctx)
-				return true
-			case parser.Paragraph, parser.HTMLBlock:
-				if blk, ok := mdxmd.ExtractImageBlock(sub, i); ok {
-					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onImageLink)
-					return true
-				}
-			}
+	childCtx := listChildRenderCtx(ctx, inQuote)
+	childCtx.onChangeLang = func(sourceLine int, newLang string) bool {
+		if sourceLine <= 0 {
 			return false
-		},
+		}
+		return ctx.onChangeLang(baseLine+sourceLine-1, newLang)
 	}
+	childOpts := buildPreviewMarkdownOptions(&childCtx, true)
 
 	v := markdown.View(childSrc, childOpts)
 	v.Style(s.LetterSpacing(markdownLetterSpacing))

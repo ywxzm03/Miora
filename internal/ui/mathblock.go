@@ -1,0 +1,165 @@
+package ui
+
+import (
+	"strings"
+
+	"github.com/caelyreth/untie/display"
+	"github.com/caelyreth/untie/geometry"
+	"github.com/caelyreth/untie/render"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"mdx/internal/media"
+)
+
+func displayMathView(mathRenderer *media.MathRenderer, th *markdown.Theme, tex string) {
+	trimmed := strings.TrimSpace(tex)
+	if trimmed == "" {
+		return
+	}
+
+	box, err := mathRenderer.Render(trimmed, true, th.FontSize*1.18)
+	if err != nil {
+		renderMathFallback(th, trimmed)
+		return
+	}
+
+	leftPad, ascent, totalW, totalH := mathBoxMetrics(box)
+	ink := th.Text
+	ui.Column().
+		Role(ui.RoleImage).
+		Label("数学公式").
+		Style(
+			s.Width(s.Fill),
+			s.Align(s.Center),
+			s.Padding(10, 0),
+		).
+		Children(func() {
+			ui.Box().Style(
+				s.MaxWidth(s.Percent(100)),
+				s.Overflow(s.ScrollX),
+				s.Padding(2, 12),
+			).Children(func() {
+				ui.Box().
+					Style(s.Width(totalW), s.Height(totalH), s.NoShrink(true)).
+					Draw(func(p *ui.Painter, r ui.Rect) {
+						drawUntieBox(p, box, r.X+leftPad, r.Y+ascent, ink)
+					})
+			})
+		})
+}
+
+func inlineMathObject(mathRenderer *media.MathRenderer, ink s.Color, tex string, size float32) (markdown.InlineObject, bool) {
+	box, err := mathRenderer.Render(tex, false, size)
+	if err != nil {
+		return markdown.InlineObject{}, false
+	}
+
+	leftPad, ascent, totalW, totalH := mathBoxMetrics(box)
+	descent := max(float32(0), totalH-ascent)
+	return markdown.InlineObject{
+		Width:  totalW,
+		Height: ascent,
+		Depth:  descent,
+		Draw: func(p *ui.Painter, r ui.Rect) {
+			drawUntieBox(p, box, r.X+leftPad, r.Y+ascent, ink)
+		},
+	}, true
+}
+
+func renderMathFallback(th *markdown.Theme, tex string) {
+	ui.Column().
+		Style(
+			s.Width(s.Fill),
+			s.Padding(8, 12),
+			s.Radius(6),
+			s.Background(s.Hex("#FEF2F2")),
+			s.BorderWidth(1),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(s.Hex("#FECACA")),
+		).
+		Children(func() {
+			ui.Text(tex).Style(
+				s.Font(th.CodeFont),
+				s.FontSize(th.FontSize*th.CodeSize),
+				s.TextColor(s.Hex("#B91C1C")),
+				s.LetterSpacing(0),
+			)
+		})
+}
+
+func mathBoxMetrics(box *display.Box) (leftPad, ascent, totalW, totalH float32) {
+	bounds := box.Bounds()
+	ascent = max(box.Ascent, -bounds.Y)
+	descent := max(box.Descent, bounds.Y+bounds.Height)
+	leftPad = max(float32(0), -bounds.X)
+	rightEnd := max(box.Width, bounds.X+bounds.Width)
+	totalW = max(float32(1), leftPad+rightEnd)
+	totalH = max(float32(1), ascent+descent)
+	return leftPad, ascent, totalW, totalH
+}
+
+func drawUntieBox(p *ui.Painter, box *display.Box, originX, baselineY float32, ink s.Color) {
+	var path ui.Path
+	_ = render.Walk(box, func(cmd render.Command) error {
+		color := resolveUntiePaint(cmd.Paint, ink)
+		switch cmd.Kind {
+		case render.CommandPath:
+			if len(cmd.Path.Segments) == 0 {
+				return nil
+			}
+			path.Reset()
+			for _, seg := range cmd.Path.Segments {
+				switch seg.Op {
+				case geometry.SegMoveTo:
+					pt := seg.Points[0]
+					path.MoveTo(originX+cmd.At.X+pt.X*cmd.Em, baselineY+cmd.At.Y+pt.Y*cmd.Em)
+				case geometry.SegLineTo:
+					pt := seg.Points[0]
+					path.LineTo(originX+cmd.At.X+pt.X*cmd.Em, baselineY+cmd.At.Y+pt.Y*cmd.Em)
+				case geometry.SegQuadTo:
+					c, pt := seg.Points[0], seg.Points[1]
+					path.QuadTo(
+						originX+cmd.At.X+c.X*cmd.Em, baselineY+cmd.At.Y+c.Y*cmd.Em,
+						originX+cmd.At.X+pt.X*cmd.Em, baselineY+cmd.At.Y+pt.Y*cmd.Em,
+					)
+				case geometry.SegCubeTo:
+					c1, c2, pt := seg.Points[0], seg.Points[1], seg.Points[2]
+					path.CubeTo(
+						originX+cmd.At.X+c1.X*cmd.Em, baselineY+cmd.At.Y+c1.Y*cmd.Em,
+						originX+cmd.At.X+c2.X*cmd.Em, baselineY+cmd.At.Y+c2.Y*cmd.Em,
+						originX+cmd.At.X+pt.X*cmd.Em, baselineY+cmd.At.Y+pt.Y*cmd.Em,
+					)
+				case geometry.SegClose:
+					path.Close()
+				}
+			}
+			p.FillPath(&path, color)
+		case render.CommandRule:
+			if cmd.Rect.Width > 0 && cmd.Rect.Height > 0 {
+				p.Fill(ui.Rect{
+					X: originX + cmd.Rect.X,
+					Y: baselineY + cmd.Rect.Y,
+					W: cmd.Rect.Width,
+					H: cmd.Rect.Height,
+				}, color, 0)
+			}
+		}
+		return nil
+	})
+}
+
+func resolveUntiePaint(paint display.Paint, ink s.Color) s.Color {
+	if paint.HasExplicit {
+		return s.RGBA(paint.Explicit.R, paint.Explicit.G, paint.Explicit.B, float32(paint.Explicit.A)/255.0)
+	}
+	switch paint.Role {
+	case display.RoleError:
+		return s.Hex("#CF222E")
+	case display.RolePlaceholder:
+		return s.Hex("#9A6700")
+	default:
+		return ink
+	}
+}

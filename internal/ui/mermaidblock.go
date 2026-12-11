@@ -1,0 +1,91 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"mdx/internal/media"
+)
+
+func mermaidBlockView(b *markdown.CodeBlockView, mermaidRenderer *media.MermaidRenderer, th *markdown.Theme) {
+	ui.Column().
+		Role(ui.RoleGroup).
+		Label("Mermaid 图表").
+		Style(
+			s.Width(s.Fill),
+			s.Background(lightPalette.EditorBg),
+			s.BorderWidth(1),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(lightPalette.BorderSubtle),
+			s.Radius(th.CodeBlockRadius),
+			s.Overflow(s.Clip),
+			s.LetterSpacing(0),
+		).
+		Children(func() {
+			ui.Dynamic(func() {
+				src := b.Code()
+				svg, err := mermaidRenderer.RenderSVG(src)
+				if err != nil {
+					renderMermaidError(th, src, err)
+					return
+				}
+				w, h := svg.Size()
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.Align(s.Center),
+					s.Padding(12, 0),
+				).Children(func() {
+					ui.Box().Style(
+						s.MaxWidth(s.Percent(100)),
+						s.Overflow(s.ScrollX),
+						s.Padding(0, 16),
+					).Children(func() {
+						imgStyle := s.Of(s.NoShrink(true))
+						if w > 0 && h > 0 {
+							imgStyle = s.Of(imgStyle, s.Width(w), s.Height(h))
+						}
+						ui.Image(svg).
+							Fit(ui.Contain).
+							Label("Mermaid 图表").
+							Style(imgStyle)
+					})
+				})
+			})
+		})
+}
+
+func renderMermaidError(th *markdown.Theme, src string, err error) {
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Padding(8, 12),
+			s.Background(s.Hex("#FEF2F2")),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(s.Hex("#FECACA")),
+		).Children(func() {
+			ui.Text(fmt.Sprintf("Mermaid 渲染失败：%v", err)).Style(
+				s.FontSize(12.5),
+				s.TextColor(s.Hex("#B91C1C")),
+			)
+		})
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Padding(10, 12),
+			s.Background(th.CodeBlockBackground),
+			s.Overflow(s.ScrollX),
+		).Children(func() {
+			ui.Text(strings.TrimRight(src, "\n")).Style(
+				s.Font(th.CodeFont),
+				s.FontSize(th.FontSize*th.CodeSize),
+				s.LineHeight(th.CodeLineHeight),
+				s.TextColor(th.CodeColors.Text),
+				s.NoWrap(true),
+			)
+		})
+	})
+}
