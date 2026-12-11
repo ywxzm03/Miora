@@ -72,6 +72,20 @@ func TestNormalizePreviewMarkdownCommentsAndContainersPreserveLineCount(t *testi
 	}
 }
 
+func TestNormalizePreviewMarkdownPreservesLiteralHTML(t *testing.T) {
+	for _, src := range []string{
+		`A formula $\text{<!-- literal -->}$.`,
+		`[link](https://example.com "<!-- literal -->")`,
+		"    <details>\n\n    literal\n\n    </details>\n",
+		"$$\n<details>\n\nx\n\n</details>\n$$\n",
+		"<details>\nA formula $\\text{<!-- literal -->}$.\n</details>\n",
+	} {
+		if got := NormalizePreviewMarkdown(src); got != src {
+			t.Errorf("literal HTML was changed:\nwant %q\ngot  %q", src, got)
+		}
+	}
+}
+
 func TestParseHTMLTableAndResolveGrid(t *testing.T) {
 	raw := `<table>
   <thead>

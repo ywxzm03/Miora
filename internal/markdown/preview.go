@@ -17,19 +17,19 @@ type byteReplacement struct {
 // NormalizePreviewMarkdown prepares Markdown source for preview rendering while
 // strictly preserving line counts so source-line mappings (e.g. code block fence
 // editing) remain exact:
-//  1. Strips HTML comments outside code/math/frontmatter so they stay hidden without
-//     leaving blank layout gaps.
-//  2. Marks blank lines inside matched <details>...</details> and <table>...</table>
+//  1. Marks blank lines inside matched <details>...</details> and <table>...</table>
 //     blocks so CommonMark keeps each as one HTMLBlock for collapsible/table rendering.
+//  2. Strips HTML comments outside code/math/frontmatter so they stay hidden without
+//     leaving blank layout gaps.
 //  3. Rewrites non-flanking **...** pairs wrapping inline code spans into
 //     <strong>...</strong> so CommonMark delimiter rules do not leave literal asterisks.
 func NormalizePreviewMarkdown(src string) string {
 	out := src
-	if strings.Contains(out, "<!--") {
-		out = stripPreviewHTMLComments(out)
-	}
 	if hasCaseInsensitiveSubstr(out, "<details") || hasCaseInsensitiveSubstr(out, "<table") {
 		out = preserveHTMLContainerBlankLines(out)
+	}
+	if strings.Contains(src, "<!--") {
+		out = stripPreviewHTMLComments(out)
 	}
 	if strings.Contains(out, "**") && strings.Contains(out, "`") {
 		out = rewriteNonFlankingBoldCode(out)
@@ -67,9 +67,17 @@ func stripPreviewHTMLComments(src string) string {
 		}
 		switch b.Kind {
 		case parser.HTMLBlock:
-			reps = appendHTMLBlockCommentStrips(reps, src, b.Start, b.End)
+			// Details bodies are normalized when expanded; table comments are
+			// handled by the HTML tokenizer. Do not scan their raw content here.
+			if previewHTMLContainerTag(src[b.Start:b.End]) == "" {
+				reps = appendHTMLBlockCommentStrips(reps, src, b.Start, b.End)
+			}
 		case parser.Paragraph, parser.Heading, parser.TableCell:
-			reps = appendInlineCommentStrips(reps, src, b.Start, b.End)
+			for _, in := range d.Inlines(i) {
+				if in.Kind == parser.HTML && IsHTMLComment(in.Text) && !strings.ContainsRune(src[in.Start:in.End], '\n') {
+					reps = append(reps, byteReplacement{start: in.Start, end: in.End})
+				}
+			}
 		}
 	}
 	return applyReplacements(src, reps)
@@ -135,89 +143,43 @@ func appendHTMLBlockCommentStrips(reps []byteReplacement, src string, base, limi
 	return reps
 }
 
-func appendInlineCommentStrips(reps []byteReplacement, src string, base, limit int) []byteReplacement {
-	seg := src[base:limit]
-	for i := 0; i < len(seg); {
-		switch seg[i] {
-		case '\\':
-			i += 2
-		case '`':
-			if end := scanCodeSpanEnd(seg, i); end > i {
-				i = end
-			} else {
-				i += countRun(seg, i, '`')
-			}
-		case '<':
-			if strings.HasPrefix(seg[i:], "<!--") {
-				if endRel := strings.Index(seg[i+4:], "-->"); endRel >= 0 {
-					end := i + 4 + endRel + 3
-					// Single-line inline comments can be removed cleanly without altering
-					// line counts or splitting paragraphs; multi-line inline comments are
-					// hidden directly by the rich inline HTML renderer.
-					if !strings.ContainsRune(seg[i:end], '\n') {
-						reps = append(reps, byteReplacement{start: base + i, end: base + end, text: ""})
-					}
-					i = end
-					continue
-				}
-			}
-			i++
-		default:
-			i++
-		}
-	}
-	return reps
-}
-
 func preserveHTMLContainerBlankLines(src string) string {
 	lines := strings.Split(src, "\n")
-	startLine := 0
+	d := parser.New(PreviewExtensions)
+	d.Set(src)
 
-	// Skip YAML (---) or TOML (+++) front matter at document start.
-	if len(lines) > 1 {
-		first := strings.TrimRight(lines[0], " \t\r")
-		if first == "---" || first == "+++" {
-			for j := 1; j < len(lines); j++ {
-				if strings.TrimRight(lines[j], " \t\r") == first {
-					startLine = j + 1
-					break
-				}
-			}
-		}
-	}
-
+	// Only actual HTML blocks can start a container. Keep literal tags in code and math.
 	modified := false
-	var fenceChar byte
-	fenceLen := 0
-
-	for i := startLine; i < len(lines); i++ {
-		trimmed := strings.TrimLeft(strings.TrimRight(lines[i], "\r"), " \t")
-		if fenceLen > 0 {
-			if isClosingFenceLine(trimmed, fenceChar, fenceLen) {
-				fenceChar, fenceLen = 0, 0
-			}
+	line, cursor, firstFreeLine := 0, 0, 0
+	for i := 1; i < d.Len(); i++ {
+		b := d.Block(i)
+		if b.Kind != parser.HTMLBlock {
 			continue
 		}
-		if ch, n, ok := openingFencePrefix(trimmed); ok {
-			fenceChar, fenceLen = ch, n
+		line += strings.Count(src[cursor:b.Start], "\n")
+		cursor = b.Start
+		if line < firstFreeLine {
 			continue
 		}
 
-		tag := ""
-		switch {
-		case hasTagPrefix(trimmed, "details"):
-			tag = "details"
-		case hasTagPrefix(trimmed, "table"):
-			tag = "table"
-		default:
+		tag := previewHTMLContainerTag(src[b.Start:b.End])
+		if tag == "" {
 			continue
 		}
 
-		endLine := findClosingTagLine(lines, i, tag)
-		if endLine <= i {
+		openEnd := findTagClose(src, b.Start)
+		if openEnd < 0 {
 			continue
 		}
-		for k := i + 1; k < endLine; k++ {
+		closeStart, _ := findMatchingCloseTag(src, openEnd, tag)
+		if closeStart < 0 {
+			continue
+		}
+		endLine := line + strings.Count(src[b.Start:closeStart], "\n")
+		if endLine <= line {
+			continue
+		}
+		for k := line + 1; k < endLine; k++ {
 			if strings.TrimSpace(lines[k]) == "" {
 				cr := ""
 				if strings.HasSuffix(lines[k], "\r") {
@@ -227,7 +189,7 @@ func preserveHTMLContainerBlankLines(src string) string {
 				modified = true
 			}
 		}
-		i = endLine
+		firstFreeLine = endLine + 1
 	}
 
 	if !modified {
@@ -236,55 +198,14 @@ func preserveHTMLContainerBlankLines(src string) string {
 	return strings.Join(lines, "\n")
 }
 
-// findClosingTagLine returns the line index holding the matching </tag> for an
-// opening <tag> on openLine, or -1 if unclosed. Respects nested <tag> and fenced code.
-func findClosingTagLine(lines []string, openLine int, tag string) int {
-	depth := 0
-	var fenceChar byte
-	fenceLen := 0
-
-	for i := openLine; i < len(lines); i++ {
-		line := strings.TrimRight(lines[i], "\r")
-		trimmed := strings.TrimLeft(line, " \t")
-		if i > openLine {
-			if fenceLen > 0 {
-				if isClosingFenceLine(trimmed, fenceChar, fenceLen) {
-					fenceChar, fenceLen = 0, 0
-				}
-				continue
-			}
-			if ch, n, ok := openingFencePrefix(trimmed); ok {
-				fenceChar, fenceLen = ch, n
-				continue
-			}
-		}
-
-		for j := 0; j < len(line); {
-			if line[j] != '<' {
-				j++
-				continue
-			}
-			if hasTagPrefix(line[j:], tag) {
-				if end := findTagClose(line, j); end > j {
-					depth++
-					j = end
-					continue
-				}
-			}
-			if len(line[j:]) >= len(tag)+3 && line[j+1] == '/' && strings.EqualFold(line[j+2:j+2+len(tag)], tag) {
-				if end := findTagClose(line, j); end > j && strings.TrimSpace(line[j+2+len(tag):end-1]) == "" {
-					depth--
-					if depth == 0 {
-						return i
-					}
-					j = end
-					continue
-				}
-			}
-			j++
-		}
+func previewHTMLContainerTag(src string) string {
+	if hasTagPrefix(src, "details") {
+		return "details"
 	}
-	return -1
+	if hasTagPrefix(src, "table") {
+		return "table"
+	}
+	return ""
 }
 
 func hasCaseInsensitiveSubstr(s, lowerNeedle string) bool {
