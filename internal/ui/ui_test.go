@@ -810,3 +810,78 @@ func TestMarkdownBoldContrastAndBoldInlineCode(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestMarkdownCustomListBulletsAlignmentAndSpacing(t *testing.T) {
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "lists.md")
+	src := "- 预处理\n- 编译阶段\n  - 嵌套二级\n    - 嵌套三级\n\n" +
+		"1. 第一项\n2. 第二项\n3. 第三项\n4. 第四项\n5. 第五项\n6. 第六项\n7. 第七项\n8. 第八项\n9. 第九项\n10. 第十项\n\n" +
+		"- 含代码块\n\n  ```python\n  x = 1\n  ```\n"
+	if err := os.WriteFile(docPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(func() { a.Shutdown() })
+
+	tt := ui.NewTester(NewView(a), 980, 900)
+	a.OpenFile(docPath)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+	a.ToggleViewMode()
+	a.ToggleSidebarOpen()
+	tt.Frame()
+
+	// Enlarged vector bullet dot at depth 0 plus nested level markers.
+	dot, ok := tt.Find("无序列表圆点")
+	if !ok {
+		t.Fatalf("unordered bullet dot not found")
+	}
+	if dot.W < 7 || dot.H < 7 {
+		t.Fatalf("expected enlarged bullet >= 7pt, got %.1fx%.1f", dot.W, dot.H)
+	}
+	if _, ok := tt.Find("无序列表空心圆点"); !ok {
+		t.Fatalf("nested hollow bullet dot not found")
+	}
+	if _, ok := tt.Find("无序列表方块点"); !ok {
+		t.Fatalf("deep nested square bullet not found")
+	}
+
+	// Slightly tightened spacing between consecutive unordered list items.
+	u1, ok1 := tt.Find("预处理")
+	u2, ok2 := tt.Find("编译阶段")
+	if !ok1 || !ok2 {
+		t.Fatalf("unordered list items not found in %q", tt.Texts())
+	}
+	if gap := u2.Y - (u1.Y + u1.H); gap < 1 || gap > 5 {
+		t.Fatalf("unordered list item gap = %.2f, want ~3.3pt (1..5)", gap)
+	}
+
+	// Ordered list numbers are left-aligned (1. and 10. share the same left edge) and do not overlap text.
+	n1, ok1 := tt.Find("1.")
+	n10, ok2 := tt.Find("10.")
+	item10, ok3 := tt.Find("第十项")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("ordered list markers/items not found in %q", tt.Texts())
+	}
+	if diff := n1.X - n10.X; diff < -0.5 || diff > 0.5 {
+		t.Fatalf("ordered list markers not left-aligned: 1.X=%.2f, 10.X=%.2f", n1.X, n10.X)
+	}
+	if n10.X+n10.W > item10.X+0.5 {
+		t.Fatalf("10. marker (right=%.2f) overlaps item text (left=%.2f)", n10.X+n10.W, item10.X)
+	}
+
+	// Code block nested inside a list item still edits the exact source fence line.
+	if err := tt.Click("切换代码块语言"); err != nil {
+		t.Fatalf("click nested code language selector: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("选择语言 go"); err != nil {
+		t.Fatalf("select go for nested code block: %v", err)
+	}
+	tt.Frame()
+	gotSrc := a.ActiveTab().Editor.Buffer.Snapshot().String()
+	if !strings.Contains(gotSrc, "  ```go\n  x = 1\n  ```") {
+		t.Fatalf("nested code block fence not updated in source:\n%s", gotSrc)
+	}
+	assertNoReactiveIssues(t, tt)
+}

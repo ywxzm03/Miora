@@ -172,33 +172,49 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 					}
 
 					// Per-tab independent Options: explicit GFM extensions, shared cached local/remote image loader,
-					// zero-fork heading ordinal AnchorBlock and 0-height heading sentinels for scroll-spy.
+					// zero-fork heading ordinal AnchorBlock, custom list styling, and 0-height heading sentinels for scroll-spy.
 					th := markdownTheme()
+					anchorBlock := func(d *parser.Document, name string) int {
+						return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
+					}
+					onChangeLang := func(sourceLine int, newLang string) bool {
+						return a.SetCodeBlockLanguage(tab, sourceLine, newLang)
+					}
+					registerSentinel := func(ord int) {
+						el := new(ui.Element)
+						ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
+						mount.sentinels[ord] = el
+						ui.OnCleanup(func() {
+							if mount.sentinels[ord] == el {
+								delete(mount.sentinels, ord)
+							}
+						})
+					}
 					opts := &markdown.Options{
-						Theme:      th,
-						Extensions: parser.GFM,
-						LoadImage:  vb.images.MarkdownLoader(baseDir),
-						AnchorBlock: func(d *parser.Document, name string) int {
-							return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
-						},
+						Theme:       th,
+						Extensions:  parser.GFM,
+						LoadImage:   vb.images.MarkdownLoader(baseDir),
+						AnchorBlock: anchorBlock,
 						CodeBlock: func(b *markdown.CodeBlockView) {
-							codeBlockView(b, th, func(sourceLine int, newLang string) bool {
-								return a.SetCodeBlockLanguage(tab, sourceLine, newLang)
-							})
+							codeBlockView(b, th, onChangeLang)
 						},
 						Block: func(d *parser.Document, i int) bool {
 							switch d.Block(i).Kind {
 							case parser.Heading:
-								ord := mdxmd.HeadingOrdinal(d, i)
-								el := new(ui.Element)
-								ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
-								mount.sentinels[ord] = el
-								ui.OnCleanup(func() {
-									if mount.sentinels[ord] == el {
-										delete(mount.sentinels, ord)
-									}
-								})
+								registerSentinel(mdxmd.HeadingOrdinal(d, i))
 								return false
+							case parser.List:
+								listBlockView(d, i, mdxmd.ListDepth(d, i), &listRenderCtx{
+									th:                      th,
+									images:                  vb.images,
+									baseDir:                 baseDir,
+									refDefs:                 mdxmd.ExtractLinkRefDefs(d.Source()),
+									onImageLink:             onImageLink,
+									onChangeLang:            onChangeLang,
+									registerHeadingSentinel: registerSentinel,
+									anchorBlock:             anchorBlock,
+								})
+								return true
 							case parser.Paragraph, parser.HTMLBlock:
 								if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
 									imageBlockView(vb.images, baseDir, blk, onImageLink)

@@ -71,7 +71,14 @@ var lightPalette = palette{
 	TopBarMinHeight:   44,
 }
 
-const markdownLetterSpacing float32 = 0.4
+const (
+	markdownLetterSpacing float32 = 0.4
+	listLineHeight        float32 = 1.58
+	listLooseSpacing      float32 = 0.62
+	listBulletSize        float32 = 7.5
+)
+
+var listMarkerColor = s.Hex("#787878")
 
 func markdownCodeColors() *markdown.CodeColors {
 	// Explicit light-surface palette so code remains crisp regardless of OS dark/light mode.
@@ -124,7 +131,7 @@ func markdownTheme() *markdown.Theme {
 		CodeSize:            0.875,
 		InlineCodeSize:      0.88,
 		BlockSpacing:        0.9,
-		ItemSpacing:         0.35,
+		ItemSpacing:         0.22,
 		ListIndent:          1.6,
 		QuoteBar:            s.Hex("#DCDCE0"),
 		QuoteText:           s.Hex("#6B6B72"),

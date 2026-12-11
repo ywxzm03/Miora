@@ -1,0 +1,254 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
+
+	mdxmd "mdx/internal/markdown"
+	"mdx/internal/media"
+)
+
+type listRenderCtx struct {
+	th                      *markdown.Theme
+	images                  *media.Loader
+	baseDir                 string
+	refDefs                 string
+	onImageLink             func(dest string)
+	onChangeLang            func(sourceLine int, newLang string) bool
+	registerHeadingSentinel func(ord int)
+	anchorBlock             func(d *parser.Document, name string) int
+}
+
+func listBlockView(d *parser.Document, listIdx, depth int, ctx *listRenderCtx) {
+	b := d.Block(listIdx)
+	th := ctx.th
+
+	var itemIndices []int
+	for k := listIdx + 1; k < b.Next; k = d.Block(k).Next {
+		itemIndices = append(itemIndices, k)
+	}
+	if len(itemIndices) == 0 {
+		return
+	}
+
+	gutterW := th.FontSize * th.ListIndent
+	if b.Ordered {
+		lastNum := b.Number + len(itemIndices) - 1
+		widest := fmt.Sprintf("%d%c", lastNum, b.Marker)
+		shaped := ui.Current().ShapeText(widest, s.Of(s.Font(th.Font), s.FontSize(th.FontSize)), 0)
+		gutterW = max(th.FontSize*1.5, shaped.Width+th.FontSize*0.45)
+	}
+
+	inQuote := mdxmd.InsidePlainQuote(d, listIdx)
+	itemGap := th.FontSize * listLooseSpacing
+	if b.Tight {
+		itemGap = th.FontSize * th.ItemSpacing
+	}
+
+	ui.Column().Role(ui.RoleList).Style(s.Width(s.Fill)).Children(func() {
+		for idx, itemIdx := range itemIndices {
+			topPad := float32(0)
+			if idx > 0 {
+				topPad = itemGap
+			}
+			ib := d.Block(itemIdx)
+			ui.Row().Role(ui.RoleListItem).Style(
+				s.Width(s.Fill),
+				s.Align(s.Start),
+				s.Padding(topPad, 0, 0, 0),
+			).Children(func() {
+				listItemMarkerView(th, b.Ordered, b.Number+idx, b.Marker, depth, gutterW, ib.Task)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					listItemBodyView(d, itemIdx, depth, b.Tight, inQuote, ctx)
+				})
+			})
+		}
+	})
+}
+
+func listItemMarkerView(th *markdown.Theme, ordered bool, num int, marker byte, depth int, gutterW float32, task parser.Task) {
+	firstLineH := th.FontSize * listLineHeight
+	box := ui.Row().Style(
+		s.Width(gutterW),
+		s.NoShrink(true),
+	).Unselectable()
+
+	box.Children(func() {
+		switch {
+		case task != parser.NoTask:
+			listTaskCheckboxView(th, firstLineH, task == parser.Checked)
+		case ordered:
+			ui.Text(fmt.Sprintf("%d%c", num, marker)).Style(
+				s.Width(gutterW),
+				s.FontSize(th.FontSize),
+				s.LineHeight(listLineHeight),
+				s.LetterSpacing(0),
+				s.TextColor(listMarkerColor),
+				s.TextAlign(s.Start),
+			)
+		default:
+			ui.Row().Style(
+				s.Width(gutterW),
+				s.Height(firstLineH),
+				s.Align(s.Center),
+				s.Padding(0, 0, 0, 4),
+			).Children(func() {
+				listBulletDotView(depth)
+			})
+		}
+	})
+}
+
+func listBulletDotView(depth int) {
+	switch depth {
+	case 0:
+		ui.Box().Label("无序列表圆点").Role(ui.RoleNone).Style(
+			s.Width(listBulletSize),
+			s.Height(listBulletSize),
+			s.Radius(999),
+			s.Background(listMarkerColor),
+			s.NoShrink(true),
+		)
+	case 1:
+		ui.Box().Label("无序列表空心圆点").Role(ui.RoleNone).Style(
+			s.Width(listBulletSize),
+			s.Height(listBulletSize),
+			s.Radius(999),
+			s.BorderWidth(1.5),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(listMarkerColor),
+			s.NoShrink(true),
+		)
+	default:
+		ui.Box().Label("无序列表方块点").Role(ui.RoleNone).Style(
+			s.Width(listBulletSize-1),
+			s.Height(listBulletSize-1),
+			s.Radius(1.5),
+			s.Background(listMarkerColor),
+			s.NoShrink(true),
+		)
+	}
+}
+
+func listTaskCheckboxView(th *markdown.Theme, firstLineH float32, checked bool) {
+	size := th.FontSize * 0.92
+	ui.Row().Style(s.Height(firstLineH), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		styleAttr := s.Of(
+			s.Width(size),
+			s.Height(size),
+			s.Radius(max(3, size/5)),
+			s.NoShrink(true),
+		)
+		if checked {
+			styleAttr = s.Of(styleAttr, s.Background(th.Checkbox))
+		} else {
+			styleAttr = s.Of(styleAttr, s.BorderWidth(1.5), s.BorderStyle(s.Solid), s.BorderColor(listMarkerColor))
+		}
+		cb := ui.Box().Role(ui.RoleCheckBox).Checked(checked).ReadOnly(true).Style(styleAttr)
+		if checked {
+			cb.Draw(func(p *ui.Painter, r ui.Rect) {
+				var path ui.Path
+				path.MoveTo(r.X+r.W*0.25, r.Y+r.H*0.52)
+				path.LineTo(r.X+r.W*0.43, r.Y+r.H*0.7)
+				path.LineTo(r.X+r.W*0.76, r.Y+r.H*0.32)
+				p.StrokePath(&path, max(1.5, r.W/9), s.RGB(255, 255, 255))
+			})
+		}
+	})
+}
+
+func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote bool, ctx *listRenderCtx) {
+	th := ctx.th
+	ib := d.Block(itemIdx)
+	childGap := th.FontSize * listLooseSpacing
+	if tight {
+		childGap = th.FontSize * th.ItemSpacing
+	}
+
+	first := true
+	for c := itemIdx + 1; c < ib.Next; c = d.Block(c).Next {
+		cb := d.Block(c)
+		if cb.Kind == parser.Paragraph && d.LineCount(c) == 0 {
+			continue
+		}
+		topPad := float32(0)
+		if !first {
+			topPad = childGap
+		}
+		first = false
+
+		ui.Column().Style(s.Width(s.Fill), s.Padding(topPad, 0, 0, 0)).Children(func() {
+			switch cb.Kind {
+			case parser.List:
+				listBlockView(d, c, depth+1, ctx)
+			case parser.Paragraph, parser.HTMLBlock:
+				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onImageLink)
+					return
+				}
+				renderListChildMarkdown(d, c, inQuote, ctx)
+			case parser.Heading:
+				ctx.registerHeadingSentinel(mdxmd.HeadingOrdinal(d, c))
+				renderListChildMarkdown(d, c, inQuote, ctx)
+			default:
+				renderListChildMarkdown(d, c, inQuote, ctx)
+			}
+		})
+	}
+}
+
+func renderListChildMarkdown(d *parser.Document, blockIdx int, inQuote bool, ctx *listRenderCtx) {
+	childSrc := mdxmd.ExtractChildBlockMarkdown(d, blockIdx)
+	if childSrc == "" {
+		return
+	}
+	if ctx.refDefs != "" && strings.Contains(childSrc, "[") {
+		childSrc += "\n\n" + ctx.refDefs
+	}
+
+	childTheme := *ctx.th
+	childTheme.LineHeight = listLineHeight
+	if inQuote {
+		childTheme.Text = ctx.th.QuoteText
+	}
+
+	cb := d.Block(blockIdx)
+	baseLine := mdxmd.SourceLineAt(d.Source(), cb.Start)
+
+	childOpts := &markdown.Options{
+		Theme:          &childTheme,
+		Extensions:     parser.GFM,
+		LoadImage:      ctx.images.MarkdownLoader(ctx.baseDir),
+		AnchorBlock:    ctx.anchorBlock,
+		ShareSelection: true,
+		CodeBlock: func(b *markdown.CodeBlockView) {
+			codeBlockView(b, &childTheme, func(sourceLine int, newLang string) bool {
+				if sourceLine <= 0 {
+					return false
+				}
+				return ctx.onChangeLang(baseLine+sourceLine-1, newLang)
+			})
+		},
+		Block: func(sub *parser.Document, i int) bool {
+			switch sub.Block(i).Kind {
+			case parser.List:
+				listBlockView(sub, i, 0, ctx)
+				return true
+			case parser.Paragraph, parser.HTMLBlock:
+				if blk, ok := mdxmd.ExtractImageBlock(sub, i); ok {
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onImageLink)
+					return true
+				}
+			}
+			return false
+		},
+	}
+
+	v := markdown.View(childSrc, childOpts)
+	v.Style(s.LetterSpacing(markdownLetterSpacing))
+}
