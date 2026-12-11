@@ -60,7 +60,7 @@ func readerPaneView(a *app.App, vb *viewBridge) {
 					ui.Show(func() bool { return a.ViewMode.Get() == app.ModePreview }, func() {
 						previewTabView(a, tab, vb)
 					}, func() {
-						editTabView(tab)
+						editTabView(tab, vb)
 					})
 				})
 			})
@@ -128,13 +128,14 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.NoIndentGuides = true
 	ed.NoActiveLine = true
 	ed.NoScrollPastEnd = true
+	ed.NoScrollbars = true
 	ed.Theme = editorTheme(baseTheme)
 	ed.Font = editor.Font{Size: 15.5}
 	ed.LineHeight = 1.65
 	ed.Bindings = editorBindings
 }
 
-func editTabView(tab *app.Tab) {
+func editTabView(tab *app.Tab, vb *viewBridge) {
 	c := ui.Current()
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
 
@@ -145,17 +146,49 @@ func editTabView(tab *app.Tab) {
 		ui.OnCleanup(urlCtrl.detach)
 	}
 
-	ui.Box().Style(
+	var edEl ui.Element
+	viewport := ui.Box().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.Align(s.Center),
 		s.Background(lightPalette.EditorBg),
-	).Children(func() {
+		s.Overflow(s.Clip),
+	)
+	read := func() readerScrollMetrics {
+		return editorReaderScroll(tab.Editor, viewport.LayoutBounds().H)
+	}
+	scrollTo := func(y float32) {
+		tab.Editor.SetScrollY(float64(y))
+		edEl.Relayout()
+	}
+	pose, onScroll := readerElasticScroll(read, scrollTo)
+	viewport.OnScroll(func(ev ui.ScrollEvent) bool {
+		if onScroll(ev) {
+			return true
+		}
+		if ev.DY == 0 || ev.Mods&ui.Shift != 0 {
+			return false
+		}
+		x, y := viewport.LocalToWindow(ev.X, ev.Y)
+		r := edEl.Bounds()
+		if x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
+			return false
+		}
+		// 在正文两侧的留白上滚动时也移动编辑器
+		m := read()
+		next := min(m.maxY, max(0, m.y+ev.DY))
+		if next == m.y {
+			return false
+		}
+		scrollTo(next)
+		return true
+	}).Children(func() {
 		wrap := ui.Box().Style(
 			s.Width(s.Fill),
 			s.MaxWidth(860),
 			s.Height(s.Fill),
 			s.Padding(16, 28, readerBottomPadding, 28),
+			pose,
 		)
 		if urlCtrl != nil {
 			wrap.OnHover(func(in bool) {
@@ -165,23 +198,46 @@ func editTabView(tab *app.Tab) {
 			})
 		}
 		wrap.Children(func() {
-			edEl := editor.View(tab.Editor).
+			edEl = editor.View(tab.Editor).
 				Style(s.Width(s.Fill), s.Height(s.Fill))
 			edEl.Focus()
 			if urlCtrl != nil {
 				urlCtrl.el = edEl
-				edEl.DrawOver(urlCtrl.drawUnderlines)
 			}
+			lastRatio := -1.0
+			edEl.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				if urlCtrl != nil {
+					urlCtrl.drawUnderlines(p, r)
+				}
+				m := read()
+				ratio := readerProgressRatio(m.y, m.maxY)
+				if ratio != lastRatio {
+					lastRatio = ratio
+					c.Post(func() {
+						if edEl.Valid() {
+							vb.editProgress.Set(editReadingProgress{tabID: tab.ID, ratio: ratio})
+						}
+					})
+				}
+			})
 		})
 	})
 }
 
 func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 	var scrollEl ui.Element
+	state := tab.PreviewScroll
+	pose, onScroll := readerElasticScroll(func() readerScrollMetrics {
+		return readerScrollMetrics{y: state.Y(), maxY: state.MaxY(), height: scrollEl.LayoutBounds().H}
+	}, func(y float32) {
+		state.ScrollTo(0, y)
+	})
 
 	ui.ScrollView().
 		Ref(&scrollEl).
-		TrackScroll(tab.PreviewScroll).
+		TrackScroll(state).
+		ScrollbarAxes(true, false).
+		OnScroll(onScroll).
 		Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
@@ -191,6 +247,7 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Padding(16, 36, readerBottomPadding, 36),
+			pose,
 		).Children(func() {
 			ui.Box().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {
 				ui.DynamicOn(tab.PreviewEpoch.Get, func(_ uint64) {

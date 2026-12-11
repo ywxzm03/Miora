@@ -12,10 +12,11 @@ import (
 
 // viewBridge coordinates preview anchor jumps and shared document renderers.
 type viewBridge struct {
-	mounts  map[string]*previewMount
-	images  *media.Loader
-	math    *media.MathRenderer
-	mermaid *media.MermaidRenderer
+	mounts       map[string]*previewMount
+	images       *media.Loader
+	math         *media.MathRenderer
+	mermaid      *media.MermaidRenderer
+	editProgress *ui.Signal[editReadingProgress]
 }
 
 func newViewBridge(loader *media.Loader) *viewBridge {
@@ -23,10 +24,11 @@ func newViewBridge(loader *media.Loader) *viewBridge {
 		loader = media.NewLoader(media.Options{})
 	}
 	return &viewBridge{
-		mounts:  make(map[string]*previewMount),
-		images:  loader,
-		math:    media.NewMathRenderer(),
-		mermaid: media.NewMermaidRenderer(),
+		mounts:       make(map[string]*previewMount),
+		images:       loader,
+		math:         media.NewMathRenderer(),
+		mermaid:      media.NewMermaidRenderer(),
+		editProgress: ui.NewSignal(editReadingProgress{}),
 	}
 }
 
@@ -94,9 +96,9 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 				s.Background(lightPalette.EditorBg),
 			).Children(func() {
 				ui.Show(a.ImmersiveMode, func() {
-					immersiveTopBarView(a)
+					immersiveTopBarView(a, vb)
 				}, func() {
-					rightHeaderView(a)
+					rightHeaderView(a, vb)
 				})
 				readerPaneView(a, vb)
 			})

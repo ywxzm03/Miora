@@ -9,7 +9,7 @@ import (
 	"mdx/internal/app"
 )
 
-func rightHeaderView(a *app.App) {
+func rightHeaderView(a *app.App, vb *viewBridge) {
 	bar := ui.Current().TitleBar()
 	isActive := ui.NewSelector(a.ActiveTabID)
 
@@ -75,6 +75,7 @@ func rightHeaderView(a *app.App) {
 				})
 			})
 		})
+		readingProgressView(a, vb)
 	})
 }
 
@@ -91,7 +92,7 @@ func immersiveToggleButton(a *app.App) {
 // immersiveTopBarView keeps a clean draggable titlebar strip in immersive mode so article content
 // clears window controls on both macOS and Windows; all tabs and icons stay hidden at rest, while
 // hovering the top strip reveals the exit-immersive icon.
-func immersiveTopBarView(a *app.App) {
+func immersiveTopBarView(a *app.App, vb *viewBridge) {
 	bar := ui.Current().TitleBar()
 	hovered := ui.NewSignal(false)
 
@@ -111,6 +112,7 @@ func immersiveTopBarView(a *app.App) {
 		ui.Show(hovered, func() {
 			immersiveToggleButton(a)
 		})
+		readingProgressView(a, vb)
 	})
 }
 
