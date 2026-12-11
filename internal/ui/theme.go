@@ -68,6 +68,8 @@ var lightPalette = palette{
 	TopBarMinHeight:   44,
 }
 
+const markdownLetterSpacing float32 = 0.4
+
 func markdownTheme() *markdown.Theme {
 	return &markdown.Theme{
 		FontSize:            15,
@@ -96,12 +98,12 @@ func markdownTheme() *markdown.Theme {
 		TableHeader:         s.Hex("#F7F7F8"),
 		TableCellPadding:    [2]float32{0.75, 0.5},
 		Headings: [6]markdown.HeadingStyle{
-			{Size: 1.75, Weight: s.Bold, Top: 1.0, Bottom: 0.55, Rule: true},
-			{Size: 1.4, Weight: s.Bold, Top: 1.25, Bottom: 0.45},
-			{Size: 1.18, Weight: s.Weight(600), Top: 1.1, Bottom: 0.35},
-			{Size: 1.05, Weight: s.Weight(600), Top: 1.0, Bottom: 0.3},
-			{Size: 0.98, Weight: s.Weight(600), Top: 0.9, Bottom: 0.25},
-			{Size: 0.92, Weight: s.Weight(600), Color: lightPalette.TextSecondary, Top: 0.9, Bottom: 0.25},
+			{Size: 2.75, Weight: s.Bold, Top: 0.9, Bottom: 0.65},
+			{Size: 2.15, Weight: s.Bold, Top: 1.4, Bottom: 0.55},
+			{Size: 1.75, Weight: s.Bold, Top: 1.25, Bottom: 0.45},
+			{Size: 1.45, Weight: s.Weight(600), Top: 1.1, Bottom: 0.38},
+			{Size: 1.25, Weight: s.Weight(600), Top: 1.0, Bottom: 0.32},
+			{Size: 1.12, Weight: s.Weight(600), Color: lightPalette.TextSecondary, Top: 0.95, Bottom: 0.28},
 		},
 	}
 }

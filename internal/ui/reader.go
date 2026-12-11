@@ -166,6 +166,9 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 						AnchorBlock: func(d *parser.Document, name string) int {
 							return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
 						},
+						CodeBlock: func(b *markdown.CodeBlockView) {
+							markdown.DefaultCodeBlock(b).Style(s.LetterSpacing(0))
+						},
 						Block: func(d *parser.Document, i int) bool {
 							if d.Block(i).Kind != parser.Heading {
 								return false
@@ -184,6 +187,7 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 					}
 
 					mount.view = markdown.View(tab.PreviewText, opts)
+					mount.view.Style(s.LetterSpacing(markdownLetterSpacing))
 					vb.mounts[tab.ID] = mount
 					ui.OnCleanup(func() {
 						if vb.mounts[tab.ID] == mount {
