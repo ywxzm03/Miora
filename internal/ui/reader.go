@@ -209,7 +209,9 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 						},
 					}
 
-					mount.view = markdown.View(tab.PreviewText, opts)
+					mount.view = markdown.View(func() string {
+						return mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Get())
+					}, opts)
 					mount.view.Style(s.LetterSpacing(markdownLetterSpacing))
 					vb.mounts[tab.ID] = mount
 					ui.OnCleanup(func() {

@@ -12,10 +12,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -743,5 +745,68 @@ func TestMarkdownLocalRemoteAndHTMLImageRendering(t *testing.T) {
 		return ok && !tt.HasText("图片加载失败 · flaky remote")
 	})
 
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestMarkdownBoldContrastAndBoldInlineCode(t *testing.T) {
+	th := markdownTheme()
+	if th.Text == th.Strong {
+		t.Fatalf("expected body text color (%v) to differ from strong color (%v)", th.Text, th.Strong)
+	}
+	if th.StrongWeight < s.Bold {
+		t.Fatalf("StrongWeight = %v, want >= Bold (%v)", th.StrongWeight, s.Bold)
+	}
+
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "bold.md")
+	src := "`test`\n\n**`test`**\n\nfoo**`test`**bar\n\nGCC**`gcc -E`**命令\n"
+	if err := os.WriteFile(docPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(func() { a.Shutdown() })
+
+	tt := ui.NewTester(NewView(a), 900, 640)
+	a.OpenFile(docPath)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+	a.ToggleViewMode()
+	tt.Frame()
+
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "**") {
+			t.Fatalf("unexpected literal ** in preview text: %q", txt)
+		}
+	}
+	if !tt.HasText("footestbar") || !tt.HasText("GCCgcc -E命令") {
+		t.Fatalf("expected adjacent bold inline code text in preview, got %q", tt.Texts())
+	}
+
+	plainRect, ok1 := tt.Find("test")
+	if !ok1 {
+		t.Fatalf("plain code rect not found in %q", tt.Texts())
+	}
+	img := tt.Image()
+	darkIn := func(r ui.Rect) int {
+		n := 0
+		x0, y0 := max(0, int(r.X)), max(0, int(r.Y))
+		x1, y1 := min(img.Bounds().Max.X, int(r.X+r.W)), min(img.Bounds().Max.Y, int(r.Y+r.H))
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				c := img.RGBAAt(x, y)
+				if c.R < 140 && c.G < 140 && c.B < 140 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	boldRect := plainRect
+	boldRect.Y = plainRect.Y + plainRect.H + 10
+	boldRect.H = plainRect.H + 12
+	if darkIn(boldRect) <= darkIn(plainRect) {
+		t.Fatalf("expected **`test`** (%d dark px) to render heavier than `test` (%d dark px)", darkIn(boldRect), darkIn(plainRect))
+	}
 	assertNoReactiveIssues(t, tt)
 }
