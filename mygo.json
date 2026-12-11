@@ -1,0 +1,6 @@
+{
+  "name": "MDX",
+  "identifier": "com.example.mdx",
+  "version": "0.1.0",
+  "out": "build"
+}
