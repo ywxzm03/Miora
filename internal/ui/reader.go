@@ -107,7 +107,7 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.NoIndentGuides = true
 	ed.NoActiveLine = true
 	ed.Theme = editorTheme(baseTheme)
-	ed.Font = editor.Font{Size: 14.5}
+	ed.Font = editor.Font{Size: 15.5}
 	ed.LineHeight = 1.65
 	ed.Bindings = editorBindings
 }
@@ -116,21 +116,40 @@ func editTabView(tab *app.Tab) {
 	c := ui.Current()
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
 
+	var urlCtrl *markdownURLController
+	if isMarkdownEditor(tab.Editor) {
+		urlCtrl = newMarkdownURLController(tab.Editor, c.OpenURL)
+		urlCtrl.attach()
+		ui.OnCleanup(urlCtrl.detach)
+	}
+
 	ui.Box().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.Align(s.Center),
 		s.Background(lightPalette.EditorBg),
 	).Children(func() {
-		ui.Box().Style(
+		wrap := ui.Box().Style(
 			s.Width(s.Fill),
 			s.MaxWidth(860),
 			s.Height(s.Fill),
 			s.Padding(16, 28, 24, 28),
-		).Children(func() {
-			editor.View(tab.Editor).
-				Style(s.Width(s.Fill), s.Height(s.Fill)).
-				Focus()
+		)
+		if urlCtrl != nil {
+			wrap.OnHover(func(in bool) {
+				if !in {
+					urlCtrl.leave()
+				}
+			})
+		}
+		wrap.Children(func() {
+			edEl := editor.View(tab.Editor).
+				Style(s.Width(s.Fill), s.Height(s.Fill))
+			edEl.Focus()
+			if urlCtrl != nil {
+				urlCtrl.el = edEl
+				edEl.DrawOver(urlCtrl.drawUnderlines)
+			}
 		})
 	})
 }

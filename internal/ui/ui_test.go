@@ -815,7 +815,11 @@ func TestMarkdownCustomListBulletsAlignmentAndSpacing(t *testing.T) {
 	dir := t.TempDir()
 	docPath := filepath.Join(dir, "lists.md")
 	src := "- 预处理\n- 编译阶段\n  - 嵌套二级\n    - 嵌套三级\n\n" +
+		"1. 单数项一\n2. 单数项二\n\n" +
+		"---\n\n" +
 		"1. 第一项\n2. 第二项\n3. 第三项\n4. 第四项\n5. 第五项\n6. 第六项\n7. 第七项\n8. 第八项\n9. 第九项\n10. 第十项\n\n" +
+		"---\n\n" +
+		"99. 九十九项\n100. 第一百项\n\n" +
 		"- 含代码块\n\n  ```python\n  x = 1\n  ```\n"
 	if err := os.WriteFile(docPath, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
@@ -824,7 +828,7 @@ func TestMarkdownCustomListBulletsAlignmentAndSpacing(t *testing.T) {
 	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
 	t.Cleanup(func() { a.Shutdown() })
 
-	tt := ui.NewTester(NewView(a), 980, 900)
+	tt := ui.NewTester(NewView(a), 980, 1100)
 	a.OpenFile(docPath)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 	a.ToggleViewMode()
@@ -856,18 +860,30 @@ func TestMarkdownCustomListBulletsAlignmentAndSpacing(t *testing.T) {
 		t.Fatalf("unordered list item gap = %.2f, want ~3.3pt (1..5)", gap)
 	}
 
-	// Ordered list numbers are left-aligned (1. and 10. share the same left edge) and do not overlap text.
+	// Ordered list numbers are left-aligned and shift the entire list's text right
+	// by one exact digit width each time the maximum number gains a digit (9 -> 10 -> 100).
 	n1, ok1 := tt.Find("1.")
 	n10, ok2 := tt.Find("10.")
-	item10, ok3 := tt.Find("第十项")
-	if !ok1 || !ok2 || !ok3 {
+	oneDigitItem, ok3 := tt.Find("单数项一")
+	twoDigitFirst, ok4 := tt.Find("第一项")
+	twoDigitTenth, ok5 := tt.Find("第十项")
+	threeDigitItem, ok6 := tt.Find("第一百项")
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
 		t.Fatalf("ordered list markers/items not found in %q", tt.Texts())
 	}
 	if diff := n1.X - n10.X; diff < -0.5 || diff > 0.5 {
 		t.Fatalf("ordered list markers not left-aligned: 1.X=%.2f, 10.X=%.2f", n1.X, n10.X)
 	}
-	if n10.X+n10.W > item10.X+0.5 {
-		t.Fatalf("10. marker (right=%.2f) overlaps item text (left=%.2f)", n10.X+n10.W, item10.X)
+	if diff := twoDigitFirst.X - twoDigitTenth.X; diff < -0.5 || diff > 0.5 {
+		t.Fatalf("items inside 2-digit list should align vertically: item1.X=%.2f, item10.X=%.2f", twoDigitFirst.X, twoDigitTenth.X)
+	}
+	shift1to2 := twoDigitFirst.X - oneDigitItem.X
+	shift2to3 := threeDigitItem.X - twoDigitFirst.X
+	if shift1to2 < 6 || shift1to2 > 13 {
+		t.Fatalf("1-digit -> 2-digit text shift = %.2f, want ~1 digit width (6..13)", shift1to2)
+	}
+	if diff := shift2to3 - shift1to2; diff < -1 || diff > 1 {
+		t.Fatalf("expected uniform per-digit shift: 1->2=%.2f, 2->3=%.2f", shift1to2, shift2to3)
 	}
 
 	// Code block nested inside a list item still edits the exact source fence line.
@@ -882,6 +898,116 @@ func TestMarkdownCustomListBulletsAlignmentAndSpacing(t *testing.T) {
 	gotSrc := a.ActiveTab().Editor.Buffer.Snapshot().String()
 	if !strings.Contains(gotSrc, "  ```go\n  x = 1\n  ```") {
 		t.Fatalf("nested code block fence not updated in source:\n%s", gotSrc)
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestEditModeDarkBlueHighlightsAndURLCmdHover(t *testing.T) {
+	// Even when the OS theme is dark, editor Markdown highlights must stay explicit dark blue (no light blue).
+	darkBase := &ui.Theme{Dark: true}
+	th := editorTheme(darkBase)
+	for _, k := range []editor.TokenKind{
+		editor.TokenHeading, editor.TokenCode, editor.TokenLink, editor.TokenString,
+		editor.TokenProperty, editor.TokenConstant, editor.TokenNumber, editor.TokenAttribute, editor.TokenEscape,
+	} {
+		if th.Tokens[k].Color != editorDarkBlue {
+			t.Fatalf("token %v color = %v, want dark blue %v", k, th.Tokens[k].Color, editorDarkBlue)
+		}
+	}
+	if th.Tokens[editor.TokenVariable].Color != editorURLColor || th.Tokens[editor.TokenInvalid].Color != editorURLHoverColor {
+		t.Fatalf("unexpected URL token colors: default=%v hover=%v", th.Tokens[editor.TokenVariable].Color, th.Tokens[editor.TokenInvalid].Color)
+	}
+
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "edit.md")
+	src := "# Heading\n\nLink [site](https://mygo.run/docs) and ![img](https://cdn.example.com/a.png)\n"
+	if err := os.WriteFile(docPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(func() { a.Shutdown() })
+
+	tt := ui.NewTester(NewView(a), 920, 420)
+	tt.SetDark(true)
+	a.OpenFile(docPath)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+	a.ToggleSidebarOpen()
+	tt.Frame()
+
+	ed := a.ActiveTab().Editor
+	edBox, ok := tt.Find("Code editor")
+	if !ok {
+		t.Fatalf("editor box not found")
+	}
+	urlOff := strings.Index(src, "https://mygo.run/docs")
+	urlStart, ok1 := ed.Rect(urlOff)
+	urlEnd, ok2 := ed.Rect(urlOff + len("https://mygo.run/docs"))
+	if !ok1 || !ok2 {
+		t.Fatalf("failed to locate URL rect in editor")
+	}
+	urlBox := ui.Rect{
+		X: edBox.X + urlStart.X,
+		Y: edBox.Y + urlStart.Y,
+		W: urlEnd.X - urlStart.X,
+		H: urlStart.H,
+	}
+
+	countColor := func(r ui.Rect, match func(c color.RGBA) bool) int {
+		img := tt.Image()
+		n := 0
+		x0, y0 := max(0, int(r.X)), max(0, int(r.Y))
+		x1, y1 := min(img.Bounds().Max.X, int(r.X+r.W)), min(img.Bounds().Max.Y, int(r.Y+r.H))
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				if match(img.RGBAAt(x, y)) {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	isBlack := func(c color.RGBA) bool { return c.R < 40 && c.G < 40 && c.B < 40 }
+	isLightBlue := func(c color.RGBA) bool { return c.B > 210 && c.G > 120 && c.R < 110 }
+
+	// Default state: URL has black text and a black underline, with zero light-blue pixels.
+	underlineBox := ui.Rect{X: urlBox.X, Y: urlBox.Y + urlBox.H - 4, W: urlBox.W, H: 4}
+	if n := countColor(underlineBox, isBlack); n < 40 {
+		t.Fatalf("expected black underline under URL, got %d black pixels", n)
+	}
+	if n := countColor(urlBox, isLightBlue); n != 0 {
+		t.Fatalf("expected 0 light-blue pixels on default URL, got %d", n)
+	}
+
+	// Cmd + hover turns the URL text and underline to light blue.
+	hoverPt := ui.Point{X: urlBox.X + urlBox.W/2, Y: urlBox.Y + urlBox.H/2}
+	tt.HoldModifiers(ui.Cmd)
+	tt.MoveTo(hoverPt)
+	tt.Frame()
+	tt.Frame()
+	if n := countColor(urlBox, isLightBlue); n < 60 {
+		t.Fatalf("expected light-blue pixels on Cmd+hovered URL, got %d", n)
+	}
+	if n := countColor(underlineBox, isLightBlue); n < 40 {
+		t.Fatalf("expected light-blue underline on Cmd+hovered URL, got %d", n)
+	}
+
+	// Cmd + click opens the URL cleanly.
+	tt.ClickAt(hoverPt)
+	tt.Frame()
+	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != "https://mygo.run/docs" {
+		t.Fatalf("OpenedURLs after Cmd+click = %v, want [https://mygo.run/docs]", got)
+	}
+
+	// Releasing Cmd restores black text + black underline.
+	tt.HoldModifiers(0)
+	tt.Frame()
+	tt.Frame()
+	if n := countColor(urlBox, isLightBlue); n != 0 {
+		t.Fatalf("expected light-blue hover to clear after releasing Cmd, got %d px", n)
+	}
+	if n := countColor(underlineBox, isBlack); n < 40 {
+		t.Fatalf("expected black underline restored after releasing Cmd, got %d px", n)
 	}
 	assertNoReactiveIssues(t, tt)
 }

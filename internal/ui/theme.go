@@ -75,10 +75,15 @@ const (
 	markdownLetterSpacing float32 = 0.4
 	listLineHeight        float32 = 1.58
 	listLooseSpacing      float32 = 0.62
-	listBulletSize        float32 = 7.5
+	listBulletSize        float32 = 8
 )
 
-var listMarkerColor = s.Hex("#787878")
+var (
+	listMarkerColor     = s.Hex("#787878")
+	editorDarkBlue      = s.Hex("#1554B3")
+	editorURLColor      = s.Hex("#000000")
+	editorURLHoverColor = s.Hex("#389BFF")
+)
 
 func markdownCodeColors() *markdown.CodeColors {
 	// Explicit light-surface palette so code remains crisp regardless of OS dark/light mode.
@@ -115,27 +120,27 @@ func markdownCodeColors() *markdown.CodeColors {
 }
 
 func markdownTheme() *markdown.Theme {
-	headingInk := s.Hex("#1F1F24")
+	headingInk := s.Hex("#2C2C32")
 	return &markdown.Theme{
-		FontSize:            15,
-		LineHeight:          1.7,
-		CodeFont:            "monospace",
-		CodeLineHeight:      1.55,
-		Text:                s.Hex("#44444A"),
-		Muted:               lightPalette.TextMuted,
-		Link:                s.Hex("#2563EB"),
-		Strong:              s.Hex("#1A1A1E"),
-		StrongWeight:        s.Bold,
-		Code:                s.Hex("#3A3A40"),
-		CodeBackground:      s.Hex("#F2F2F4"),
-		CodeSize:            0.875,
-		InlineCodeSize:      0.88,
-		BlockSpacing:        0.9,
-		ItemSpacing:         0.22,
-		ListIndent:          1.6,
-		QuoteBar:            s.Hex("#DCDCE0"),
-		QuoteText:           s.Hex("#6B6B72"),
-		QuoteBarWidth:       3.5,
+		FontSize:       16,
+		LineHeight:     1.7,
+		CodeFont:       "monospace",
+		CodeLineHeight: 1.55,
+		Text:           s.Hex("#44444A"),
+		Muted:          lightPalette.TextMuted,
+		Link:           s.Hex("#2563EB"),
+		Strong:         s.Hex("#29292E"),
+		StrongWeight:   s.Bold,
+		Code:           s.Hex("#3A3A40"),
+		CodeBackground: s.Hex("#F2F2F4"),
+		CodeSize:       0.875,
+		InlineCodeSize: 0.88,
+		BlockSpacing:   0.9,
+		ItemSpacing:    0.22,
+		ListIndent:     1.6,
+		QuoteBar:       s.Hex("#DCDCE0"),
+		QuoteText:      s.Hex("#6B6B72"),
+		QuoteBarWidth:  3.5,
 		Alerts: [5]markdown.Color{
 			s.Hex("#0969DA"),
 			s.Hex("#1A7F37"),
@@ -167,10 +172,60 @@ func markdownTheme() *markdown.Theme {
 
 func editorTheme(base *ui.Theme) *editor.Theme {
 	th := editor.DefaultTheme(base)
+	// Explicit light-surface palette so editor syntax stays crisp regardless of OS dark/light mode,
+	// with all Markdown blue highlights rendered in dark blue and URLs rendered in black (light blue on Cmd+hover).
 	th.Background = lightPalette.EditorBg
 	th.Text = lightPalette.TextPrimary
+	th.LineNumber = lightPalette.TextMuted
+	th.ActiveLineNumber = lightPalette.TextPrimary
+	th.ActiveLine = s.RGBA(0, 0, 0, 0.03)
 	th.Selection = s.RGBA(59, 130, 246, 0.16)
+	th.InactiveSelection = s.RGBA(59, 130, 246, 0.09)
 	th.Cursor = lightPalette.TextPrimary
+	th.MatchingBracket = s.RGBA(0, 0, 0, 0.28)
+	th.Match = s.RGBA(255, 200, 0, 0.3)
+	th.CurrentMatch = s.RGBA(255, 140, 0, 0.45)
+	th.Occurrence = s.RGBA(0, 0, 0, 0.06)
+	th.IndentGuide = s.RGBA(0, 0, 0, 0.08)
+	th.ActiveIndentGuide = s.RGBA(0, 0, 0, 0.18)
+	th.WrapGuide = s.RGBA(0, 0, 0, 0.08)
+	th.Whitespace = s.RGBA(0, 0, 0, 0.18)
+	th.Error = s.Hex("#D1242F")
+	th.Warning = s.Hex("#9A6700")
+	th.Info = editorDarkBlue
+	th.Hint = s.Hex("#6E7781")
+
+	set := func(k editor.TokenKind, c s.Color) {
+		th.Tokens[k].Color = c
+	}
+	set(editor.TokenKeyword, s.Hex("#CF222E"))
+	set(editor.TokenOperator, s.Hex("#CF222E"))
+	set(editor.TokenType, s.Hex("#9A4B00"))
+	set(editor.TokenFunction, s.Hex("#6F42C1"))
+	set(editor.TokenMeta, s.Hex("#6F42C1"))
+	set(editor.TokenProperty, editorDarkBlue)
+	set(editor.TokenConstant, editorDarkBlue)
+	set(editor.TokenNumber, editorDarkBlue)
+	set(editor.TokenAttribute, editorDarkBlue)
+	set(editor.TokenString, editorDarkBlue)
+	set(editor.TokenEscape, editorDarkBlue)
+	set(editor.TokenRegexp, s.Hex("#116329"))
+	set(editor.TokenTag, s.Hex("#116329"))
+	set(editor.TokenComment, s.Hex("#6E7781"))
+	set(editor.TokenPunctuation, s.Hex("#5E626A"))
+	set(editor.TokenHeading, editorDarkBlue)
+	set(editor.TokenLink, editorDarkBlue)
+	set(editor.TokenCode, editorDarkBlue)
+	set(editor.TokenInserted, s.Hex("#116329"))
+	set(editor.TokenDeleted, s.Hex("#A40E26"))
+	// TokenVariable colors Markdown hyperlink/remote-image URLs in black;
+	// TokenInvalid (unused by mygo syntax lexers) colors the active Cmd+hovered URL in light blue.
+	set(editor.TokenVariable, editorURLColor)
+	set(editor.TokenInvalid, editorURLHoverColor)
+	th.Tokens[editor.TokenComment].Italic = true
+	th.Tokens[editor.TokenHeading].Bold = true
+	th.Tokens[editor.TokenStrong].Bold = true
+	th.Tokens[editor.TokenEmphasis].Italic = true
 	return th
 }
 

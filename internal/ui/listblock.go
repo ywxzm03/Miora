@@ -36,9 +36,7 @@ func listBlockView(d *parser.Document, listIdx, depth int, ctx *listRenderCtx) {
 	gutterW := th.FontSize * th.ListIndent
 	if b.Ordered {
 		lastNum := b.Number + len(itemIndices) - 1
-		widest := fmt.Sprintf("%d%c", lastNum, b.Marker)
-		shaped := ui.Current().ShapeText(widest, s.Of(s.Font(th.Font), s.FontSize(th.FontSize)), 0)
-		gutterW = max(th.FontSize*1.5, shaped.Width+th.FontSize*0.45)
+		gutterW = orderedListGutterWidth(ui.Current(), th, lastNum, b.Marker)
 	}
 
 	inQuote := mdxmd.InsidePlainQuote(d, listIdx)
@@ -66,6 +64,23 @@ func listBlockView(d *parser.Document, listIdx, depth int, ctx *listRenderCtx) {
 			})
 		}
 	})
+}
+
+func orderedListGutterWidth(c *ui.Context, th *markdown.Theme, lastNum int, marker byte) float32 {
+	baseGutter := th.FontSize * th.ListIndent
+	digits := 1
+	for n := lastNum; n >= 10; n /= 10 {
+		digits++
+	}
+	if digits == 1 {
+		return baseGutter
+	}
+	markerStyle := s.Of(s.Font(th.Font), s.FontSize(th.FontSize), s.LetterSpacing(0))
+	oneDigitW := c.ShapeText(fmt.Sprintf("9%c", marker), markerStyle, 0).Width
+	multiDigitW := c.ShapeText(strings.Repeat("9", digits)+string(marker), markerStyle, 0).Width
+	actualW := c.ShapeText(fmt.Sprintf("%d%c", lastNum, marker), markerStyle, 0).Width
+	extraW := max(multiDigitW, actualW) - oneDigitW
+	return baseGutter + max(0, extraW)
 }
 
 func listItemMarkerView(th *markdown.Theme, ordered bool, num int, marker byte, depth int, gutterW float32, task parser.Task) {
