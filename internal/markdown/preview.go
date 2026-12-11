@@ -14,20 +14,31 @@ type byteReplacement struct {
 	text  string
 }
 
-// NormalizePreviewMarkdown rewrites non-flanking **...** pairs wrapping inline
-// code spans (such as foo**`test`**bar, C**`main`**, or **`test`**s) into
-// <strong>...</strong> for preview rendering so mygo's CommonMark delimiter
-// rules do not leave literal asterisks or mis-pair adjacent markers.
-//
-// Line counts are strictly preserved so source-line mappings (e.g. code block
-// fence editing) remain exact. Code blocks, inline code contents, escaped
-// asterisks, and standard flanking **...** spans are left untouched.
+// NormalizePreviewMarkdown prepares Markdown source for preview rendering while
+// strictly preserving line counts so source-line mappings (e.g. code block fence
+// editing) remain exact:
+//  1. Strips HTML comments outside code/math/frontmatter so they stay hidden without
+//     leaving blank layout gaps.
+//  2. Marks blank lines inside matched <details>...</details> and <table>...</table>
+//     blocks so CommonMark keeps each as one HTMLBlock for collapsible/table rendering.
+//  3. Rewrites non-flanking **...** pairs wrapping inline code spans into
+//     <strong>...</strong> so CommonMark delimiter rules do not leave literal asterisks.
 func NormalizePreviewMarkdown(src string) string {
-	if !strings.Contains(src, "**") || !strings.Contains(src, "`") {
-		return src
+	out := src
+	if strings.Contains(out, "<!--") {
+		out = stripPreviewHTMLComments(out)
 	}
+	if hasCaseInsensitiveSubstr(out, "<details") || hasCaseInsensitiveSubstr(out, "<table") {
+		out = preserveHTMLContainerBlankLines(out)
+	}
+	if strings.Contains(out, "**") && strings.Contains(out, "`") {
+		out = rewriteNonFlankingBoldCode(out)
+	}
+	return out
+}
 
-	d := parser.New(parser.GFM)
+func rewriteNonFlankingBoldCode(src string) string {
+	d := parser.New(PreviewExtensions)
 	d.Set(src)
 
 	var reps []byteReplacement
@@ -41,10 +52,262 @@ func NormalizePreviewMarkdown(src string) string {
 			reps = appendBoldCodeRewrites(reps, src, b.Start, b.End)
 		}
 	}
+	return applyReplacements(src, reps)
+}
+
+func stripPreviewHTMLComments(src string) string {
+	d := parser.New(PreviewExtensions)
+	d.Set(src)
+
+	var reps []byteReplacement
+	for i := 1; i < d.Len(); i++ {
+		b := d.Block(i)
+		if b.Start >= b.End {
+			continue
+		}
+		switch b.Kind {
+		case parser.HTMLBlock:
+			reps = appendHTMLBlockCommentStrips(reps, src, b.Start, b.End)
+		case parser.Paragraph, parser.Heading, parser.TableCell:
+			reps = appendInlineCommentStrips(reps, src, b.Start, b.End)
+		}
+	}
+	return applyReplacements(src, reps)
+}
+
+func appendHTMLBlockCommentStrips(reps []byteReplacement, src string, base, limit int) []byteReplacement {
+	seg := src[base:limit]
+	var fenceChar byte
+	fenceLen := 0
+
+	for i := 0; i < len(seg); {
+		if i == 0 || seg[i-1] == '\n' {
+			lineEnd := strings.IndexByte(seg[i:], '\n')
+			var line string
+			if lineEnd < 0 {
+				line = seg[i:]
+			} else {
+				line = seg[i : i+lineEnd]
+			}
+			trimmed := strings.TrimLeft(strings.TrimRight(line, "\r"), " \t")
+			if fenceLen > 0 {
+				if isClosingFenceLine(trimmed, fenceChar, fenceLen) {
+					fenceChar, fenceLen = 0, 0
+				}
+				if lineEnd < 0 {
+					break
+				}
+				i += lineEnd + 1
+				continue
+			}
+			if ch, n, ok := openingFencePrefix(trimmed); ok {
+				fenceChar, fenceLen = ch, n
+				if lineEnd < 0 {
+					break
+				}
+				i += lineEnd + 1
+				continue
+			}
+		}
+
+		if strings.HasPrefix(seg[i:], "<!--") {
+			endRel := strings.Index(seg[i+4:], "-->")
+			if endRel < 0 {
+				end := len(seg)
+				reps = append(reps, byteReplacement{
+					start: base + i,
+					end:   base + end,
+					text:  strings.Repeat("\n", strings.Count(seg[i:end], "\n")),
+				})
+				break
+			}
+			end := i + 4 + endRel + 3
+			reps = append(reps, byteReplacement{
+				start: base + i,
+				end:   base + end,
+				text:  strings.Repeat("\n", strings.Count(seg[i:end], "\n")),
+			})
+			i = end
+			continue
+		}
+		i++
+	}
+	return reps
+}
+
+func appendInlineCommentStrips(reps []byteReplacement, src string, base, limit int) []byteReplacement {
+	seg := src[base:limit]
+	for i := 0; i < len(seg); {
+		switch seg[i] {
+		case '\\':
+			i += 2
+		case '`':
+			if end := scanCodeSpanEnd(seg, i); end > i {
+				i = end
+			} else {
+				i += countRun(seg, i, '`')
+			}
+		case '<':
+			if strings.HasPrefix(seg[i:], "<!--") {
+				if endRel := strings.Index(seg[i+4:], "-->"); endRel >= 0 {
+					end := i + 4 + endRel + 3
+					// Single-line inline comments can be removed cleanly without altering
+					// line counts or splitting paragraphs; multi-line inline comments are
+					// hidden directly by the rich inline HTML renderer.
+					if !strings.ContainsRune(seg[i:end], '\n') {
+						reps = append(reps, byteReplacement{start: base + i, end: base + end, text: ""})
+					}
+					i = end
+					continue
+				}
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return reps
+}
+
+func preserveHTMLContainerBlankLines(src string) string {
+	lines := strings.Split(src, "\n")
+	startLine := 0
+
+	// Skip YAML (---) or TOML (+++) front matter at document start.
+	if len(lines) > 1 {
+		first := strings.TrimRight(lines[0], " \t\r")
+		if first == "---" || first == "+++" {
+			for j := 1; j < len(lines); j++ {
+				if strings.TrimRight(lines[j], " \t\r") == first {
+					startLine = j + 1
+					break
+				}
+			}
+		}
+	}
+
+	modified := false
+	var fenceChar byte
+	fenceLen := 0
+
+	for i := startLine; i < len(lines); i++ {
+		trimmed := strings.TrimLeft(strings.TrimRight(lines[i], "\r"), " \t")
+		if fenceLen > 0 {
+			if isClosingFenceLine(trimmed, fenceChar, fenceLen) {
+				fenceChar, fenceLen = 0, 0
+			}
+			continue
+		}
+		if ch, n, ok := openingFencePrefix(trimmed); ok {
+			fenceChar, fenceLen = ch, n
+			continue
+		}
+
+		tag := ""
+		switch {
+		case hasTagPrefix(trimmed, "details"):
+			tag = "details"
+		case hasTagPrefix(trimmed, "table"):
+			tag = "table"
+		default:
+			continue
+		}
+
+		endLine := findClosingTagLine(lines, i, tag)
+		if endLine <= i {
+			continue
+		}
+		for k := i + 1; k < endLine; k++ {
+			if strings.TrimSpace(lines[k]) == "" {
+				cr := ""
+				if strings.HasSuffix(lines[k], "\r") {
+					cr = "\r"
+				}
+				lines[k] = mdxBlankLineSentinel + cr
+				modified = true
+			}
+		}
+		i = endLine
+	}
+
+	if !modified {
+		return src
+	}
+	return strings.Join(lines, "\n")
+}
+
+// findClosingTagLine returns the line index holding the matching </tag> for an
+// opening <tag> on openLine, or -1 if unclosed. Respects nested <tag> and fenced code.
+func findClosingTagLine(lines []string, openLine int, tag string) int {
+	depth := 0
+	var fenceChar byte
+	fenceLen := 0
+
+	for i := openLine; i < len(lines); i++ {
+		line := strings.TrimRight(lines[i], "\r")
+		trimmed := strings.TrimLeft(line, " \t")
+		if i > openLine {
+			if fenceLen > 0 {
+				if isClosingFenceLine(trimmed, fenceChar, fenceLen) {
+					fenceChar, fenceLen = 0, 0
+				}
+				continue
+			}
+			if ch, n, ok := openingFencePrefix(trimmed); ok {
+				fenceChar, fenceLen = ch, n
+				continue
+			}
+		}
+
+		for j := 0; j < len(line); {
+			if line[j] != '<' {
+				j++
+				continue
+			}
+			if hasTagPrefix(line[j:], tag) {
+				if end := findTagClose(line, j); end > j {
+					depth++
+					j = end
+					continue
+				}
+			}
+			if len(line[j:]) >= len(tag)+3 && line[j+1] == '/' && strings.EqualFold(line[j+2:j+2+len(tag)], tag) {
+				if end := findTagClose(line, j); end > j && strings.TrimSpace(line[j+2+len(tag):end-1]) == "" {
+					depth--
+					if depth == 0 {
+						return i
+					}
+					j = end
+					continue
+				}
+			}
+			j++
+		}
+	}
+	return -1
+}
+
+func hasCaseInsensitiveSubstr(s, lowerNeedle string) bool {
+	if len(s) < len(lowerNeedle) {
+		return false
+	}
+	firstLower := lowerNeedle[0]
+	firstUpper := firstLower
+	if firstLower >= 'a' && firstLower <= 'z' {
+		firstUpper = firstLower - 'a' + 'A'
+	}
+	for i := 0; i <= len(s)-len(lowerNeedle); i++ {
+		if (s[i] == firstLower || s[i] == firstUpper) && strings.EqualFold(s[i:i+len(lowerNeedle)], lowerNeedle) {
+			return true
+		}
+	}
+	return false
+}
+
+func applyReplacements(src string, reps []byteReplacement) string {
 	if len(reps) == 0 {
 		return src
 	}
-
 	var out strings.Builder
 	out.Grow(len(src) + len(reps)*8)
 	cursor := 0

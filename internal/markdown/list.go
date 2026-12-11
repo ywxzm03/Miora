@@ -56,6 +56,9 @@ func ExtractChildBlockMarkdown(d *parser.Document, blockIdx int) string {
 			return fence + info + "\n" + body + fence
 		}
 		return indentLines(body, "    ")
+	case parser.MathBlock:
+		body := strings.TrimRight(d.Lines(blockIdx), "\n")
+		return "$$\n" + body + "\n$$"
 	case parser.Quote, parser.Table:
 		return dedentContainerSlice(d, blockIdx)
 	default:
@@ -219,7 +222,7 @@ func looksLikeLinkRefDef(line string) bool {
 		spaces++
 	}
 	s = s[spaces:]
-	if len(s) < 5 || s[0] != '[' {
+	if len(s) < 5 || s[0] != '[' || s[1] == '^' {
 		return false
 	}
 	closeIdx := strings.Index(s[1:], "]:")

@@ -55,9 +55,9 @@ func headingSlug(text string) string {
 	return b.String()
 }
 
-// ParseOutline parses Markdown with parser.GFM and extracts headings with deduplicated GitHub slugs.
+// ParseOutline parses Markdown with PreviewExtensions and extracts headings with deduplicated GitHub slugs.
 func ParseOutline(src string, version uint64) OutlineIndex {
-	doc := parser.New(parser.GFM)
+	doc := parser.New(PreviewExtensions)
 	doc.Set(src)
 
 	idx := OutlineIndex{
