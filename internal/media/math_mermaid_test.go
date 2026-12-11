@@ -1,0 +1,52 @@
+package media
+
+import "testing"
+
+func TestMathRendererInlineAndDisplay(t *testing.T) {
+	r := NewMathRenderer()
+
+	inlineBox, err := r.Render(`E = mc^2`, false, 16)
+	if err != nil {
+		t.Fatalf("inline render failed: %v", err)
+	}
+	if inlineBox.Width <= 0 || inlineBox.Ascent <= 0 || len(inlineBox.Items) == 0 {
+		t.Fatalf("unexpected inline math box: w=%v ascent=%v items=%d", inlineBox.Width, inlineBox.Ascent, len(inlineBox.Items))
+	}
+
+	displayBox, err := r.Render(`\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}`, true, 18)
+	if err != nil {
+		t.Fatalf("display render failed: %v", err)
+	}
+	if displayBox.Width <= 0 || displayBox.Ascent+displayBox.Descent <= 0 || len(displayBox.Items) == 0 {
+		t.Fatalf("unexpected display math box: w=%v h=%v items=%d", displayBox.Width, displayBox.Ascent+displayBox.Descent, len(displayBox.Items))
+	}
+
+	// Verify CJK text inside \text{} renders without error.
+	cjkBox, err := r.Render(`\text{速度} = \frac{\text{距离}}{\text{时间}}`, true, 18)
+	if err != nil || cjkBox.Width <= 0 {
+		t.Fatalf("cjk math render failed: err=%v box=%+v", err, cjkBox)
+	}
+}
+
+func TestMermaidRendererDiagramsAndCache(t *testing.T) {
+	r := NewMermaidRenderer()
+
+	src := "graph TD\n  A[开始] --> B{检查}\n  B -->|通过| C([完成])"
+	svg1, err := r.RenderSVG(src)
+	if err != nil {
+		t.Fatalf("mermaid render failed: %v", err)
+	}
+	w, h := svg1.Size()
+	if w <= 0 || h <= 0 {
+		t.Fatalf("expected positive svg size, got %vx%v", w, h)
+	}
+
+	svg2, err := r.RenderSVG(src)
+	if err != nil || svg2 != svg1 {
+		t.Fatalf("expected cached *ui.SVG pointer reuse, err=%v same=%v", err, svg2 == svg1)
+	}
+
+	if _, err := r.RenderSVG("notAValidDiagramType\n  foo"); err == nil {
+		t.Fatalf("expected unsupported/invalid mermaid diagram to return error")
+	}
+}
