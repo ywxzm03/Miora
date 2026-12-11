@@ -119,12 +119,15 @@ var editorBindings = []editor.Binding{
 	{Mods: ui.Cmd | ui.Shift, Key: ui.KeyEnter, Command: editor.NoCommand},
 }
 
+const readerBottomPadding = 48
+
 func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.SoftWrap = true
 	ed.LineNumbers = editor.LineNumbersOff
 	ed.NoFolding = true
 	ed.NoIndentGuides = true
 	ed.NoActiveLine = true
+	ed.NoScrollPastEnd = true
 	ed.Theme = editorTheme(baseTheme)
 	ed.Font = editor.Font{Size: 15.5}
 	ed.LineHeight = 1.65
@@ -152,7 +155,7 @@ func editTabView(tab *app.Tab) {
 			s.Width(s.Fill),
 			s.MaxWidth(860),
 			s.Height(s.Fill),
-			s.Padding(16, 28, 24, 28),
+			s.Padding(16, 28, readerBottomPadding, 28),
 		)
 		if urlCtrl != nil {
 			wrap.OnHover(func(in bool) {
@@ -187,7 +190,7 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
-			s.Padding(16, 36, 48, 36),
+			s.Padding(16, 36, readerBottomPadding, 36),
 		).Children(func() {
 			ui.Box().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {
 				ui.DynamicOn(tab.PreviewEpoch.Get, func(_ uint64) {

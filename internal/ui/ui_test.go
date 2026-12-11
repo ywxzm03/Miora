@@ -456,7 +456,7 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 	if !a.ImmersiveMode.Peek() || !tt.HasText("已进入沉浸模式") {
 		t.Fatalf("expected immersive mode active with toast, got active=%v texts=%q", a.ImmersiveMode.Peek(), tt.Texts())
 	}
-	for _, hidden := range []string{"标签 doc.md", "切换模式", "切换侧边栏", "切换沉浸模式"} {
+	for _, hidden := range []string{"标签 doc.md", "切换模式", "切换侧边栏"} {
 		if _, ok := tt.Find(hidden); ok {
 			t.Fatalf("expected %q to be hidden in immersive mode", hidden)
 		}
@@ -465,11 +465,16 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 		t.Fatalf("sidebar should be hidden in immersive mode: %q", tt.Texts())
 	}
 
-	// Move pointer into the article, then back to the top strip to reveal the exit-immersive icon.
+	if _, ok := tt.Find("切换沉浸模式"); !ok {
+		t.Fatal("exit icon should appear without moving the pointer after entry")
+	}
+
+	// Leaving the top strip hides the icon until the pointer returns.
 	tt.MoveTo(ui.Point{X: 540, Y: 350})
-	tt.Frame()
-	tt.MoveTo(ui.Point{X: 540, Y: 20})
-	tt.Frame()
+	if _, ok := tt.Find("切换沉浸模式"); ok {
+		t.Fatal("exit icon should hide while reading")
+	}
+	tt.MoveTo(ui.Point{X: 1040, Y: 20})
 	if err := tt.Click("切换沉浸模式"); err != nil {
 		t.Fatalf("click exit immersive: %v", err)
 	}

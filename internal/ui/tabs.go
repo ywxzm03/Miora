@@ -1,13 +1,15 @@
 package ui
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
 )
 
-func rightHeaderView(a *app.App, vb *viewBridge) {
+func rightHeaderView(a *app.App) {
 	bar := ui.Current().TitleBar()
 	isActive := ui.NewSelector(a.ActiveTabID)
 
@@ -52,7 +54,7 @@ func rightHeaderView(a *app.App, vb *viewBridge) {
 		ui.Show(func() bool { return a.ActiveTabID.Get() != "" }, func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				// Immersive mode toggle icon (placed to the left of the mode toggle icon).
-				immersiveToggleButton(a, vb)
+				immersiveToggleButton(a)
 
 				// Pure UI mode toggle icon (Edit <-> Preview).
 				ui.Box().Label("切换模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
@@ -76,13 +78,8 @@ func rightHeaderView(a *app.App, vb *viewBridge) {
 	})
 }
 
-func immersiveToggleButton(a *app.App, vb *viewBridge) {
-	ui.Box().Label("切换沉浸模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
-		if !a.ImmersiveMode.Peek() {
-			vb.suppressImmersiveHover = true
-		}
-		a.ToggleImmersiveMode()
-	}).Children(func() {
+func immersiveToggleButton(a *app.App) {
+	ui.Box().Label("切换沉浸模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleImmersiveMode).Children(func() {
 		ui.Show(a.ImmersiveMode, func() {
 			ui.Icon(iconImmersiveExit).Style(s.Width(17), s.Height(17))
 		}, func() {
@@ -93,13 +90,10 @@ func immersiveToggleButton(a *app.App, vb *viewBridge) {
 
 // immersiveTopBarView keeps a clean draggable titlebar strip in immersive mode so article content
 // clears window controls on both macOS and Windows; all tabs and icons stay hidden at rest, while
-// hovering the top strip after leaving it reveals the exit-immersive icon for pointer-only exit.
-func immersiveTopBarView(a *app.App, vb *viewBridge) {
+// hovering the top strip reveals the exit-immersive icon.
+func immersiveTopBarView(a *app.App) {
 	bar := ui.Current().TitleBar()
 	hovered := ui.NewSignal(false)
-	ui.OnCleanup(func() {
-		vb.suppressImmersiveHover = false
-	})
 
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 		b := bar.Get()
@@ -113,25 +107,20 @@ func immersiveTopBarView(a *app.App, vb *viewBridge) {
 			s.NoShrink(true),
 			s.Background(lightPalette.EditorBg),
 		)
-	})).OnHover(func(in bool) {
-		if !in {
-			vb.suppressImmersiveHover = false
-			hovered.Set(false)
-			return
-		}
-		if vb.suppressImmersiveHover {
-			return
-		}
-		hovered.Set(true)
-	}).Children(func() {
+	})).OnHover(hovered.Set).Children(func() {
 		ui.Show(hovered, func() {
-			immersiveToggleButton(a, vb)
+			immersiveToggleButton(a)
 		})
 	})
 }
 
+var tabSlide = ui.Animate(&ui.Transition{
+	Position:  true,
+	Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
+})
+
 func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
-	ui.Row().Role(ui.RoleTab).Label("标签 " + tab.Title).Style(s.Dynamic(func() s.Attr {
+	ui.Row().Role(ui.RoleTab).Label("标签 "+tab.Title).Style(tabSlide, s.Dynamic(func() s.Attr {
 		base := s.Of(
 			s.Height(30),
 			s.Padding(0, 8, 0, 10),

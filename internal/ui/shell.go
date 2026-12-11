@@ -10,14 +10,12 @@ import (
 	"mdx/internal/media"
 )
 
-// viewBridge coordinates UI-only preview anchor jumps, shared media/math/mermaid renderers,
-// and immersive-bar hover state without leaking UI types into app.
+// viewBridge coordinates preview anchor jumps and shared document renderers.
 type viewBridge struct {
-	mounts                 map[string]*previewMount
-	images                 *media.Loader
-	math                   *media.MathRenderer
-	mermaid                *media.MermaidRenderer
-	suppressImmersiveHover bool
+	mounts  map[string]*previewMount
+	images  *media.Loader
+	math    *media.MathRenderer
+	mermaid *media.MermaidRenderer
 }
 
 func newViewBridge(loader *media.Loader) *viewBridge {
@@ -96,9 +94,9 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 				s.Background(lightPalette.EditorBg),
 			).Children(func() {
 				ui.Show(a.ImmersiveMode, func() {
-					immersiveTopBarView(a, vb)
+					immersiveTopBarView(a)
 				}, func() {
-					rightHeaderView(a, vb)
+					rightHeaderView(a)
 				})
 				readerPaneView(a, vb)
 			})
