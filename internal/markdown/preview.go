@@ -1,7 +1,6 @@
 package markdown
 
 import (
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -36,7 +35,7 @@ func NormalizePreviewMarkdown(src string) string {
 		b := d.Block(i)
 		switch b.Kind {
 		case parser.Paragraph, parser.Heading, parser.TableCell:
-			if b.Start < 0 || b.End > len(src) || b.Start >= b.End {
+			if b.Start >= b.End {
 				continue
 			}
 			reps = appendBoldCodeRewrites(reps, src, b.Start, b.End)
@@ -46,20 +45,10 @@ func NormalizePreviewMarkdown(src string) string {
 		return src
 	}
 
-	slices.SortFunc(reps, func(a, b byteReplacement) int {
-		if a.start != b.start {
-			return a.start - b.start
-		}
-		return a.end - b.end
-	})
-
 	var out strings.Builder
 	out.Grow(len(src) + len(reps)*8)
 	cursor := 0
 	for _, r := range reps {
-		if r.start < cursor {
-			continue
-		}
 		out.WriteString(src[cursor:r.start])
 		out.WriteString(r.text)
 		cursor = r.end

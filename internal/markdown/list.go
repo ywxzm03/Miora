@@ -30,12 +30,6 @@ func InsidePlainQuote(d *parser.Document, blockIdx int) bool {
 
 // SourceLineAt returns the 1-based line number of byte offset off in src.
 func SourceLineAt(src string, off int) int {
-	if off < 0 {
-		off = 0
-	}
-	if off > len(src) {
-		off = len(src)
-	}
 	return 1 + strings.Count(src[:off], "\n")
 }
 
@@ -48,8 +42,7 @@ func ExtractChildBlockMarkdown(d *parser.Document, blockIdx int) string {
 	case parser.Paragraph, parser.HTMLBlock:
 		return strings.TrimRight(d.Lines(blockIdx), "\n")
 	case parser.Heading:
-		level := max(1, min(b.Level, 6))
-		return strings.Repeat("#", level) + " " + strings.TrimSpace(d.Lines(blockIdx))
+		return strings.Repeat("#", b.Level) + " " + strings.TrimSpace(d.Lines(blockIdx))
 	case parser.ThematicBreak:
 		return "---"
 	case parser.CodeBlock:
@@ -116,11 +109,7 @@ func safeBacktickFence(body string) string {
 }
 
 func indentLines(s, prefix string) string {
-	trimmed := strings.TrimRight(s, "\n")
-	if trimmed == "" {
-		return prefix
-	}
-	lines := strings.Split(trimmed, "\n")
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	for i, line := range lines {
 		lines[i] = prefix + line
 	}
@@ -130,7 +119,7 @@ func indentLines(s, prefix string) string {
 func dedentContainerSlice(d *parser.Document, blockIdx int) string {
 	src := d.Source()
 	b := d.Block(blockIdx)
-	if b.Start < 0 || b.End > len(src) || b.Start >= b.End {
+	if b.Start >= b.End {
 		return ""
 	}
 	quoteDepth := 0

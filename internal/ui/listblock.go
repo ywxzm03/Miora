@@ -32,9 +32,6 @@ func listBlockView(d *parser.Document, listIdx, depth int, ctx *listRenderCtx) {
 	for k := listIdx + 1; k < b.Next; k = d.Block(k).Next {
 		itemIndices = append(itemIndices, k)
 	}
-	if len(itemIndices) == 0 {
-		return
-	}
 
 	gutterW := th.FontSize * th.ListIndent
 	if b.Ordered {
