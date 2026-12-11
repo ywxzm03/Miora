@@ -1,9 +1,18 @@
 package ui
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +20,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"mdx/internal/app"
+	"mdx/internal/media"
 )
 
 func waitApp(t *testing.T, tt *ui.Tester, cond func() bool) {
@@ -556,5 +566,147 @@ func TestCodeBlockHighlightCopyAndDarkOSContrast(t *testing.T) {
 	if !tt.HasText("已复制") {
 		t.Fatalf("expected 已复制 state after click, got %q", tt.Texts())
 	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func makeTestPNGBytes(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestMarkdownLocalRemoteAndHTMLImageRendering(t *testing.T) {
+	dir := t.TempDir()
+	pngBytes := makeTestPNGBytes(t, 160, 80, color.RGBA{96, 165, 250, 255})
+	remotePNG := makeTestPNGBytes(t, 140, 70, color.RGBA{52, 211, 153, 255})
+	svgBytes := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="32"><rect width="100" height="32" rx="6" fill="#3B82F6"/></svg>`)
+	webpBytes, err := base64.StdEncoding.DecodeString("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "local.png"), pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "logo.svg"), svgBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pic.webp"), webpBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "corrupt.png"), []byte("corrupt-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "sub dir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "img 1.png"), pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var flakyReady atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/remote.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(remotePNG)
+		case "/badge":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write(svgBytes)
+		case "/flaky.png":
+			if !flakyReady.Load() {
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(remotePNG)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	md := fmt.Sprintf(`# Images
+
+![local png](local.png)
+
+![local webp](pic.webp)
+
+![encoded space](sub%%20dir/img%%201.png)
+
+![file url](file://%s)
+
+[![linked badge](logo.svg)](https://example.com)
+
+<img src="local.png" style="zoom:50%%;" alt="zoomed html" />
+
+![remote png](%s/remote.png)
+
+![remote svg](%s/badge)
+
+![flaky remote](%s/flaky.png)
+
+![corrupt local](corrupt.png)
+`, filepath.ToSlash(filepath.Join(dir, "local.png")), srv.URL, srv.URL, srv.URL)
+
+	docPath := filepath.Join(dir, "images.md")
+	if err := os.WriteFile(docPath, []byte(md), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(func() { a.Shutdown() })
+
+	loader := media.NewLoader(media.Options{DisableDiskCache: true})
+	tt := ui.NewTester(newViewWithMedia(a, loader), 1080, 1400)
+	a.OpenFile(docPath)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+	a.ToggleViewMode()
+
+	// Wait for all valid local & remote images to finish loading and corrupt/flaky ones to fail gracefully.
+	waitApp(t, tt, func() bool {
+		for _, label := range []string{"local png", "local webp", "encoded space", "file url", "zoomed html", "remote png", "remote svg"} {
+			if _, ok := tt.Find(label); !ok {
+				return false
+			}
+		}
+		return tt.HasText("图片加载失败 · corrupt local") && tt.HasText("图片加载失败 · flaky remote")
+	})
+
+	// Typora zoom:50% on 160x80 image must scale to 80x40.
+	zr, ok := tt.Find("zoomed html")
+	if !ok || zr.W < 78 || zr.W > 82 || zr.H < 38 || zr.H > 42 {
+		t.Fatalf("zoomed html bounds = %+v (ok=%v), want ~80x40", zr, ok)
+	}
+
+	// Clicking the linked badge opens its target URL.
+	if err := tt.Click("linked badge"); err != nil {
+		t.Fatalf("click linked badge: %v", err)
+	}
+	tt.Frame()
+	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != "https://example.com" {
+		t.Fatalf("OpenedURLs = %v, want [https://example.com]", got)
+	}
+
+	// Retry failed remote image after server recovers.
+	flakyReady.Store(true)
+	if err := tt.Click("重试加载图片"); err != nil {
+		t.Fatalf("click retry remote image: %v", err)
+	}
+	waitApp(t, tt, func() bool {
+		_, ok := tt.Find("flaky remote")
+		return ok && !tt.HasText("图片加载失败 · flaky remote")
+	})
+
 	assertNoReactiveIssues(t, tt)
 }

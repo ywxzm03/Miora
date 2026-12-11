@@ -45,4 +45,8 @@ var (
 	// Code block copy / copied icons.
 	iconCopy  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.6V3.2A1.7 1.7 0 0 0 8.8 1.5H4.2A1.7 1.7 0 0 0 2.5 3.2v4.6a1.7 1.7 0 0 0 1.7 1.7h.4"/></svg>`))
 	iconCheck = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`))
+
+	// Image placeholder and failure icons.
+	iconImage       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4"/><circle cx="7.4" cy="8.1" r="1.3"/><path d="M3.4 14.3 7.6 10.6a1.1 1.1 0 0 1 1.5.1l2.2 2.2 1.8-1.6a1.1 1.1 0 0 1 1.5.1l2 2.2"/></svg>`))
+	iconImageBroken = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15.4 16.2H5.2a2.4 2.4 0 0 1-2.4-2.4V6.2c0-.5.2-1 .5-1.4"/><path d="M7.2 3.8h7.6a2.4 2.4 0 0 1 2.4 2.4v7.2"/><line x1="2.8" y1="2.8" x2="17.2" y2="17.2"/><path d="M3.6 13.9 7.2 10.7a1 1 0 0 1 1.4.1l1.7 1.7"/></svg>`))
 )

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -157,13 +158,26 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 						scrollEl:  scrollEl,
 					}
 
-					// Per-tab independent Options: explicit GFM extensions, local standalone images only,
+					c := ui.Current()
+					baseDir := filepath.Dir(tab.Path)
+					onImageLink := func(dest string) {
+						switch {
+						case strings.HasPrefix(dest, "#"):
+							if mount.view != nil {
+								mount.view.ScrollToAnchor(dest)
+							}
+						case ui.SafeToOpen(dest):
+							c.OpenURL(dest)
+						}
+					}
+
+					// Per-tab independent Options: explicit GFM extensions, shared cached local/remote image loader,
 					// zero-fork heading ordinal AnchorBlock and 0-height heading sentinels for scroll-spy.
 					th := markdownTheme()
 					opts := &markdown.Options{
 						Theme:      th,
 						Extensions: parser.GFM,
-						LoadImage:  markdown.FileImages(filepath.Dir(tab.Path)),
+						LoadImage:  vb.images.MarkdownLoader(baseDir),
 						AnchorBlock: func(d *parser.Document, name string) int {
 							return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
 						},
@@ -171,18 +185,24 @@ func previewTabView(tab *app.Tab, vb *viewBridge) {
 							codeBlockView(b, th)
 						},
 						Block: func(d *parser.Document, i int) bool {
-							if d.Block(i).Kind != parser.Heading {
+							switch d.Block(i).Kind {
+							case parser.Heading:
+								ord := mdxmd.HeadingOrdinal(d, i)
+								el := new(ui.Element)
+								ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
+								mount.sentinels[ord] = el
+								ui.OnCleanup(func() {
+									if mount.sentinels[ord] == el {
+										delete(mount.sentinels, ord)
+									}
+								})
 								return false
-							}
-							ord := mdxmd.HeadingOrdinal(d, i)
-							el := new(ui.Element)
-							ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
-							mount.sentinels[ord] = el
-							ui.OnCleanup(func() {
-								if mount.sentinels[ord] == el {
-									delete(mount.sentinels, ord)
+							case parser.Paragraph, parser.HTMLBlock:
+								if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
+									imageBlockView(vb.images, baseDir, blk, onImageLink)
+									return true
 								}
-							})
+							}
 							return false
 						},
 					}

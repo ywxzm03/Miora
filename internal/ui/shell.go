@@ -7,16 +7,25 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/media"
 )
 
-// viewBridge coordinates UI-only preview anchor jumps and immersive-bar hover state without leaking UI types into app.
+// viewBridge coordinates UI-only preview anchor jumps, shared media cache, and immersive-bar hover state
+// without leaking UI types into app.
 type viewBridge struct {
 	mounts                 map[string]*previewMount
+	images                 *media.Loader
 	suppressImmersiveHover bool
 }
 
-func newViewBridge() *viewBridge {
-	return &viewBridge{mounts: make(map[string]*previewMount)}
+func newViewBridge(loader *media.Loader) *viewBridge {
+	if loader == nil {
+		loader = media.NewLoader(media.Options{})
+	}
+	return &viewBridge{
+		mounts: make(map[string]*previewMount),
+		images: loader,
+	}
 }
 
 func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
@@ -31,11 +40,15 @@ func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
 
 // NewView returns the root native UI view function for mygo.WindowOptions.Content.
 func NewView(a *app.App) func() {
+	return newViewWithMedia(a, nil)
+}
+
+func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 	return func() {
 		c := ui.Current()
 		a.SetPost(c.Post)
 
-		vb := newViewBridge()
+		vb := newViewBridge(loader)
 
 		// Position transient status/mode toasts slightly higher than the default bottom margin (16 -> 28 DIP).
 		ui.ToastViewport(func(v ui.Element) {
