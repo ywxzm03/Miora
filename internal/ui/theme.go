@@ -84,7 +84,6 @@ func markdownCodeColors() *markdown.CodeColors {
 	set(syntax.TokenType, "#9A4B00")
 	set(syntax.TokenFunction, "#6F42C1")
 	set(syntax.TokenMeta, "#6F42C1")
-	set(syntax.TokenVariable, "#953800")
 	set(syntax.TokenProperty, "#0550AE")
 	set(syntax.TokenConstant, "#0550AE")
 	set(syntax.TokenNumber, "#0550AE")
