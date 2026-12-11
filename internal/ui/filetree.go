@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -10,10 +12,11 @@ import (
 
 func fileTreeView(a *app.App) {
 	isActive := ui.NewSelector(a.ActiveTabID)
+	searching := func() bool { return strings.TrimSpace(a.SearchQuery.Get()) != "" }
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// Truncation notice when bounded workspace scan hit the 20k entry cap during search.
-		ui.Show(func() bool { return a.ScanTruncated.Get() && a.SearchQuery.Get() != "" }, func() {
+		ui.Show(func() bool { return a.ScanTruncated.Get() && searching() }, func() {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(4, 14)).Children(func() {
 				ui.Text("文件过多，仅索引前 20,000 项").Style(
 					s.FontSize(11),
@@ -24,7 +27,7 @@ func fileTreeView(a *app.App) {
 
 		ui.Show(func() bool { return len(a.FileRows.Get()) == 0 }, func() {
 			sidebarEmptyNotice(func() string {
-				if a.SearchQuery.Get() != "" {
+				if searching() {
 					return "无匹配结果"
 				}
 				return "暂无文件"
@@ -130,9 +133,24 @@ func fileRowView(a *app.App, row workspace.FileTreeRow, isActive *ui.Selector[st
 			a.OpenFile(row.Path)
 		}).Children(func() {
 			ui.Icon(iconDoc).Style(s.Width(16), s.Height(16), s.NoShrink(true))
-			ui.Text(row.Name).Style(s.Dynamic(func() s.Attr {
-				return selectableRowTextStyle(isActive.Is(row.Path))
-			}))
+			name := func() {
+				ui.Text(row.Name).Style(s.Dynamic(func() s.Attr {
+					return selectableRowTextStyle(isActive.Is(row.Path))
+				}))
+			}
+			if row.SearchDir == "" {
+				name()
+				return
+			}
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				name()
+				ui.Text(row.SearchDir).Style(
+					s.FontSize(11),
+					s.TextColor(lightPalette.TextMuted),
+					s.SingleLine(true),
+					s.Ellipsis("..."),
+				)
+			})
 		})
 	})
 }

@@ -20,6 +20,7 @@ type fileNode struct {
 type FileTreeRow struct {
 	Path        string
 	Name        string
+	SearchDir   string // 搜索结果所在的工作区相对目录
 	IsDir       bool
 	HasChildren bool
 	Expanded    bool
@@ -152,26 +153,8 @@ func (idx *Index) VisibleRows(query string) []FileTreeRow {
 	if idx.root == nil {
 		return nil
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
-
-	// Workspace search mode: flat matches against bounded flatFiles (covers collapsed subdirectories).
-	if q != "" {
-		source := idx.flatFiles
-		if len(source) == 0 {
-			source = collectLoadedFiles(idx.root)
-		}
-		var rows []FileTreeRow
-		for _, f := range source {
-			if strings.Contains(strings.ToLower(f.Name), q) {
-				rows = append(rows, FileTreeRow{
-					Path:   f.Path,
-					Name:   f.Name,
-					Depth:  0,
-					IsLast: true,
-				})
-			}
-		}
-		return rows
+	if keywords := strings.Fields(strings.ToLower(query)); len(keywords) > 0 {
+		return idx.searchRows(keywords)
 	}
 
 	// Workspace tree mode: traverse expanded nodes and precompute ancestor guide rails.
@@ -208,6 +191,38 @@ func (idx *Index) VisibleRows(query string) []FileTreeRow {
 		}
 	}
 	walk([]*fileNode{idx.root}, 0, nil)
+	return rows
+}
+
+// searchRows 匹配文件名中的所有关键词，索引涵盖尚未展开的子目录
+func (idx *Index) searchRows(keywords []string) []FileTreeRow {
+	source := idx.flatFiles
+	if len(source) == 0 {
+		source = collectLoadedFiles(idx.root)
+	}
+
+	var rows []FileTreeRow
+files:
+	for _, f := range source {
+		name := strings.ToLower(f.Name)
+		for _, keyword := range keywords {
+			if !strings.Contains(name, keyword) {
+				continue files
+			}
+		}
+		// 树和索引只包含工作区下的路径
+		relative, _ := filepath.Rel(idx.rootPath, f.Path)
+		dir := filepath.Dir(relative)
+		if dir == "." {
+			dir = ""
+		}
+		rows = append(rows, FileTreeRow{
+			Path:      f.Path,
+			Name:      f.Name,
+			SearchDir: dir,
+			IsLast:    true,
+		})
+	}
 	return rows
 }
 

@@ -133,3 +133,38 @@ func TestOpenFileParentShowsParentAndSiblingMarkdownOnly(t *testing.T) {
 		t.Fatalf("row 2 = %+v", rows[2])
 	}
 }
+
+func TestSearchMatchesAllLiteralFilenameKeywords(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"Chapter-08 算法 [v2].md", "Chapter-09 算法.md", "Chapter-08 Intro.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# 文档内容\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idx := NewIndex()
+	if err := idx.OpenFileParent(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"  算法\tCHAPTER-08  ", []string{"Chapter-08 算法 [v2].md"}},
+		{"[v2] .MD", []string{"Chapter-08 算法 [v2].md"}},
+		{"chapter.*", nil},
+		{"算法 Intro", nil},
+		{"文档内容", nil},
+	} {
+		var got []string
+		for _, row := range idx.VisibleRows(tc.query) {
+			got = append(got, row.Name)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("search %q = %v, want %v", tc.query, got, tc.want)
+		}
+	}
+	if rows := idx.VisibleRows(" \t "); len(rows) != 4 || !rows[0].IsDir {
+		t.Fatalf("blank search should restore the tree: %+v", rows)
+	}
+}
