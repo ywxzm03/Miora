@@ -20,6 +20,7 @@ var (
 	// Crisp rounded chevrons for folder expansion.
 	iconChevronDown  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6 8 9.8 11.8 6"/></svg>`))
 	iconChevronRight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.2 9.8 8 6 11.8"/></svg>`))
+	iconFileActions  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3.5" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="8" cy="12.5" r="1.25"/></svg>`))
 
 	// Minimal rounded document icon with dog-ear corner and 2 centered bars matching reference image 1.
 	iconDoc = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6.1 2.7h5l4.8 4.8v7.3a2.5 2.5 0 0 1-2.5 2.5H6.1a2.5 2.5 0 0 1-2.5-2.5V5.2a2.5 2.5 0 0 1 2.5-2.5Z"/><path d="M11 2.8v3.4a1.3 1.3 0 0 0 1.3 1.3h3.4"/><line x1="6.9" y1="10.8" x2="12.9" y2="10.8"/><line x1="6.9" y1="13.8" x2="12.9" y2="13.8"/></svg>`))

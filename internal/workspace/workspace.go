@@ -125,11 +125,14 @@ func (idx *Index) ToggleDir(dirPath string) error {
 
 // RefreshExpanded reloads every currently expanded directory in place.
 func (idx *Index) RefreshExpanded() error {
-	if idx.root == nil || !idx.expanded[idx.root.path] {
+	if idx.root == nil {
 		return nil
 	}
 	if err := idx.syncChildren(idx.root, idx.filesOnly); err != nil {
 		return err
+	}
+	if !idx.expanded[idx.root.path] {
+		return nil
 	}
 	var refreshSubdirs func(n *fileNode)
 	refreshSubdirs = func(n *fileNode) {

@@ -55,6 +55,31 @@ func (a *App) ToggleDir(dirPath string) {
 	a.RebuildFileRows()
 }
 
+// CreateWorkspaceItem creates an entry in the current directory and refreshes the matching workspace.
+func (a *App) CreateWorkspaceItem(name string, directory bool, done func(error)) {
+	root := a.workspace.RootPath()
+	if root == "" {
+		done(errors.New("请先打开文件夹"))
+		return
+	}
+	go func() {
+		path, err := fileio.CreateWorkspaceItem(root, name, directory)
+		a.post(func() {
+			if err == nil && root == a.workspace.RootPath() {
+				if directory && a.workspace.FilesOnly() {
+					a.OpenFolderPath(root)
+				} else {
+					a.RefreshWorkspace()
+				}
+				if !directory {
+					a.OpenFile(path)
+				}
+			}
+			done(err)
+		})
+	}()
+}
+
 // RebuildFileRows recomputes visible file tree rows for the current SearchQuery.
 func (a *App) RebuildFileRows() {
 	a.FileRows.Set(a.workspace.VisibleRows(a.SearchQuery.Peek()))

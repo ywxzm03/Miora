@@ -32,10 +32,12 @@ func fileTreeView(a *app.App) {
 				}
 				return "暂无文件"
 			})
+			ui.Box().Style(s.Grow(1))
 		}, func() {
 			ui.ScrollView().Style(
 				s.Width(s.Fill),
 				s.Grow(1),
+				s.MinHeight(0),
 				s.Padding(6, 10, 16, 12),
 			).Children(func() {
 				ui.For(a.FileRows, func(r workspace.FileTreeRow) string { return r.Path }, func(row workspace.FileTreeRow) {
@@ -43,6 +45,7 @@ func fileTreeView(a *app.App) {
 				})
 			})
 		})
+		fileFooterView(a)
 	})
 }
 
