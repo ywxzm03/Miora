@@ -49,4 +49,19 @@ func TestMermaidRendererDiagramsAndCache(t *testing.T) {
 	if _, err := r.RenderSVG("notAValidDiagramType\n  foo"); err == nil {
 		t.Fatalf("expected unsupported/invalid mermaid diagram to return error")
 	}
+
+	for name, source := range map[string]string{
+		"sequence": "sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi",
+		"state":    "stateDiagram-v2\n  [*] --> Ready\n  Ready --> Done\n  Done --> [*]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			svg, err := r.RenderSVG(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if w, h := svg.Size(); w <= 0 || h <= 0 {
+				t.Fatalf("expected positive SVG size, got %vx%v", w, h)
+			}
+		})
+	}
 }
