@@ -37,8 +37,10 @@ func frontmatterBlockView(format, body string, th *markdown.Theme) {
 		).
 		Children(func() {
 			ui.Row().
-				Role(ui.RoleButton).
+				Role(ui.RoleDisclosure).
 				Label(title).
+				Expanded(open).
+				Focusable().
 				Style(
 					s.Width(s.Fill),
 					s.Padding(8, 12),
@@ -79,18 +81,10 @@ func frontmatterBlockView(format, body string, th *markdown.Theme) {
 }
 
 func disclosureChevron(open *ui.Signal[bool], color s.Color) {
-	ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		var path ui.Path
+	ui.Icon(iconChevronRight).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(color), s.Rotate(func() float32 {
 		if open.Get() {
-			path.MoveTo(cx-3.5, cy-1.8)
-			path.LineTo(cx, cy+2.2)
-			path.LineTo(cx+3.5, cy-1.8)
-		} else {
-			path.MoveTo(cx-1.8, cy-3.5)
-			path.LineTo(cx+2.2, cy)
-			path.LineTo(cx-1.8, cy+3.5)
+			return 90
 		}
-		p.StrokePath(&path, 1.5, color)
-	})
+		return 0
+	}))
 }

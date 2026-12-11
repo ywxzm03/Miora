@@ -388,11 +388,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 				}
 			case parser.Table:
 				if mdxmd.TableHasRichInlineHTML(d, i) {
-					tableCtx := *ctx
-					if tableCtx.refDefs == "" {
-						tableCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
-					}
-					gfmRichTableBlockView(d, i, &tableCtx)
+					gfmRichTableBlockView(d, i, ctx)
 					return true
 				}
 			case parser.HTMLBlock:
@@ -410,7 +406,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 					if tableCtx.refDefs == "" {
 						tableCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
 					}
-					htmlTableBlockView(tbl, &tableCtx)
+					htmlTableBlockView(tbl, nil, &tableCtx)
 					return true
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {

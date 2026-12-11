@@ -1087,6 +1087,9 @@ func TestPreviewExtensionsAlertsFrontmatterFootnotesMathMermaidAndHTML(t *testin
 	if !tt.HasText("YAML Front Matter") {
 		t.Fatalf("expected YAML Front Matter toggle to render")
 	}
+	if info, ok := tt.AccessByRole(ui.RoleDisclosure, "YAML Front Matter"); !ok || !info.Focusable || info.Expanded {
+		t.Fatalf("expected collapsed front matter button, got %+v", info)
+	}
 	if tt.HasText("title: MDX 扩展渲染") {
 		t.Fatalf("front matter body should be collapsed by default")
 	}
@@ -1096,6 +1099,9 @@ func TestPreviewExtensionsAlertsFrontmatterFootnotesMathMermaidAndHTML(t *testin
 	tt.Frame()
 	if !tt.HasText("title: MDX 扩展渲染") {
 		t.Fatalf("expected front matter body after clicking toggle")
+	}
+	if info, ok := tt.AccessByRole(ui.RoleDisclosure, "YAML Front Matter"); !ok || !info.Expanded {
+		t.Fatalf("expected expanded front matter button, got %+v", info)
 	}
 
 	// 2. GFM Alerts: Note and Warning titles rendered without literal [!NOTE] marker.
@@ -1120,8 +1126,8 @@ func TestPreviewExtensionsAlertsFrontmatterFootnotesMathMermaidAndHTML(t *testin
 	if r, ok := tt.Find("数学公式"); !ok || r.W <= 0 || r.H <= 0 {
 		t.Fatalf("expected display math element with non-zero bounds, ok=%v rect=%+v", ok, r)
 	}
-	if r, ok := tt.Find("Mermaid 图表"); !ok || r.W <= 0 || r.H <= 0 {
-		t.Fatalf("expected Mermaid diagram element with non-zero bounds, ok=%v rect=%+v", ok, r)
+	if info, ok := tt.AccessByRole(ui.RoleImage, "Mermaid 图表"); !ok || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
+		t.Fatalf("expected rendered Mermaid image, got %+v", info)
 	}
 
 	// 6. <details> collapsed by default and expands on click to reveal Markdown body.
@@ -1169,5 +1175,44 @@ func TestPreviewExtensionsAlertsFrontmatterFootnotesMathMermaidAndHTML(t *testin
 		t.Fatalf("expected clicking inline <a> to open https://example.com/inline, got %v", got)
 	}
 
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestPreviewFootnoteReferencesInListAndRichTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "footnotes.md")
+	src := "+++\ntitle = \"Footnotes\"\n+++\n\n" +
+		"- 列表脚注[^list]\n\n" +
+		"| 表头 |\n| --- |\n| <span style=\"color: red\">表格脚注</span>[^table] |\n\n" +
+		strings.Repeat("用于隔开引用与脚注的段落。\n\n", 30) +
+		"[^list]: 列表脚注定义\n[^table]: 表格脚注定义\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1000, 700)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+	a.ToggleViewMode()
+	tt.Frame()
+
+	if !tt.HasText("TOML Front Matter") {
+		t.Fatal("expected TOML front matter")
+	}
+	for _, label := range []string{"[1]", "[2]"} {
+		if _, ok := tt.AccessByRole(ui.RoleLink, label); !ok {
+			t.Errorf("expected clickable footnote %s, texts=%q", label, tt.Texts()[:min(20, len(tt.Texts()))])
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	if err := tt.Click("[2]"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool {
+		return a.ActiveTab().PreviewScroll.Y() > 0
+	})
 	assertNoReactiveIssues(t, tt)
 }

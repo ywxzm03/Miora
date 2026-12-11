@@ -30,8 +30,10 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 		).
 		Children(func() {
 			ui.Row().
-				Role(ui.RoleButton).
+				Role(ui.RoleDisclosure).
 				Label(det.Summary).
+				Expanded(open).
+				Focusable().
 				Style(
 					s.Width(s.Fill),
 					s.Padding(10, 14),
@@ -83,7 +85,7 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 		})
 }
 
-func htmlTableBlockView(tbl mdxmd.HTMLTable, ctx *previewRenderCtx) {
+func htmlTableBlockView(tbl mdxmd.HTMLTable, inlines [][]parser.Inline, ctx *previewRenderCtx) {
 	cells, numRows, numCols := mdxmd.ResolveTableGrid(tbl)
 	if len(cells) == 0 || numRows == 0 || numCols == 0 {
 		return
@@ -111,7 +113,12 @@ func htmlTableBlockView(tbl mdxmd.HTMLTable, ctx *previewRenderCtx) {
 		if gc.Cell.Header {
 			base.weight = th.StrongWeight
 		}
-		pieces := parseInlineCellPieces(gc.Cell.Content, base, ctx)
+		var pieces []richPiece
+		if inlines != nil {
+			pieces = buildRichPieces(inlines[i], base, ctx)
+		} else {
+			pieces = parseInlineCellPieces(gc.Cell.Content, base, ctx)
+		}
 		w, _ := measureRichPieces(c, pieces, th, base.weight, 0)
 		rendered[i] = renderedCell{
 			grid:   gc,
@@ -272,6 +279,7 @@ func htmlTableBlockView(tbl mdxmd.HTMLTable, ctx *previewRenderCtx) {
 func gfmRichTableBlockView(d *parser.Document, tableIdx int, ctx *previewRenderCtx) {
 	tb := d.Block(tableIdx)
 	var tbl mdxmd.HTMLTable
+	var inlines [][]parser.Inline
 	for r := tableIdx + 1; r < tb.Next; r = d.Block(r).Next {
 		rb := d.Block(r)
 		var row mdxmd.HTMLTableRow
@@ -293,15 +301,16 @@ func gfmRichTableBlockView(d *parser.Document, tableIdx int, ctx *previewRenderC
 				Align:   align,
 				ColSpan: 1,
 				RowSpan: 1,
-				Content: d.Lines(c),
 			})
+			// Keep resolved links and footnotes from the parent document.
+			inlines = append(inlines, d.Inlines(c))
 			col++
 		}
 		if len(row.Cells) > 0 {
 			tbl.Rows = append(tbl.Rows, row)
 		}
 	}
-	htmlTableBlockView(tbl, ctx)
+	htmlTableBlockView(tbl, inlines, ctx)
 }
 
 func parseInlineCellPieces(content string, base richStyle, ctx *previewRenderCtx) []richPiece {

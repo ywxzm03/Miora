@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -191,7 +192,7 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
 					return
 				}
-				if mdxmd.HasRichInlineHTML(d, c) {
+				if listInlineNeedsRichText(d, c) {
 					childCtx := listChildRenderCtx(ctx, inQuote)
 					richInlineBlockView(d, c, &childCtx)
 					return
@@ -206,7 +207,7 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 				}
 				if tbl, ok := mdxmd.ParseHTMLTable(raw); ok {
 					childCtx := listChildRenderCtx(ctx, inQuote)
-					htmlTableBlockView(tbl, &childCtx)
+					htmlTableBlockView(tbl, nil, &childCtx)
 					return
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {
@@ -218,7 +219,7 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 				if ctx.registerHeadingSentinel != nil {
 					ctx.registerHeadingSentinel(mdxmd.HeadingOrdinal(d, c))
 				}
-				if mdxmd.HasRichInlineHTML(d, c) {
+				if listInlineNeedsRichText(d, c) {
 					childCtx := listChildRenderCtx(ctx, inQuote)
 					richInlineBlockView(d, c, &childCtx)
 					return
@@ -229,6 +230,13 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 			}
 		})
 	}
+}
+
+// listInlineNeedsRichText keeps document-wide footnotes resolved in list items.
+func listInlineNeedsRichText(d *parser.Document, i int) bool {
+	return mdxmd.HasRichInlineHTML(d, i) || slices.ContainsFunc(d.Inlines(i), func(in parser.Inline) bool {
+		return in.Kind == parser.FootnoteRef
+	})
 }
 
 func listChildRenderCtx(ctx *previewRenderCtx, inQuote bool) previewRenderCtx {
