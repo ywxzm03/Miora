@@ -1,6 +1,10 @@
 package markdown
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui/syntax"
+)
 
 // CodeLanguageOption describes a selectable language entry for code blocks.
 type CodeLanguageOption struct {
@@ -21,6 +25,7 @@ var codeLanguageOptions = []CodeLanguageOption{
 	{ID: "c", Label: "c", Aliases: "clang"},
 	{ID: "c++", Label: "c++", Aliases: "cpp cc cxx"},
 	{ID: "c#", Label: "c#", Aliases: "cs csharp dotnet"},
+	{ID: "assembly", Label: "assembly", Aliases: "asm x86 x86_64 x86asm nasm gas masm arm64 aarch64 riscv mips"},
 	{ID: "bash", Label: "bash", Aliases: "sh shell zsh fish terminal"},
 	{ID: "json", Label: "json", Aliases: "jsonc json5"},
 	{ID: "yaml", Label: "yaml", Aliases: "yml"},
@@ -102,8 +107,23 @@ func NormalizeCodeLanguage(raw string) (display, syntaxName string) {
 		return s, "sql"
 	case "dotnet":
 		return "c#", "c#"
+	case "assembly", "asm", "x86", "x86_64", "x86asm", "nasm", "gas", "masm", "arm64", "aarch64", "riscv", "mips":
+		return "assembly", "assembly"
 	}
 	return s, s
+}
+
+// PreviewCodeTokenizer returns the specialized tokenizer for a normalized
+// language whose command or instruction syntax needs extra highlighting.
+func PreviewCodeTokenizer(language string) syntax.Tokenizer {
+	switch language {
+	case "assembly":
+		return assemblyTokenizer{}
+	case "bash", "sh", "zsh", "shell", "console", "shell-session", "bash-session", "sh-session", "terminal":
+		return shellTokenizer{}
+	default:
+		return nil
+	}
 }
 
 // ReplaceCodeFenceLanguage computes the minimal byte-range edit in src to replace the opening fence

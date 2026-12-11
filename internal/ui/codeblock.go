@@ -55,7 +55,7 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 			ui.DynamicOn(localLang.Get, func(rawLang string) {
 				_, synName := mdxmd.NormalizeCodeLanguage(rawLang)
 				resolved := resolveSyntaxLanguage(rawLang, synName)
-				if rawLang == initialLang && (nativeLang != nil || resolved == nil || resolved.Tokenizer == nil) {
+				if rawLang == initialLang && (resolved == nativeLang || resolved == nil || resolved.Tokenizer == nil) {
 					b.Body()
 					return
 				}
@@ -73,6 +73,10 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 }
 
 func resolveSyntaxLanguage(raw, normalized string) *syntax.Language {
+	display, _ := mdxmd.NormalizeCodeLanguage(raw)
+	if tok := mdxmd.PreviewCodeTokenizer(display); tok != nil {
+		return &syntax.Language{Tokenizer: tok}
+	}
 	if l := syntax.LanguageNamed(raw); l != nil {
 		return l
 	}
