@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -14,8 +15,6 @@ import (
 	mdxmd "mdx/internal/markdown"
 	"mdx/internal/media"
 )
-
-const footnoteAnchorPrefix = "mdx-fn:"
 
 // previewRenderCtx carries shared per-tab preview callbacks and renderers
 // across top-level markdown.View, custom list views, and <details> bodies.
@@ -200,6 +199,11 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 					c := ui.Current()
 					baseDir := filepath.Dir(tab.Path)
 					onLink := func(dest string) {
+						if encoded, ok := strings.CutPrefix(dest, "#"+mdxmd.PreviewFootnoteAnchorPrefix); ok {
+							if label, err := url.PathUnescape(encoded); err == nil {
+								dest = "#" + mdxmd.PreviewFootnoteAnchorPrefix + label
+							}
+						}
 						switch {
 						case strings.HasPrefix(dest, "#"):
 							if mount.view != nil {
@@ -212,7 +216,7 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 
 					th := markdownTheme()
 					anchorBlock := func(d *parser.Document, name string) int {
-						if label, ok := strings.CutPrefix(name, footnoteAnchorPrefix); ok {
+						if label, ok := strings.CutPrefix(name, mdxmd.PreviewFootnoteAnchorPrefix); ok {
 							if idx, found := d.Footnote(label); found {
 								return idx
 							}
@@ -235,6 +239,7 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 					}
 
 					var activeDoc *parser.Document
+					var activeSource string
 					var noteNumbers map[string]int
 					footnoteNumber := func(label string) int {
 						if activeDoc == nil {
@@ -255,7 +260,7 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 						onLink:  onLink,
 						onFootnote: func(label string) {
 							if mount.view != nil {
-								mount.view.ScrollToAnchor(footnoteAnchorPrefix + label)
+								mount.view.ScrollToAnchor(mdxmd.PreviewFootnoteAnchorPrefix + label)
 							}
 						},
 						footnoteNumber:          footnoteNumber,
@@ -266,8 +271,9 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 					opts := buildPreviewMarkdownOptions(ctx, false)
 					baseBlock := opts.Block
 					opts.Block = func(d *parser.Document, i int) bool {
-						if activeDoc != d {
+						if activeDoc != d || activeSource != d.Source() {
 							activeDoc = d
+							activeSource = d.Source()
 							noteNumbers = nil
 						}
 						return baseBlock(d, i)
@@ -305,6 +311,16 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 			})
 		})
 	})
+}
+
+// nestedPreviewMarkdownView keeps document-wide links resolved in the fragment.
+func nestedPreviewMarkdownView(src string, ctx *previewRenderCtx) {
+	src = mdxmd.LinkInheritedFootnotes(src, ctx.footnoteNumber)
+	if ctx.refDefs != "" && strings.Contains(src, "[") {
+		src += "\n\n" + ctx.refDefs
+	}
+	v := markdown.View(src, buildPreviewMarkdownOptions(ctx, true))
+	v.Style(s.LetterSpacing(markdownLetterSpacing))
 }
 
 func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount) {
@@ -387,10 +403,8 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 					return true
 				}
 			case parser.Table:
-				if mdxmd.TableHasRichInlineHTML(d, i) {
-					gfmRichTableBlockView(d, i, ctx)
-					return true
-				}
+				gfmTableBlockView(d, i, ctx)
+				return true
 			case parser.HTMLBlock:
 				raw := d.Lines(i)
 				if det, ok := mdxmd.ParseDetailsBlock(raw); ok {
@@ -406,7 +420,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 					if tableCtx.refDefs == "" {
 						tableCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
 					}
-					htmlTableBlockView(tbl, nil, &tableCtx)
+					previewTableView(tbl, nil, &tableCtx)
 					return true
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {

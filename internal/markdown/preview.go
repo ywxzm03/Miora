@@ -167,11 +167,21 @@ func preserveHTMLContainerBlankLines(src string) string {
 			continue
 		}
 
-		openEnd := findTagClose(src, b.Start)
+		container := src
+		if b.Parent > 0 {
+			container = src[:d.Block(b.Parent).End]
+		}
+		quoteDepth := 0
+		for parent := b.Parent; parent > 0; parent = d.Block(parent).Parent {
+			if d.Block(parent).Kind == parser.Quote {
+				quoteDepth++
+			}
+		}
+		openEnd := findTagClose(container, b.Start)
 		if openEnd < 0 {
 			continue
 		}
-		closeStart, _ := findMatchingCloseTag(src, openEnd, tag)
+		closeStart, _ := findMatchingCloseTag(container, openEnd, tag, quoteDepth)
 		if closeStart < 0 {
 			continue
 		}
@@ -179,13 +189,20 @@ func preserveHTMLContainerBlankLines(src string) string {
 		if endLine <= line {
 			continue
 		}
+		// Keep the blockquote markers and list indentation on synthetic lines.
+		prefix := []byte(src[strings.LastIndexByte(src[:b.Start], '\n')+1 : b.Start])
+		for i, ch := range prefix {
+			if ch != ' ' && ch != '\t' && ch != '>' {
+				prefix[i] = ' '
+			}
+		}
 		for k := line + 1; k < endLine; k++ {
-			if strings.TrimSpace(lines[k]) == "" {
+			if strings.Trim(lines[k], " >\t\r") == "" && strings.Count(lines[k], ">") == quoteDepth {
 				cr := ""
 				if strings.HasSuffix(lines[k], "\r") {
 					cr = "\r"
 				}
-				lines[k] = mdxBlankLineSentinel + cr
+				lines[k] = string(prefix) + mdxBlankLineSentinel + cr
 				modified = true
 			}
 		}

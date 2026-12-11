@@ -59,7 +59,7 @@ func ExtractChildBlockMarkdown(d *parser.Document, blockIdx int) string {
 	case parser.MathBlock:
 		body := strings.TrimRight(d.Lines(blockIdx), "\n")
 		return "$$\n" + body + "\n$$"
-	case parser.Quote, parser.Table:
+	case parser.Quote:
 		return dedentContainerSlice(d, blockIdx)
 	default:
 		return ""

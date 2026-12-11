@@ -187,6 +187,9 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 			switch cb.Kind {
 			case parser.List:
 				listBlockView(d, c, depth+1, ctx)
+			case parser.Table:
+				childCtx := listChildRenderCtx(ctx, inQuote)
+				gfmTableBlockView(d, c, &childCtx)
 			case parser.Paragraph:
 				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {
 					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
@@ -207,7 +210,7 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 				}
 				if tbl, ok := mdxmd.ParseHTMLTable(raw); ok {
 					childCtx := listChildRenderCtx(ctx, inQuote)
-					htmlTableBlockView(tbl, nil, &childCtx)
+					previewTableView(tbl, nil, &childCtx)
 					return
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {
@@ -255,9 +258,6 @@ func renderListChildMarkdown(d *parser.Document, blockIdx int, inQuote bool, ctx
 	if childSrc == "" {
 		return
 	}
-	if ctx.refDefs != "" && strings.Contains(childSrc, "[") {
-		childSrc += "\n\n" + ctx.refDefs
-	}
 
 	cb := d.Block(blockIdx)
 	baseLine := mdxmd.SourceLineAt(d.Source(), cb.Start)
@@ -269,8 +269,5 @@ func renderListChildMarkdown(d *parser.Document, blockIdx int, inQuote bool, ctx
 		}
 		return ctx.onChangeLang(baseLine+sourceLine-1, newLang)
 	}
-	childOpts := buildPreviewMarkdownOptions(&childCtx, true)
-
-	v := markdown.View(childSrc, childOpts)
-	v.Style(s.LetterSpacing(markdownLetterSpacing))
+	nestedPreviewMarkdownView(childSrc, &childCtx)
 }

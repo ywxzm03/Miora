@@ -6,7 +6,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	mdxmd "mdx/internal/markdown"
@@ -66,9 +65,6 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 					s.BorderColor(lightPalette.BorderSubtle),
 				).Children(func() {
 					childSrc := mdxmd.NormalizePreviewMarkdown(body)
-					if ctx.refDefs != "" && strings.Contains(childSrc, "[") {
-						childSrc += "\n\n" + ctx.refDefs
-					}
 					bodyBaseLine := blockStartLine + det.BodyLineOffset
 					childCtx := *ctx
 					childCtx.onChangeLang = func(sourceLine int, newLang string) bool {
@@ -77,15 +73,13 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 						}
 						return ctx.onChangeLang(bodyBaseLine+sourceLine-1, newLang)
 					}
-					childOpts := buildPreviewMarkdownOptions(&childCtx, true)
-					v := markdown.View(childSrc, childOpts)
-					v.Style(s.LetterSpacing(markdownLetterSpacing))
+					nestedPreviewMarkdownView(childSrc, &childCtx)
 				})
 			})
 		})
 }
 
-func htmlTableBlockView(tbl mdxmd.HTMLTable, inlines [][]parser.Inline, ctx *previewRenderCtx) {
+func previewTableView(tbl mdxmd.HTMLTable, inlines [][]parser.Inline, ctx *previewRenderCtx) {
 	cells, numRows, numCols := mdxmd.ResolveTableGrid(tbl)
 	if len(cells) == 0 || numRows == 0 || numCols == 0 {
 		return
@@ -96,6 +90,9 @@ func htmlTableBlockView(tbl mdxmd.HTMLTable, inlines [][]parser.Inline, ctx *pre
 	padX := th.FontSize * th.TableCellPadding[0]
 	padY := th.FontSize * th.TableCellPadding[1]
 	maxColW := th.FontSize * 20
+	if inlines != nil {
+		maxColW = th.FontSize * 24
+	}
 
 	type renderedCell struct {
 		grid   mdxmd.GridCell
@@ -201,6 +198,65 @@ func htmlTableBlockView(tbl mdxmd.HTMLTable, inlines [][]parser.Inline, ctx *pre
 	}
 	totalH := rowY[numRows]
 	border := th.TableBorder
+	verticalAlign := s.Center
+	if inlines != nil {
+		verticalAlign = s.Start
+	}
+
+	renderCell := func(rc renderedCell) {
+		gc := rc.grid
+		x := colX[gc.Col]
+		y := rowY[gc.Row]
+		w := colX[gc.Col+gc.ColSpan] - x
+		h := rowY[gc.Row+gc.RowSpan] - y
+
+		role := ui.RoleCell
+		cellStyle := s.Of(
+			s.Position(s.Absolute),
+			s.Left(x),
+			s.Top(0),
+			s.Width(w),
+			s.Height(h),
+			s.Padding(padY, padX),
+			s.Justify(verticalAlign),
+		)
+		if gc.Cell.Header {
+			role = ui.RoleColumnHeader
+			cellStyle = s.Of(cellStyle, s.Background(th.TableHeader))
+		}
+
+		cellRow, cellCol := gc.Row, gc.Col
+		cellBox := ui.Column().Role(role).Style(cellStyle)
+		cellBox.Draw(func(p *ui.Painter, b ui.Rect) {
+			if cellRow > 0 {
+				p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: 1}, border, 0)
+			}
+			if cellCol > 0 {
+				p.Fill(ui.Rect{X: b.X, Y: b.Y, W: 1, H: b.H}, border, 0)
+			}
+		})
+		cellBox.Children(func() {
+			align := s.Start
+			switch gc.Cell.Align {
+			case mdxmd.HTMLAlignCenter:
+				align = s.Center
+			case mdxmd.HTMLAlignRight:
+				align = s.End
+			}
+			textStyle := s.Of(
+				s.Width(s.Fill),
+				s.FontSize(th.FontSize),
+				s.LineHeight(th.LineHeight),
+				s.TextColor(th.Text),
+				s.TextAlign(align),
+				s.LetterSpacing(markdownLetterSpacing),
+			)
+			if gc.Cell.Header {
+				textStyle = s.Of(textStyle, s.FontWeight(th.StrongWeight))
+			}
+			renderRichPieces(rc.pieces, textStyle, ctx)
+		})
+	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Overflow(s.ScrollX), s.Align(s.Start)).Children(func() {
 		ui.Box().
@@ -216,67 +272,26 @@ func htmlTableBlockView(tbl mdxmd.HTMLTable, inlines [][]parser.Inline, ctx *pre
 				s.NoShrink(true),
 			).
 			Children(func() {
-				for _, rc := range rendered {
-					gc := rc.grid
-					x := colX[gc.Col]
-					y := rowY[gc.Row]
-					w := colX[gc.Col+gc.ColSpan] - x
-					h := rowY[gc.Row+gc.RowSpan] - y
-
-					role := ui.RoleCell
-					cellStyle := s.Of(
+				cellIndex := 0
+				for row, height := range rowH {
+					ui.Box().Role(ui.RoleRow).Style(
 						s.Position(s.Absolute),
-						s.Left(x),
-						s.Top(y),
-						s.Width(w),
-						s.Height(h),
-						s.Padding(padY, padX),
-						s.Justify(s.Center),
-					)
-					if gc.Cell.Header {
-						role = ui.RoleColumnHeader
-						cellStyle = s.Of(cellStyle, s.Background(th.TableHeader))
-					}
-
-					cellRow, cellCol := gc.Row, gc.Col
-					cellBox := ui.Column().Role(role).Style(cellStyle)
-					cellBox.Draw(func(p *ui.Painter, b ui.Rect) {
-						if cellRow > 0 {
-							p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: 1}, border, 0)
+						s.Top(rowY[row]),
+						s.Width(totalW),
+						s.Height(height),
+					).Children(func() {
+						for cellIndex < len(rendered) && rendered[cellIndex].grid.Row == row {
+							renderCell(rendered[cellIndex])
+							cellIndex++
 						}
-						if cellCol > 0 {
-							p.Fill(ui.Rect{X: b.X, Y: b.Y, W: 1, H: b.H}, border, 0)
-						}
-					})
-					cellBox.Children(func() {
-						align := s.Start
-						switch gc.Cell.Align {
-						case mdxmd.HTMLAlignCenter:
-							align = s.Center
-						case mdxmd.HTMLAlignRight:
-							align = s.End
-						}
-						textStyle := s.Of(
-							s.Width(s.Fill),
-							s.FontSize(th.FontSize),
-							s.LineHeight(th.LineHeight),
-							s.TextColor(th.Text),
-							s.TextAlign(align),
-							s.LetterSpacing(markdownLetterSpacing),
-						)
-						if gc.Cell.Header {
-							textStyle = s.Of(textStyle, s.FontWeight(th.StrongWeight))
-						}
-						renderRichPieces(rc.pieces, textStyle, ctx)
 					})
 				}
 			})
 	})
 }
 
-// gfmRichTableBlockView converts a GFM parser.Table containing colored <span>,
-// inline <a>, or HTML comments into HTMLTable so it renders via htmlTableBlockView.
-func gfmRichTableBlockView(d *parser.Document, tableIdx int, ctx *previewRenderCtx) {
+// gfmTableBlockView uses the same text styles for measuring and drawing GFM cells.
+func gfmTableBlockView(d *parser.Document, tableIdx int, ctx *previewRenderCtx) {
 	tb := d.Block(tableIdx)
 	var tbl mdxmd.HTMLTable
 	var inlines [][]parser.Inline
@@ -310,7 +325,7 @@ func gfmRichTableBlockView(d *parser.Document, tableIdx int, ctx *previewRenderC
 			tbl.Rows = append(tbl.Rows, row)
 		}
 	}
-	htmlTableBlockView(tbl, inlines, ctx)
+	previewTableView(tbl, inlines, ctx)
 }
 
 func parseInlineCellPieces(content string, base richStyle, ctx *previewRenderCtx) []richPiece {
@@ -322,6 +337,7 @@ func parseInlineCellPieces(content string, base richStyle, ctx *previewRenderCtx
 	// collapsing them prevents CommonMark HTML block type-7 from swallowing multi-line inline tags.
 	singleLine := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(trimmed)
 	src := mdxmd.NormalizePreviewMarkdown(singleLine)
+	src = mdxmd.LinkInheritedFootnotes(src, ctx.footnoteNumber)
 	if ctx.refDefs != "" && strings.Contains(src, "[") {
 		src += "\n\n" + ctx.refDefs
 	}

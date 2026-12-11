@@ -85,3 +85,11 @@ func TestAnchorBlockResolution(t *testing.T) {
 		t.Fatalf("ResolveAnchorBlock(missing) = %d, want -1", got)
 	}
 }
+
+func TestOutlineMatchesHeadingsOutsideDetails(t *testing.T) {
+	src := "# Visible\n\n<details>\n<summary>Fold</summary>\n\n## Collapsed heading\n\n</details>\n\n# After disclosure\n"
+	idx := ParseOutline(src, 1)
+	if len(idx.Items) != 2 || idx.Items[1].Text != "After disclosure" || idx.Items[1].SourceLine != 10 {
+		t.Fatalf("outline disagrees with visible preview headings: %+v", idx.Items)
+	}
+}

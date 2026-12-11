@@ -57,6 +57,7 @@ func headingSlug(text string) string {
 
 // ParseOutline parses Markdown with PreviewExtensions and extracts headings with deduplicated GitHub slugs.
 func ParseOutline(src string, version uint64) OutlineIndex {
+	src = NormalizePreviewMarkdown(src)
 	doc := parser.New(PreviewExtensions)
 	doc.Set(src)
 

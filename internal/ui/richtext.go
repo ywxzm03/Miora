@@ -340,6 +340,9 @@ func (rb *richBuilder) effectiveStyle(base richStyle) richStyle {
 	st := base
 	if len(rb.anchors) > 0 {
 		st.inLink = true
+		if strings.HasPrefix(rb.anchors[len(rb.anchors)-1].Href, "#"+mdxmd.PreviewFootnoteAnchorPrefix) {
+			st.sub = true
+		}
 	}
 	for _, tag := range rb.html {
 		switch tag {

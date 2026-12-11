@@ -60,7 +60,7 @@ func ParseDetailsBlock(raw string) (DetailsBlock, bool) {
 	}
 	_, defaultOpen := attrs["open"]
 
-	closeStart, closeEnd := findMatchingCloseTag(src, openEnd, "details")
+	closeStart, closeEnd := findMatchingCloseTag(src, openEnd, "details", 0)
 	if closeStart < 0 {
 		return DetailsBlock{}, false
 	}
@@ -77,7 +77,7 @@ func ParseDetailsBlock(raw string) (DetailsBlock, bool) {
 		absSumStart := openEnd + relSumStart
 		absSumOpenEnd := findTagClose(src, absSumStart)
 		if absSumOpenEnd > absSumStart {
-			if absSumCloseStart, absSumCloseEnd := findMatchingCloseTag(src, absSumOpenEnd, "summary"); absSumCloseStart >= 0 {
+			if absSumCloseStart, absSumCloseEnd := findMatchingCloseTag(src, absSumOpenEnd, "summary", 0); absSumCloseStart >= 0 {
 				summary = strings.TrimSpace(stripHTMLTagsText(src[absSumOpenEnd:absSumCloseStart]))
 				innerStart = absSumCloseEnd
 			}
@@ -245,7 +245,7 @@ func ParseHTMLTable(raw string) (HTMLTable, bool) {
 					curCell = HTMLTableCell{
 						Header:  tag == "th",
 						Align:   align,
-						ColSpan: parseSpanAttr(attrs["colspan"]),
+						ColSpan: min(parseSpanAttr(attrs["colspan"]), 1000),
 						RowSpan: parseSpanAttr(attrs["rowspan"]),
 					}
 					cellBuf.Reset()
@@ -325,34 +325,26 @@ func ResolveTableGrid(tbl HTMLTable) ([]GridCell, int, int) {
 		return nil, 0, 0
 	}
 
-	occupied := make([][]bool, numRows)
+	var occupiedUntil []int
 	var cells []GridCell
-	numCols := 0
-
-	ensureCol := func(row, col int) {
-		if len(occupied[row]) <= col {
-			next := make([]bool, col+1)
-			copy(next, occupied[row])
-			occupied[row] = next
-		}
-	}
 
 	for r, row := range tbl.Rows {
 		col := 0
 		for _, cell := range row.Cells {
-			for col < len(occupied[r]) && occupied[r][col] {
-				col++
-			}
 			cs := max(cell.ColSpan, 1)
-			rs := max(cell.RowSpan, 1)
-			if r+rs > numRows {
-				rs = numRows - r
-			}
-			for dr := 0; dr < rs; dr++ {
-				for dc := 0; dc < cs; dc++ {
-					ensureCol(r+dr, col+dc)
-					occupied[r+dr][col+dc] = true
+			rs := min(max(cell.RowSpan, 1), numRows-r)
+			// Find a contiguous run large enough for this cell's colspan.
+			for k := col; k < min(col+cs, len(occupiedUntil)); k++ {
+				if occupiedUntil[k] > r {
+					col = k + 1
 				}
+			}
+			end := col + cs
+			if end > len(occupiedUntil) {
+				occupiedUntil = append(occupiedUntil, make([]int, end-len(occupiedUntil))...)
+			}
+			for k := col; k < end; k++ {
+				occupiedUntil[k] = r + rs
 			}
 			cells = append(cells, GridCell{
 				Row:     r,
@@ -361,13 +353,10 @@ func ResolveTableGrid(tbl HTMLTable) ([]GridCell, int, int) {
 				ColSpan: cs,
 				Cell:    cell,
 			})
-			col += cs
-			if col > numCols {
-				numCols = col
-			}
+			col = end
 		}
 	}
-	return cells, numRows, numCols
+	return cells, numRows, len(occupiedUntil)
 }
 
 // RGBAColor represents an sRGB color parsed from CSS syntax.
@@ -407,21 +396,6 @@ func HasRichInlineHTML(d *parser.Document, blockIdx int) bool {
 		}
 		if _, ok := ParseAnchorOpenTag(raw); ok {
 			return true
-		}
-	}
-	return false
-}
-
-// TableHasRichInlineHTML reports whether any cell in a GFM parser.Table block
-// contains colored <span>, inline <a>, or HTML comments.
-func TableHasRichInlineHTML(d *parser.Document, tableIdx int) bool {
-	tb := d.Block(tableIdx)
-	for r := tableIdx + 1; r < tb.Next; r = d.Block(r).Next {
-		rb := d.Block(r)
-		for c := r + 1; c < rb.Next; c = d.Block(c).Next {
-			if HasRichInlineHTML(d, c) {
-				return true
-			}
 		}
 	}
 	return false
@@ -719,7 +693,7 @@ func findTagClose(s string, start int) int {
 
 // findMatchingCloseTag finds the closing </tag> matching an opening tag whose end
 // offset is afterOpen, respecting nested <tag>...</tag> and fenced code blocks.
-func findMatchingCloseTag(s string, afterOpen int, tag string) (closeStart, closeEnd int) {
+func findMatchingCloseTag(s string, afterOpen int, tag string, quoteDepth int) (closeStart, closeEnd int) {
 	depth := 1
 	var fenceChar byte
 	fenceLen := 0
@@ -735,7 +709,8 @@ func findMatchingCloseTag(s string, afterOpen int, tag string) (closeStart, clos
 			} else {
 				line = s[i : i+lineEnd]
 			}
-			trimmed := strings.TrimLeft(strings.TrimRight(line, "\r"), " \t")
+			line = stripContainerPrefix(line, quoteDepth, len(line))
+			trimmed := strings.TrimRight(line, "\r")
 			if fenceLen > 0 {
 				if isClosingFenceLine(trimmed, fenceChar, fenceLen) {
 					fenceChar, fenceLen = 0, 0
@@ -756,6 +731,14 @@ func findMatchingCloseTag(s string, afterOpen int, tag string) (closeStart, clos
 			}
 		}
 
+		if tag == "details" && s[i] == '`' {
+			if end := scanCodeSpanEnd(s, i); end > i {
+				i = end
+				continue
+			}
+			i += countRun(s, i, '`')
+			continue
+		}
 		if s[i] != '<' {
 			i++
 			continue

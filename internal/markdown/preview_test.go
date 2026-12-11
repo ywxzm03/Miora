@@ -90,3 +90,33 @@ func TestNormalizePreviewMarkdownBoldInlineCode(t *testing.T) {
 		})
 	}
 }
+
+func FuzzNormalizePreviewMarkdown(f *testing.F) {
+	for _, src := range []string{
+		"> <details>\r\n> <summary>折叠</summary>\r\n>\r\n> 正文\r\n> </details>\r\n",
+		"- <details>\n  <summary>summary</summary>\n\n  <details>\n\n  nested\n\n  </details>\n  </details>",
+		"| <!-- 注释 --> | §<!-- literal -->§ |\n| --- | --- |\n| x | y |",
+		"---\ntitle: <!-- metadata -->\n---\n\n<!-- first\nsecond -->\n\nfoo**§test§**bar",
+		"~~~html\n<details>\n\n</details>\n~~~\n\n$\\text{<!-- literal -->}$",
+	} {
+		f.Add(strings.ReplaceAll(src, "§", "`"))
+	}
+	f.Fuzz(func(t *testing.T, src string) {
+		if len(src) > 8192 {
+			t.Skip()
+		}
+		out := NormalizePreviewMarkdown(src)
+		if strings.Count(out, "\n") != strings.Count(src, "\n") {
+			t.Fatalf("changed source line count: %q → %q", src, out)
+		}
+	})
+}
+
+func TestLinkInheritedFootnotesRewritesOnlyResolvedReferences(t *testing.T) {
+	src := "正文[^标签]，代码 `[^标签]`，转义 \\[^标签]，未定义[^missing]，本地[^local]。\n\n[^local]: 本地脚注。"
+	want := "正文<a href=\"#mdx-fn:%E6%A0%87%E7%AD%BE\">&#91;4&#93;</a>，代码 `[^标签]`，转义 \\[^标签]，未定义[^missing]，本地[^local]。\n\n[^local]: 本地脚注。"
+	numbers := map[string]int{"标签": 4, "local": 7}
+	if got := LinkInheritedFootnotes(src, func(label string) int { return numbers[label] }); got != want {
+		t.Fatalf("inherited reference rewrite = %q, want %q", got, want)
+	}
+}

@@ -159,3 +159,21 @@ func TestOutlineIgnoresFrontmatterDelimiters(t *testing.T) {
 		t.Fatalf("frontmatter should not produce heading items, got %+v", idx.Items)
 	}
 }
+
+func TestHTMLTableGridSpansDoNotOverlap(t *testing.T) {
+	tbl, ok := ParseHTMLTable(`<table><tr><td>A</td><td rowspan="2">B</td></tr><tr><td colspan="2">C</td></tr></table>`)
+	if !ok {
+		t.Fatal("expected to parse table")
+	}
+	cells, _, cols := ResolveTableGrid(tbl)
+	if cells[2].Col != 2 || cols != 4 {
+		t.Fatalf("cell C spans an occupied column: %+v, column count %d", cells, cols)
+	}
+}
+
+func TestHTMLTableLimitsExtremeColumnSpan(t *testing.T) {
+	tbl, ok := ParseHTMLTable(`<table><tr><td colspan="1000000000">Extreme</td><td>Next</td></tr></table>`)
+	if !ok || len(tbl.Rows) != 1 || len(tbl.Rows[0].Cells) != 2 || tbl.Rows[0].Cells[0].ColSpan > 1000 {
+		t.Fatalf("expected the oversized column span to be limited: %+v", tbl)
+	}
+}
