@@ -85,8 +85,11 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool) {
 			ui.Row().Style(s.Width(3*iconButtonSize+2*buttonGap), s.Gap(buttonGap), s.Align(s.Center), s.NoShrink(true)).
 				Children(func() {
 					ui.Show(controlsHovered, func() {
-						// Immersive mode toggle icon (placed to the left of the mode toggle icon).
-						immersiveToggleButton(a, false)
+						ui.Box().Label("切换侧边栏").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
+							a.ToggleSidebarOpen()
+						}).Children(func() {
+							ui.Icon(iconSidebarToggle).Style(s.Width(17), s.Height(17))
+						})
 
 						// Pure UI mode toggle icon (Edit <-> Preview).
 						ui.Box().Label("切换模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
@@ -99,12 +102,7 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool) {
 							})
 						})
 
-						// In-place sidebar toggle button (consistent hollow icon in both open and collapsed states).
-						ui.Box().Label("切换侧边栏").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
-							a.ToggleSidebarOpen()
-						}).Children(func() {
-							ui.Icon(iconSidebarToggle).Style(s.Width(17), s.Height(17))
-						})
+						immersiveToggleButton(a, false)
 					})
 				})
 		})

@@ -18,19 +18,16 @@ func sidebarView(a *app.App, vb *viewBridge) {
 	)
 	size := sidebar.Size()
 	pointerY := ui.NewSignal[float32](-1)
+	pointerInSidebar := ui.NewSignal(false)
 	headerHovered := func() bool {
 		y := pointerY.Get()
-		return y >= 0 && y < size.Get().Height*0.22
+		return pointerInSidebar.Get() && y >= 0 && y < size.Get().Height*0.22
 	}
 	footerHovered := func() bool {
 		y, height := pointerY.Get(), size.Get().Height
-		return y >= height*0.67 && y < height
+		return pointerInSidebar.Get() && y >= height*0.67 && y < height
 	}
-	sidebar.OnHover(func(in bool) {
-		if !in {
-			pointerY.Set(-1)
-		}
-	}).OnPointerMove(func(_, y float32) {
+	sidebar.OnHover(pointerInSidebar.Set).OnPointerMove(func(_, y float32) {
 		pointerY.Set(y)
 	}).Children(func() {
 		// On macOS with TitleBarHiddenInset, reserve a clean draggable clearance strip above
@@ -56,50 +53,13 @@ func sidebarView(a *app.App, vb *viewBridge) {
 				s.Height(h),
 				s.Align(s.Center),
 				s.Justify(s.Center),
+				s.Overflow(s.Clip),
 				s.NoShrink(true),
 			)
 		})).Children(func() {
-			// Centered panel title ("文件" or "大纲").
-			ui.Text(func() string {
-				if a.SidebarMode.Get() == app.SidebarFiles {
-					return "文件"
-				}
-				return "大纲"
-			}).Style(
-				s.FontSize(14.5),
-				s.FontWeight(s.Weight(400)),
-				s.TextColor(lightPalette.TextPrimary),
-				s.NoWrap(true),
-			)
-
-			ui.Show(headerHovered, func() {
-				sidebarHeaderButton(s.Left(12), "切换侧栏视图", a.ToggleSidebarMode, func() {
-					ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
-						ui.Icon(iconSwitchToOutline).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
-					}, func() {
-						ui.Icon(iconSwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.OutlineToggleIcon))
-					})
-				})
-				sidebarHeaderButton(s.Right(12), "搜索", a.ToggleSearchOpen, func() {
-					ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
-				})
-			})
-		})
-
-		// Collapsible rounded search input bar.
-		ui.Show(a.SearchOpen, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(2, 12, 8, 12), s.NoShrink(true)).Children(func() {
-				ui.TextInput(a.SearchQuery).
-					Placeholder("搜索...").
-					Label("侧栏搜索").
-					OnChange(a.RebuildFileRows).
-					Style(
-						s.Width(s.Fill),
-						s.Radius(lightPalette.CardRadius),
-						s.Background(lightPalette.HoverBg),
-						s.TextColor(lightPalette.TextPrimary),
-						s.FontSize(13),
-					).Focus()
+			sidebarHeaderContent(a, headerHovered)
+			ui.Show(a.SearchOpen, func() {
+				sidebarSearchView(a)
 			})
 		})
 
@@ -110,6 +70,70 @@ func sidebarView(a *app.App, vb *viewBridge) {
 			}, func() {
 				outlineTreeView(a, vb)
 			})
+		})
+	})
+}
+
+func sidebarHeaderContent(a *app.App, hovered func() bool) {
+	ui.Row().Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center)).
+		IgnoreInput(a.SearchOpen).AccessHidden(a.SearchOpen).Children(func() {
+		ui.Text(func() string {
+			if a.SidebarMode.Get() == app.SidebarFiles {
+				return "文件"
+			}
+			return "大纲"
+		}).Style(s.FontSize(14.5), s.FontWeight(s.Weight(400)), s.TextColor(lightPalette.TextPrimary), s.NoWrap(true))
+
+		ui.Show(hovered, func() {
+			sidebarHeaderButton(s.Left(12), "切换侧栏视图", a.ToggleSidebarMode, func() {
+				ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
+					ui.Icon(iconSwitchToOutline).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
+				}, func() {
+					ui.Icon(iconSwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.OutlineToggleIcon))
+				})
+			})
+			sidebarHeaderButton(s.Right(12), "搜索", a.ToggleSearchOpen, func() {
+				ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
+			})
+		})
+	})
+}
+
+var sidebarSearchMotion = s.Of(
+	ui.Animate(&ui.Transition{Pose: true, Animation: workspaceMotion}),
+	s.Enter(s.TranslatePercent(100, 0)),
+	s.Exit(s.TranslatePercent(100, 0)),
+)
+
+// sidebarSearchView 从右向左滑入展开并覆盖侧栏标题与左侧图标
+func sidebarSearchView(a *app.App) {
+	ui.Themed(ui.LightTheme()).Style(
+		s.Position(s.Absolute), s.Insets(0), s.Padding(0, 12), s.ZIndex(1), s.Direction(s.Horizontal),
+		s.Align(s.Center), s.Gap(4), s.Background(lightPalette.SidebarBg), sidebarSearchMotion,
+	).Children(func() {
+		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.TextInput(a.SearchQuery).
+				Placeholder("搜索...").
+				Label("侧栏搜索").
+				OnChange(a.RebuildFileRows).
+				Style(
+					s.Width(s.Fill), s.MinWidth(0), s.Height(30), s.Padding(0, 8, 0, 28),
+					s.Radius(lightPalette.CardRadius), s.Background(lightPalette.HoverBg),
+					s.TextColor(lightPalette.TextPrimary), s.CaretColor(lightPalette.TextPrimary), s.FontSize(13),
+				).OnKey(func(event ui.KeyEvent) bool {
+				if event.Key != ui.KeyEscape {
+					return false
+				}
+				a.ToggleSearchOpen()
+				return true
+			}).Focus()
+			ui.Row().Style(s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Align(s.Center)).
+				IgnoreInput(true).Children(func() {
+				ui.Icon(iconSearch).Style(s.Width(15), s.Height(15), s.TextColor(lightPalette.TextMuted))
+			})
+		})
+		ui.Box().Label("取消搜索").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleSearchOpen).Children(func() {
+			ui.Icon(iconClose).Style(s.Width(17), s.Height(17))
 		})
 	})
 }

@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -70,18 +69,21 @@ func readerPaneView(a *app.App, vb *viewBridge) {
 	})
 }
 
-const readerBottomBlurHeight = 28
+const (
+	readerBottomFadeHeight = 56
+	previewBottomPadding   = 28
+)
 
-// readerBottomEdge 让靠近窗口底部的正文逐渐模糊
+// readerBottomEdge 让靠近窗口底部的正文渐隐到阅读区背景
 func readerBottomEdge() {
 	c := ui.Current()
 	ui.Show(func() bool { return !c.Preferences().ReduceTransparency }, func() {
 		ui.Box().Style(
-			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(readerBottomBlurHeight),
-		).IgnoreInput(true).Material(glass.Blur{
-			Radius: 3.5,
-			Mask:   &ui.LinearGradient{From: s.RGB(0, 0, 0), To: s.Transparent, Angle: 0},
-		})
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(readerBottomFadeHeight),
+			ui.GradientFill(ui.LinearGradient{
+				From: lightPalette.EditorBg.Alpha(0), To: lightPalette.EditorBg, Angle: 180,
+			}),
+		).IgnoreInput(true)
 	})
 }
 
@@ -246,7 +248,7 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
-			s.Padding(16, 36, readerBottomBlurHeight, 36),
+			s.Padding(16, 36, previewBottomPadding, 36),
 			pose,
 		).Children(func() {
 			ui.Box().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {

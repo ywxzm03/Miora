@@ -86,6 +86,7 @@ func TestOutlineSearchShowsTypedTextInDarkAppearance(t *testing.T) {
 	}
 	tt.Type("程序")
 	waitApp(t, tt, func() bool { return tt.HasText("程序的编译") && !tt.HasText("其他内容") })
+	tt.Advance(workspaceMotion.Duration)
 
 	field, ok := tt.Find("侧栏搜索")
 	if !ok {
@@ -95,7 +96,7 @@ func TestOutlineSearchShowsTypedTextInDarkAppearance(t *testing.T) {
 	// Check inside the field so the focus ring cannot count as text.
 	darkPixels := 0
 	for y := int(field.Y) + 5; y < int(field.Y+field.H)-5; y++ {
-		for x := int(field.X) + 5; x < int(field.X)+40; x++ {
+		for x := int(field.X) + 28; x < int(field.X)+70; x++ {
 			p := frame.RGBAAt(x, y)
 			if p.R < 112 && p.G < 112 && p.B < 112 {
 				darkPixels++

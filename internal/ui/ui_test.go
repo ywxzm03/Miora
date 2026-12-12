@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -87,13 +88,50 @@ func TestSidebarSwitchAndSearchFilter(t *testing.T) {
 
 	// Filter files via search button.
 	tt.MoveTo(ui.Point{X: 120, Y: 40})
+	beforeSearch := tt.Image()
 	if err := tt.Click("搜索"); err != nil {
 		t.Fatalf("click search: %v", err)
+	}
+	tt.Advance(60 * time.Millisecond)
+	midSearch := tt.Image()
+	y := int(title.Center().Y) + 8
+	if midSearch.RGBAAt(36, y) != beforeSearch.RGBAAt(36, y) || midSearch.RGBAAt(200, y) == beforeSearch.RGBAAt(200, y) {
+		t.Fatal("search should reveal the right side before reaching the left")
+	}
+	tt.Advance(workspaceMotion.Duration)
+	field, ok := tt.Find("侧栏搜索")
+	if !ok || !tt.Focused("侧栏搜索") || math.Abs(float64(field.Center().Y-title.Center().Y)) > 1 {
+		t.Fatalf("expected focused search field in the title row, got %+v with title %+v", field, title)
+	}
+	cancel, ok := tt.Find("取消搜索")
+	if !ok || cancel.X < field.X+field.W {
+		t.Fatalf("expected cancel button to the right of the search field, got %+v", cancel)
+	}
+	caretOn := tt.Image()
+	tt.Advance(350 * time.Millisecond)
+	caretOff := tt.Image()
+	blinkPixels := 0
+	for y := int(field.Y) + 4; y < int(field.Y+field.H)-4; y++ {
+		for x := int(field.X) + 26; x < int(field.X)+36; x++ {
+			if caretOn.RGBAAt(x, y) != caretOff.RGBAAt(x, y) {
+				blinkPixels++
+			}
+		}
+	}
+	if blinkPixels == 0 {
+		t.Fatal("focused search caret did not blink")
 	}
 	a.SetSearchQuery("Chapter-08")
 	tt.Frame()
 	if !tt.HasText("Chapter-08.md") || tt.HasText("Chapter-01.md") {
 		t.Fatalf("search filter mismatch: %q", tt.Texts())
+	}
+	if err := tt.Click("取消搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(workspaceMotion.Duration)
+	if a.SearchOpen.Peek() || a.SearchQuery.Peek() != "" || !tt.HasText("Chapter-01.md") {
+		t.Fatal("cancel should close the search and restore the file list")
 	}
 
 	// Open Chapter-01 directly and switch sidebar to Outline.

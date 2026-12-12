@@ -98,20 +98,25 @@ func TestReaderBottomEdgeInBothModes(t *testing.T) {
 			if scrollY() <= before {
 				t.Errorf("immersive=%v mode=%v: wheel at the window bottom did not scroll", immersive, mode)
 			}
-			blurred := tt.Image()
+			faded := tt.Image()
 			tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
 			sharp := tt.Image()
 			tt.SetPreferences(ui.Preferences{})
-			diff := 0
-			for y := 672; y < 700; y++ {
+			lightened := 0
+			darkened := 0
+			for y := 700 - readerBottomFadeHeight; y < 700; y++ {
 				for x := 0; x < 1080; x++ {
-					if blurred.RGBAAt(x, y) != sharp.RGBAAt(x, y) {
-						diff++
+					base, tint := sharp.RGBAAt(x, y), faded.RGBAAt(x, y)
+					if int(tint.R) > int(base.R)+2 {
+						lightened++
+					}
+					if int(tint.R)+2 < int(base.R) {
+						darkened++
 					}
 				}
 			}
-			if diff == 0 {
-				t.Errorf("immersive=%v mode=%v: bottom-edge blur did not affect the rendered text", immersive, mode)
+			if lightened == 0 || darkened != 0 {
+				t.Errorf("immersive=%v mode=%v: bottom edge should fade in place, got %d lightened and %d darkened pixels", immersive, mode, lightened, darkened)
 			}
 		}
 	}
