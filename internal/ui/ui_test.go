@@ -514,6 +514,64 @@ func TestEditOutlineClickScrollsSmoothly(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestModeSwitchKeepsSelectedOutlineHeading(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mode-switch.md")
+	paragraphs := strings.Repeat("正文段落。\n\n", 45)
+	source := "# 第一节\n\n" + paragraphs + "- # 第二节\n\n" + paragraphs + "# 第三节\n\n# 第四节\n\n结尾"
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 4
+	})
+	tab := a.ActiveTab()
+	a.ToggleSidebarMode()
+	tt.Advance(workspaceMotion.Duration)
+
+	clickHeading := func(title string) {
+		t.Helper()
+		if err := tt.Click(title); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(outlineScrollMotion.Duration)
+	}
+	expectPreview := func(title string, ord int) {
+		t.Helper()
+		tt.Key(ui.Cmd, ui.KeyE)
+		heading, ok := tt.AccessByRole(ui.RoleHeading, title)
+		if !ok || heading.Offscreen || tab.PreviewScroll.Scrolling() {
+			t.Fatalf("%s should be visible in the first preview frame, got %+v", title, heading.Bounds)
+		}
+		if got := tab.ActiveHeading.Peek(); got != ord {
+			t.Fatalf("preview selected heading = %d, want %d", got, ord)
+		}
+	}
+
+	clickHeading("第二节")
+	expectPreview("第二节", 1)
+	clickHeading("第三节")
+	tt.Key(ui.Cmd, ui.KeyE)
+	line := tab.Outline.Peek().Items[2].SourceLine - 1
+	if got := tab.Editor.CursorPos().Line; got != line {
+		t.Fatalf("editor opened at line %d, want selected heading line %d", got, line)
+	}
+	caret, ok := tab.Editor.Rect(tab.Editor.Cursor())
+	if !ok || caret.Y < 0 || float64(caret.Y+caret.H) > tab.Editor.ViewportHeight() {
+		t.Fatalf("selected heading is outside the first editor frame: %+v", caret)
+	}
+	clickHeading("第四节")
+	expectPreview("第四节", 3)
+	tt.Key(ui.Cmd, ui.KeyE)
+	clickHeading("第二节")
+	expectPreview("第二节", 1)
+	assertNoReactiveIssues(t, tt)
+}
+
 func TestTabNavigationShortcuts(t *testing.T) {
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)

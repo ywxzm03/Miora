@@ -488,10 +488,16 @@ func previewTabView(
 						onChangeLang := func(sourceLine int, newLang string) bool {
 							return a.SetCodeBlockLanguage(tab, sourceLine, newLang)
 						}
+						initialHeading := tab.ActiveHeading.Peek()
 						registerSentinel := func(ord int) {
 							el := new(ui.Element)
 							ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
 							mount.sentinels[ord] = el
+							if ord == initialHeading {
+								// 在首帧布局时定位，也适用于列表内的标题
+								initialHeading = -1
+								el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
+							}
 							ui.OnCleanup(func() {
 								if mount.sentinels[ord] == el {
 									delete(mount.sentinels, ord)
@@ -550,10 +556,6 @@ func previewTabView(
 								delete(vb.mounts, tab.ID)
 							}
 						})
-
-						if ord := tab.ActiveHeading.Peek(); ord >= 0 {
-							mount.view.ScrollToAnchor(mdxmd.OutlineAnchor(ord))
-						}
 
 						// Watch committed scroll offset & content height changes to sync active outline heading.
 						type scrollSample struct {

@@ -442,6 +442,10 @@ func (a *App) ToggleViewMode() {
 		a.NotifyStatus("已切换至预览模式")
 		return
 	}
+	items := tab.Outline.Peek().Items
+	if ord := tab.ActiveHeading.Peek(); ord >= 0 && ord < len(items) {
+		tab.Editor.GoTo(editor.Pos{Line: items[ord].SourceLine - 1})
+	}
 	a.ViewMode.Set(ModeEdit)
 	a.NotifyStatus("已切换至编辑模式")
 }
