@@ -20,21 +20,16 @@ func TestCreateFolderFromSingleFileWorkspace(t *testing.T) {
 		t.Fatal("expected shallow workspace from opening one file")
 	}
 
-	created := false
-	h.app.CreateWorkspaceItem("资料", true, func(err error) {
-		if err != nil {
-			t.Errorf("create folder: %v", err)
+	h.app.CreateUntitledItem(true)
+	h.waitUntil("create child directory", func() bool {
+		for _, row := range h.app.FileRows.Peek() {
+			if row.Name == "Untitled" && row.IsDir {
+				return true
+			}
 		}
-		created = true
+		return false
 	})
-	h.waitUntil("create child directory", func() bool { return created })
 	if h.app.ActiveTab() != active {
 		t.Fatal("creating a folder changed the active document")
 	}
-	for _, row := range h.app.FileRows.Peek() {
-		if row.Name == "资料" && row.IsDir {
-			return
-		}
-	}
-	t.Fatal("new folder was not visible in the expanded workspace")
 }

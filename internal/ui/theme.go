@@ -257,3 +257,48 @@ func iconButtonStyle() s.Attr {
 		s.Hover(s.Background(lightPalette.HoverBg), s.TextColor(lightPalette.TextPrimary)),
 	)
 }
+
+var popoverMenuAccentBlue = s.Hex("#007AFF")
+
+// popoverMenuTheme 统一应用内白底弹出菜单的配色与蓝色高亮态，不受系统深浅外观影响。
+func popoverMenuTheme() *ui.Theme {
+	t := ui.LightTheme()
+	t.Background = s.Hex("#FFFFFF")
+	t.Border = s.Hex("#E4E4E7")
+	t.Text = s.Hex("#1D1D1F")
+	t.TextMuted = lightPalette.TextMuted
+	t.Accent = popoverMenuAccentBlue
+	t.AccentHover = s.Hex("#006CE6")
+	t.AccentPressed = s.Hex("#005FCC")
+	t.AccentText = s.Hex("#FFFFFF")
+	t.InactiveAccent = popoverMenuAccentBlue
+	t.Danger = s.Hex("#D92D20")
+	return t
+}
+
+func stylePopoverMenu(m *ui.Menu) {
+	m.Style(
+		s.MinWidth(176),
+		s.Padding(5),
+		s.Radius(12),
+		s.Background(s.Hex("#FFFFFF")),
+		s.BorderWidth(1),
+		s.BorderColor(s.RGBA(0, 0, 0, 0.12)),
+		s.Shadow(
+			s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.06)},
+			s.BoxShadow{Y: 10, Blur: 24, Color: s.RGBA(0, 0, 0, 0.11)},
+		),
+	)
+	m.ItemStyle(
+		s.Padding(3, 12),
+		s.MinHeight(25),
+		s.Radius(7),
+		s.FontSize(13),
+		s.FontWeight(s.Weight(400)),
+	)
+	m.SeparatorStyle(
+		s.Height(1),
+		s.Margin(5, 12),
+		s.Background(s.Hex("#E5E5E7")),
+	)
+}

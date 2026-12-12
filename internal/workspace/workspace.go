@@ -123,6 +123,39 @@ func (idx *Index) ToggleDir(dirPath string) error {
 	return nil
 }
 
+// Clear resets the workspace index to an empty state.
+func (idx *Index) Clear() {
+	idx.scanGen++
+	idx.rootPath = ""
+	idx.root = nil
+	idx.expanded = make(map[string]bool)
+	idx.filesOnly = false
+	idx.flatFiles = nil
+}
+
+// RenameExpanded remaps expanded directory entries when oldDir is renamed to newDir.
+func (idx *Index) RenameExpanded(oldDir, newDir string) {
+	if len(idx.expanded) == 0 {
+		return
+	}
+	prefix := oldDir + string(filepath.Separator)
+	next := make(map[string]bool, len(idx.expanded))
+	for p, on := range idx.expanded {
+		if !on {
+			continue
+		}
+		switch {
+		case p == oldDir:
+			next[newDir] = true
+		case strings.HasPrefix(p, prefix):
+			next[newDir+p[len(oldDir):]] = true
+		default:
+			next[p] = true
+		}
+	}
+	idx.expanded = next
+}
+
 // RefreshExpanded reloads every currently expanded directory in place.
 func (idx *Index) RefreshExpanded() error {
 	if idx.root == nil {

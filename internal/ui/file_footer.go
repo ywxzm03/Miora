@@ -1,16 +1,12 @@
 package ui
 
 import (
-	"errors"
-	"io/fs"
 	"path/filepath"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
-	"mdx/internal/fileio"
 	"mdx/internal/platform"
 )
 
@@ -25,23 +21,18 @@ func fileFooterView(a *app.App, hovered func() bool) {
 	c := ui.Current()
 	folderMenu := ui.NewSignal(false)
 	actionsMenu := ui.NewSignal(false)
-	creating := ui.NewSignal("")
 
 	ui.Box().Style(s.Width(s.Fill), s.Height(fileFooterHeight), s.NoShrink(true)).Children(func() {
 		// 菜单在工具栏上方打开，指针移入菜单后仍需保留锚点
 		ui.Show(func() bool { return hovered() || folderMenu.Get() || actionsMenu.Get() }, func() {
-			ui.Themed(ui.LightTheme()).Style(
+			ui.Themed(popoverMenuTheme()).Style(
 				s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Background(lightPalette.SidebarBg),
 				s.BorderWidth(1, 0, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(lightPalette.BorderSubtle),
 			).Children(func() {
 				fileFolderMenu(a, folderMenu)
-				fileActionsMenu(c, a, actionsMenu, creating)
+				fileActionsMenu(c, a, actionsMenu)
 			})
 		})
-	})
-
-	ui.DialogFor(creating, func(kind string, panel ui.Element) {
-		workspaceCreateDialog(a, creating, kind, panel)
 	})
 }
 
@@ -51,6 +42,7 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 		selectionHoverBackground,
 	).PopoverMenuButton(func(m *ui.Menu) {
+		stylePopoverMenu(m)
 		root := a.WorkspaceRoot.Peek()
 		recent := a.RecentDirs.Peek()
 		for _, dir := range recent {
@@ -76,15 +68,16 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 	})
 }
 
-func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool], creating *ui.Signal[string]) {
+func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool]) {
 	ui.Box().Label("文件操作").Style(
 		s.Width(fileFooterHeight), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 		s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(lightPalette.BorderSubtle),
 		s.TextColor(lightPalette.TextSecondary), s.Cursor(s.CursorPointer), selectionHoverBackground,
 	).PopoverMenuButton(func(m *ui.Menu) {
+		stylePopoverMenu(m)
 		root := a.WorkspaceRoot.Peek()
-		m.Item(createFile).Disabled(root == "").OnClick(func() { creating.Set(createFile) })
-		m.Item(createFolder).Disabled(root == "").OnClick(func() { creating.Set(createFolder) })
+		m.Item(createFile).Disabled(root == "").OnClick(func() { a.CreateUntitledItem(false) })
+		m.Item(createFolder).Disabled(root == "").OnClick(func() { a.CreateUntitledItem(true) })
 		m.Separator()
 		m.Item("打开文件").OnClick(a.OpenFilesDialog)
 		m.Item("打开文件夹").OnClick(a.OpenFolderDialog)
@@ -93,8 +86,9 @@ func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool], creating 
 		path, relative := workspaceActionPath(a, root)
 		m.Item("复制路径").Disabled(path == "").OnClick(func() { c.WriteClipboard(path) })
 		m.Item("复制相对路径").Disabled(path == "").OnClick(func() { c.WriteClipboard(relative) })
+		m.Separator()
 		m.Item(platform.FileManagerActionLabel()).Disabled(path == "").OnClick(func() {
-			if err := platform.OpenInFileManager(path, path == root); err != nil {
+			if err := openInFileManager(path, path == root); err != nil {
 				a.NotifyStatus("打开位置失败：" + err.Error())
 			}
 		})
@@ -116,54 +110,4 @@ func workspaceActionPath(a *app.App, root string) (path, relative string) {
 		}
 	}
 	return root, "."
-}
-
-func workspaceCreateDialog(a *app.App, creating *ui.Signal[string], kind string, panel ui.Element) {
-	name := ui.NewSignal("")
-	failure := ui.NewSignal("")
-	busy := ui.NewSignal(false)
-	directory := kind == createFolder
-	closed := false
-	ui.OnCleanup(func() { closed = true })
-
-	submit := func() {
-		if busy.Peek() || strings.TrimSpace(name.Peek()) == "" {
-			return
-		}
-		busy.Set(true)
-		failure.Set("")
-		a.CreateWorkspaceItem(name.Peek(), directory, func(err error) {
-			if closed {
-				return
-			}
-			busy.Set(false)
-			switch {
-			case err == nil:
-				creating.Set("")
-			case errors.Is(err, fileio.ErrInvalidEntryName):
-				failure.Set("请输入有效的名称")
-			case errors.Is(err, fs.ErrExist):
-				failure.Set("当前文件夹已有同名项目")
-			default:
-				failure.Set(kind + "失败：" + err.Error())
-			}
-		})
-	}
-
-	panel.Label(kind).Style(s.Width(340), s.Padding(18), s.Gap(12)).Children(func() {
-		ui.Text(kind).Style(s.FontSize(16), s.FontWeight(s.Semibold))
-		placeholder := "Markdown 文件名"
-		if directory {
-			placeholder = "文件夹名称"
-		}
-		ui.TextInput(name).Placeholder(placeholder).OnSubmit(submit).Label("新名称").
-			Style(s.Width(s.Fill)).Disabled(busy).Focus()
-		ui.Show(func() bool { return failure.Get() != "" }, func() {
-			ui.Text(failure).Style(s.TextColor(s.Hex("#B91C1C")), s.FontSize(12))
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("取消").OnClick(func() { creating.Set("") })
-			ui.Button("创建").Disabled(func() bool { return busy.Get() || strings.TrimSpace(name.Get()) == "" }).OnClick(submit)
-		})
-	})
 }

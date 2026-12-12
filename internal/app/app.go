@@ -32,6 +32,7 @@ type App struct {
 	SearchQuery   *ui.Signal[string]
 	WorkspaceRoot *ui.Signal[string]
 	FileRows      *ui.Signal[[]workspace.FileTreeRow]
+	RenamingPath  *ui.Signal[string]
 	RecentDirs    *ui.Signal[[]string]
 	ScanTruncated *ui.Signal[bool]
 	StatusMessage *ui.Signal[string]
@@ -79,6 +80,7 @@ func New(cfg Config) *App {
 		SearchQuery:     ui.NewSignal(""),
 		WorkspaceRoot:   ui.NewSignal(""),
 		FileRows:        ui.NewSignalFunc([]workspace.FileTreeRow(nil), nil),
+		RenamingPath:    ui.NewSignal(""),
 		RecentDirs:      ui.NewSignalFunc(initialRecent, nil),
 		ScanTruncated:   ui.NewSignal(false),
 		StatusMessage:   ui.NewSignal(""),
@@ -340,6 +342,7 @@ func (a *App) ToggleSidebarMode() {
 	}
 	a.SearchQuery.Set("")
 	a.SearchOpen.Set(false)
+	a.RenamingPath.Set("")
 	a.RebuildFileRows()
 }
 

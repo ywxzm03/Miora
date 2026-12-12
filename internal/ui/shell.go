@@ -12,12 +12,13 @@ import (
 
 var workspaceMotion = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
 
-// viewBridge coordinates preview anchor jumps and shared document renderers.
+// viewBridge coordinates preview anchor jumps, file tree focus, and shared document renderers.
 type viewBridge struct {
-	mounts  map[string]*previewMount
-	images  *media.Loader
-	math    *media.MathRenderer
-	mermaid *media.MermaidRenderer
+	mounts   map[string]*previewMount
+	fileTree ui.Element
+	images   *media.Loader
+	math     *media.MathRenderer
+	mermaid  *media.MermaidRenderer
 }
 
 func newViewBridge(loader *media.Loader) *viewBridge {

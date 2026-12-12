@@ -60,7 +60,7 @@ func readerPaneView(a *app.App, vb *viewBridge) {
 					ui.Show(func() bool { return a.ViewMode.Get() == app.ModePreview }, func() {
 						previewTabView(a, tab, vb)
 					}, func() {
-						editTabView(tab)
+						editTabView(a, tab, vb)
 					})
 					readerBottomEdge()
 				})
@@ -152,7 +152,7 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.Bindings = editorBindings
 }
 
-func editTabView(tab *app.Tab) {
+func editTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 	c := ui.Current()
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
 
@@ -217,7 +217,9 @@ func editTabView(tab *app.Tab) {
 		wrap.Children(func() {
 			edEl = editor.View(tab.Editor).
 				Style(s.Width(s.Fill), s.Height(s.Fill))
-			edEl.Focus()
+			if a.RenamingPath.Peek() == "" && !vb.fileTree.FocusWithin() {
+				edEl.Focus()
+			}
 			if urlCtrl != nil {
 				urlCtrl.el = edEl
 				edEl.DrawOver(urlCtrl.drawUnderlines)

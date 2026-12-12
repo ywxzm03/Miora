@@ -2,9 +2,12 @@ package app
 
 import (
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"mdx/internal/fileio"
 )
@@ -23,6 +26,7 @@ func (a *App) OpenFolderPath(dir string) {
 	a.SidebarOpen.Set(true)
 	a.ImmersiveMode.Set(false)
 	a.SearchQuery.Set("")
+	a.RenamingPath.Set("")
 	a.ScanTruncated.Set(false)
 	a.WorkspaceRoot.Set(a.workspace.RootPath())
 	a.RebuildFileRows()
@@ -55,29 +59,219 @@ func (a *App) ToggleDir(dirPath string) {
 	a.RebuildFileRows()
 }
 
-// CreateWorkspaceItem creates an entry in the current directory and refreshes the matching workspace.
-func (a *App) CreateWorkspaceItem(name string, directory bool, done func(error)) {
+// StartRename activates inline renaming for the given file tree path.
+func (a *App) StartRename(path string) {
+	a.RenamingPath.Set(path)
+}
+
+// CancelRename clears inline renaming when it still targets path.
+func (a *App) CancelRename(path string) {
+	if a.RenamingPath.Peek() == path {
+		a.RenamingPath.Set("")
+	}
+}
+
+// CreateUntitledItem creates an Untitled file or folder in the workspace root,
+// refreshes the tree, and activates inline renaming on the newly created entry.
+func (a *App) CreateUntitledItem(directory bool) {
 	root := a.workspace.RootPath()
 	if root == "" {
-		done(errors.New("请先打开文件夹"))
+		a.NotifyStatus("请先打开文件夹")
 		return
 	}
 	go func() {
-		path, err := fileio.CreateWorkspaceItem(root, name, directory)
+		path, err := fileio.CreateUntitledItem(root, directory)
+		if err != nil {
+			a.post(func() {
+				kind := "新建文件"
+				if directory {
+					kind = "新建文件夹"
+				}
+				a.NotifyStatus(kind + "失败：" + err.Error())
+			})
+			return
+		}
+		var (
+			canonPath string
+			loaded    fileio.ReadResult
+			readOK    bool
+		)
+		if !directory {
+			if res, readErr := fileio.ReadFile(path); readErr == nil {
+				loaded = res
+				canonPath = res.CanonicalPath
+				readOK = true
+			}
+		}
+		if canonPath == "" {
+			if canon, canonErr := fileio.CanonicalPath(path); canonErr == nil {
+				canonPath = canon
+			} else {
+				canonPath = filepath.Clean(path)
+			}
+		}
 		a.post(func() {
-			if err == nil && root == a.workspace.RootPath() {
-				if directory && a.workspace.FilesOnly() {
-					a.OpenFolderPath(root)
+			if root != a.workspace.RootPath() {
+				return
+			}
+			if strings.TrimSpace(a.SearchQuery.Peek()) != "" {
+				a.SearchQuery.Set("")
+				a.SearchOpen.Set(false)
+			}
+			if directory && a.workspace.FilesOnly() {
+				a.OpenFolderPath(root)
+			} else {
+				a.RefreshWorkspace()
+			}
+			a.RenamingPath.Set(canonPath)
+			if readOK {
+				a.mountLoadedTab(loaded)
+			}
+		})
+	}()
+}
+
+// RenameWorkspaceItem renames a file or directory on disk, updates matching open tabs,
+// and refreshes the workspace tree.
+func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
+	oldCanon, err := fileio.CanonicalPath(oldPath)
+	if err != nil {
+		a.CancelRename(oldPath)
+		a.NotifyStatus("重命名失败：" + err.Error())
+		return
+	}
+	go func() {
+		newPath, err := fileio.RenameWorkspaceItem(oldCanon, newName, directory)
+		if err != nil {
+			a.post(func() {
+				a.CancelRename(oldPath)
+				a.CancelRename(oldCanon)
+				switch {
+				case errors.Is(err, fileio.ErrInvalidEntryName):
+					a.NotifyStatus("请输入有效的名称")
+				case errors.Is(err, fs.ErrExist):
+					a.NotifyStatus("当前文件夹已有同名项目")
+				default:
+					a.NotifyStatus("重命名失败：" + err.Error())
+				}
+			})
+			return
+		}
+		newCanon, canonErr := fileio.CanonicalPath(newPath)
+		if canonErr != nil {
+			newCanon = filepath.Clean(newPath)
+		}
+		a.post(func() {
+			a.CancelRename(oldPath)
+			a.CancelRename(oldCanon)
+			if newCanon != oldCanon {
+				a.reconcileRenamedTabs(oldCanon, newCanon, directory)
+				if directory && oldCanon == a.workspace.RootPath() {
+					a.removeRecentDir(oldCanon)
+					a.OpenFolderPath(newCanon)
 				} else {
+					if directory {
+						a.workspace.RenameExpanded(oldCanon, newCanon)
+					}
 					a.RefreshWorkspace()
 				}
-				if !directory {
-					a.OpenFile(path)
+			}
+		})
+	}()
+}
+
+// DeleteWorkspaceItem deletes a file or directory on disk, closes matching open tabs,
+// and refreshes or clears the workspace tree.
+func (a *App) DeleteWorkspaceItem(targetPath string, directory bool, done func(error)) {
+	targetCanon, err := fileio.CanonicalPath(targetPath)
+	if err != nil {
+		done(err)
+		return
+	}
+	go func() {
+		err := fileio.DeleteWorkspaceItem(targetCanon, directory)
+		a.post(func() {
+			if err == nil {
+				a.closeTabsUnder(targetCanon, directory)
+				if directory && targetCanon == a.workspace.RootPath() {
+					a.removeRecentDir(targetCanon)
+					a.clearWorkspace()
+				} else {
+					a.RefreshWorkspace()
 				}
 			}
 			done(err)
 		})
 	}()
+}
+
+func (a *App) clearWorkspace() {
+	a.workspace.Clear()
+	a.WorkspaceRoot.Set("")
+	a.SearchQuery.Set("")
+	a.SearchOpen.Set(false)
+	a.RenamingPath.Set("")
+	a.ScanTruncated.Set(false)
+	a.FileRows.Set(nil)
+}
+
+func (a *App) reconcileRenamedTabs(oldPath, newPath string, directory bool) {
+	tabs := a.Tabs.Peek()
+	activeID := a.ActiveTabID.Peek()
+	changed := false
+	nextActive := activeID
+
+	for _, tab := range tabs {
+		updated, matched := remapPath(tab.Path, oldPath, newPath, directory)
+		if !matched {
+			continue
+		}
+		a.unwatchTabDir(tab.Path)
+		if tab.ID == activeID {
+			nextActive = updated
+		}
+		tab.ID = updated
+		tab.Path = updated
+		tab.Title = filepath.Base(updated)
+		if tab.Conflict.Peek() == ConflictDeleted {
+			tab.Conflict.Set(ConflictNone)
+		}
+		a.watchTabDir(tab.Path)
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	a.Tabs.Set(slices.Clone(tabs))
+	if nextActive != activeID {
+		a.ActiveTabID.Set(nextActive)
+	}
+}
+
+func (a *App) closeTabsUnder(targetPath string, directory bool) {
+	var toClose []string
+	for _, tab := range a.Tabs.Peek() {
+		if _, matched := remapPath(tab.Path, targetPath, targetPath, directory); matched {
+			toClose = append(toClose, tab.ID)
+		}
+	}
+	for _, id := range toClose {
+		a.removeTab(id)
+	}
+}
+
+func remapPath(p, oldPath, newPath string, directory bool) (string, bool) {
+	if p == oldPath {
+		return newPath, true
+	}
+	if !directory {
+		return p, false
+	}
+	prefix := oldPath + string(filepath.Separator)
+	if strings.HasPrefix(p, prefix) {
+		return newPath + p[len(oldPath):], true
+	}
+	return p, false
 }
 
 // RebuildFileRows recomputes visible file tree rows for the current SearchQuery.

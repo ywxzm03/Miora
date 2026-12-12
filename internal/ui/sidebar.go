@@ -66,7 +66,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 		// Main sidebar body: Files tree or Outline tree.
 		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
-				fileTreeView(a, footerHovered)
+				fileTreeView(a, vb, footerHovered)
 			}, func() {
 				outlineTreeView(a, vb)
 			})

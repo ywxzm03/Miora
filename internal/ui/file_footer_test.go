@@ -124,20 +124,16 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	waitApp(t, tt, func() bool { return filepath.Base(a.WorkspaceRoot.Peek()) == "CSAPP" })
 
 	chooseAction("新建文件夹")
-	tt.Type("参考资料")
-	click("创建")
-	waitApp(t, tt, func() bool { return tt.HasText("参考资料") })
+	waitApp(t, tt, func() bool { return tt.HasText("Untitled") })
 	chooseAction("新建文件")
-	tt.Type("Chapter-01")
-	tt.Key(0, ui.KeyEnter)
-	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "Chapter-01.md" })
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "Untitled.md" })
 
 	chooseAction("复制相对路径")
-	if got := tt.Clipboard(); got != "Chapter-01.md" {
+	if got := tt.Clipboard(); got != "Untitled.md" {
 		t.Fatalf("relative path clipboard = %q", got)
 	}
 	chooseAction("复制路径")
-	want, err := fileio.CanonicalPath(filepath.Join(root, "Chapter-01.md"))
+	want, err := fileio.CanonicalPath(filepath.Join(root, "Untitled.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
