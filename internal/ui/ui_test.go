@@ -387,6 +387,7 @@ func TestPreviewOutlineClickScrollsSmoothly(t *testing.T) {
 	if err := tt.Click("切换侧栏视图"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(workspaceMotion.Duration)
 	a.ToggleViewMode()
 	tt.Frame()
 

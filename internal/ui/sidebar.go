@@ -9,6 +9,12 @@ import (
 
 func sidebarView(a *app.App, vb *viewBridge) {
 	bar := ui.Current().TitleBar()
+	modeProgress := ui.AnimateTo(func() float32 {
+		if a.SidebarMode.Get() == app.SidebarOutline {
+			return 1
+		}
+		return 0
+	}, workspaceMotion)
 
 	sidebar := ui.Column().Style(
 		s.Width(s.Fill),
@@ -25,7 +31,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 	}
 	footerHovered := func() bool {
 		y, height := pointerY.Get(), size.Get().Height
-		return pointerInSidebar.Get() && y >= height*0.67 && y < height
+		return a.SidebarMode.Get() == app.SidebarFiles && pointerInSidebar.Get() && y >= height*0.67 && y < height
 	}
 	sidebar.OnHover(pointerInSidebar.Set).OnPointerMove(func(_, y float32) {
 		pointerY.Set(y)
@@ -57,15 +63,14 @@ func sidebarView(a *app.App, vb *viewBridge) {
 				s.NoShrink(true),
 			)
 		})).Children(func() {
-			sidebarHeaderContent(a, headerHovered)
+			sidebarHeaderContent(a, headerHovered, modeProgress)
 			ui.Show(a.SearchOpen, func() {
 				sidebarSearchView(a)
 			})
 		})
 
-		// Main sidebar body: Files tree or Outline tree.
-		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-			ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
+		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+			sidebarModeLayers(a, modeProgress, 10, func() {
 				fileTreeView(a, vb, footerHovered)
 			}, func() {
 				outlineTreeView(a, vb)
@@ -74,15 +79,33 @@ func sidebarView(a *app.App, vb *viewBridge) {
 	})
 }
 
-func sidebarHeaderContent(a *app.App, hovered func() bool) {
+// sidebarModeLayers 保留正在淡出的面板，使快速切换可以从当前位置反向播放
+func sidebarModeLayers(a *app.App, progress *ui.Animated, travel float32, files, outline func()) {
+	layer := func(mode app.SidebarMode, offset float32, content func()) {
+		active := func() bool { return a.SidebarMode.Get() == mode }
+		inactive := func() bool { return !active() }
+		opacity := func() float32 {
+			if mode == app.SidebarFiles {
+				return 1 - progress.Get()
+			}
+			return progress.Get()
+		}
+		ui.Show(func() bool { return active() || opacity() > 0 }, func() {
+			ui.Box().IgnoreInput(inactive).AccessHidden(inactive).Style(
+				s.Position(s.Absolute), s.Insets(0),
+				s.Opacity(opacity),
+				s.Pose(func() s.Transform { return s.Transform{X: (1 - opacity()) * offset} }),
+			).Children(content)
+		})
+	}
+	layer(app.SidebarFiles, -travel, files)
+	layer(app.SidebarOutline, travel, outline)
+}
+
+func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Animated) {
 	ui.Row().Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center)).
 		IgnoreInput(a.SearchOpen).AccessHidden(a.SearchOpen).Children(func() {
-		ui.Text(func() string {
-			if a.SidebarMode.Get() == app.SidebarFiles {
-				return "文件"
-			}
-			return "大纲"
-		}).Style(s.FontSize(14.5), s.FontWeight(s.Weight(400)), s.TextColor(lightPalette.TextPrimary), s.NoWrap(true))
+		sidebarModeLayers(a, modeProgress, 0, func() { sidebarTitle("文件") }, func() { sidebarTitle("大纲") })
 
 		ui.Show(hovered, func() {
 			sidebarHeaderButton(s.Left(12), "切换侧栏视图", a.ToggleSidebarMode, func() {
@@ -96,6 +119,12 @@ func sidebarHeaderContent(a *app.App, hovered func() bool) {
 				ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
 			})
 		})
+	})
+}
+
+func sidebarTitle(label string) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(14.5), s.FontWeight(s.Weight(400)), s.TextColor(lightPalette.TextPrimary), s.NoWrap(true))
 	})
 }
 

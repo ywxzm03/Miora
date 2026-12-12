@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,103 @@ import (
 
 	"mdx/internal/app"
 )
+
+func TestSidebarModeTransition(t *testing.T) {
+	const file = "doc.md"
+	const heading = "第一节"
+	path := filepath.Join(t.TempDir(), file)
+	if err := os.WriteFile(path, []byte("# "+heading+"\n\n正文"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 880, 700)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 1
+	})
+	tt.MoveTo(ui.Point{X: 120, Y: 24})
+	toggle := func() {
+		t.Helper()
+		if err := tt.Click("切换侧栏视图"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := func(label string) ui.Rect {
+		t.Helper()
+		item, ok := tt.AccessByRole(ui.RoleButton, label)
+		if !ok || item.Disabled {
+			t.Fatalf("missing enabled sidebar row %q", label)
+		}
+		return item.Bounds
+	}
+	assertHidden := func(label string) {
+		t.Helper()
+		if _, found := tt.AccessByRole(ui.RoleButton, label); found {
+			t.Fatalf("outgoing sidebar row %q is still accessible", label)
+		}
+	}
+	titleCenter := func(label string) ui.Point {
+		t.Helper()
+		bounds, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing sidebar title %q", label)
+		}
+		return bounds.Center()
+	}
+
+	files := row(file)
+	title := titleCenter("文件")
+	toggle()
+	tt.Advance(48 * time.Millisecond)
+	assertHidden(file)
+	if filesTitle, outlineTitle := titleCenter("文件"), titleCenter("大纲"); filesTitle != title || outlineTitle != title {
+		t.Fatalf("titles during switch: files=%+v outline=%+v, want both at %+v", filesTitle, outlineTitle, title)
+	}
+	headingDuring := row(heading)
+	during := tt.Image()
+	tt.Advance(300 * time.Millisecond)
+	outline := row(heading)
+	if got := titleCenter("大纲"); got != title {
+		t.Fatalf("outline title settled at %+v, want %+v", got, title)
+	}
+	if headingDuring.X <= outline.X {
+		t.Fatalf("heading did not glide in from the right: during=%+v after=%+v", headingDuring, outline)
+	}
+	x, y := int(outline.X+outline.W-24), int(outline.Center().Y)
+	if mid, end := during.RGBAAt(x, y), tt.Image().RGBAAt(x, y); mid.R <= end.R {
+		t.Fatalf("heading background did not fade in: during=%v after=%v", mid, end)
+	}
+
+	toggle()
+	tt.Advance(48 * time.Millisecond)
+	assertHidden(heading)
+	if x := row(file).X; x >= files.X {
+		t.Fatalf("file row did not glide in from the left: during=%g target=%g", x, files.X)
+	}
+	leaving, ok := tt.Find(heading)
+	if !ok {
+		t.Fatal("outgoing heading should still be drawn while it fades out")
+	}
+	toggle()
+	assertHidden(file)
+	if x := row(heading).X; math.Abs(float64(x-leaving.X)) > 2 {
+		t.Fatalf("heading jumped when the transition reversed: before=%g after=%g", leaving.X, x)
+	}
+	tt.Advance(300 * time.Millisecond)
+	if got := row(heading); math.Abs(float64(got.X-outline.X)) > 0.01 {
+		t.Fatalf("heading did not settle after reversing the transition: got %+v, want %+v", got, outline)
+	}
+
+	tt.SetReduceMotion(true)
+	toggle()
+	assertHidden(heading)
+	if got := row(file); got != files {
+		t.Fatalf("reduced-motion switch did not settle immediately: got %+v, want %+v", got, files)
+	}
+	assertNoReactiveIssues(t, tt)
+}
 
 func TestWorkspaceTransitionsKeepReaderMounted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "transitions.md")
