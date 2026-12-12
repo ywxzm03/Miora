@@ -16,6 +16,8 @@ const (
 	createFolder     = "新建文件夹"
 )
 
+var fileFooterHover = s.Hover(s.Background(lightPalette.SelectionBg))
+
 // fileFooterView 在文件页底部悬浮时显示工作区切换和文件操作
 func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 	c := ui.Current()
@@ -54,7 +56,7 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 	ui.Box().Label("切换文件夹").Style(
 		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, 12),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		selectionHoverBackground,
+		fileFooterHover,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		root := a.WorkspaceRoot.Peek()
@@ -86,7 +88,7 @@ func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool]) {
 	ui.Box().Label("文件操作").Style(
 		s.Width(fileFooterHeight), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 		s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(lightPalette.BorderSubtle),
-		s.TextColor(lightPalette.TextSecondary), s.Cursor(s.CursorPointer), selectionHoverBackground,
+		s.TextColor(lightPalette.TextSecondary), s.Cursor(s.CursorPointer), fileFooterHover,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		root := a.WorkspaceRoot.Peek()

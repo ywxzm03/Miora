@@ -180,7 +180,7 @@ func recentDirRow(a *app.App, dir string) {
 	ui.Row().Role(ui.RoleButton).Label(dir).Style(s.Dynamic(func() s.Attr {
 		bg := s.Transparent
 		if hovered.Get() {
-			bg = lightPalette.RecentHoverBg
+			bg = lightPalette.SelectionBg
 		}
 		return s.Of(
 			s.Width(s.Fill),

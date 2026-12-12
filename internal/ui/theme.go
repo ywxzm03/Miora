@@ -13,6 +13,7 @@ type palette struct {
 	SidebarBg         s.Color
 	EditorBg          s.Color
 	PillBg            s.Color
+	SelectionBg       s.Color
 	HoverBg           s.Color
 	TextPrimary       s.Color
 	TextSecondary     s.Color
@@ -26,7 +27,6 @@ type palette struct {
 	BorderSubtle      s.Color
 	ButtonBorder      s.Color
 	ButtonBorderHover s.Color
-	RecentHoverBg     s.Color
 	RecentIcon        s.Color
 	RecentIconHover   s.Color
 	RecentTitle       s.Color
@@ -44,6 +44,7 @@ var lightPalette = palette{
 	SidebarBg:         s.Hex("#F8F8FA"),
 	EditorBg:          s.Hex("#FFFFFF"),
 	PillBg:            s.Hex("#EAEAEF"),
+	SelectionBg:       s.Hex("#E4E4E9"),
 	HoverBg:           s.Hex("#F1F1F4"),
 	TextPrimary:       s.Hex("#2C2C31"),
 	TextSecondary:     s.Hex("#55555B"),
@@ -57,7 +58,6 @@ var lightPalette = palette{
 	BorderSubtle:      s.Hex("#EAEAEF"),
 	ButtonBorder:      s.Hex("#E2E2E8"),
 	ButtonBorderHover: s.Hex("#D4D4DC"),
-	RecentHoverBg:     s.Hex("#EDEDED"),
 	RecentIcon:        s.Hex("#B3B3B3"),
 	RecentIconHover:   s.Hex("#6B6B6B"),
 	RecentTitle:       s.Hex("#6B6B6B"),
@@ -75,7 +75,7 @@ var selectionHoverBackground = s.Hover(s.Background(lightPalette.HoverBg))
 
 func selectablePillStyle(active bool, base s.Attr) s.Attr {
 	if active {
-		return s.Of(base, s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary))
+		return s.Of(base, s.Background(lightPalette.SelectionBg), s.TextColor(lightPalette.TextPrimary))
 	}
 	return s.Of(base, selectionHoverBackground, s.TextColor(lightPalette.TextSecondary))
 }

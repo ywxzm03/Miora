@@ -176,7 +176,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 				ui.Box().Style(s.Dynamic(func() s.Attr {
 					ring := lightPalette.EditorBg
 					if isActive.Is(tab.ID) {
-						ring = lightPalette.PillBg
+						ring = lightPalette.SelectionBg
 					}
 					return s.Of(
 						s.Position(s.Absolute),

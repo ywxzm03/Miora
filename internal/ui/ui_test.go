@@ -410,7 +410,7 @@ func TestPreviewOutlineClickScrollsSmoothly(t *testing.T) {
 	}
 	gapX := int(first.Bounds.X + first.Bounds.W - 24)
 	gapY := int((first.Bounds.Y + first.Bounds.H + second.Bounds.Y) / 2)
-	fill := lightPalette.PillBg
+	fill := lightPalette.SelectionBg
 	pillColor := color.RGBA{R: fill.R, G: fill.G, B: fill.B, A: fill.A}
 	pillCrossedGap := false
 	for frame := range 30 {

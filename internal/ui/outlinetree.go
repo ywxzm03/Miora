@@ -85,7 +85,7 @@ func outlineSelectionPill(tab *app.Tab, rows func() []mdxmd.OutlineRow) {
 			s.Right(0),
 			s.Height(outlinePillHeight),
 			s.Radius(lightPalette.PillRadius),
-			s.Background(lightPalette.PillBg),
+			s.Background(lightPalette.SelectionBg),
 			outlinePillSlide,
 		)
 	})
