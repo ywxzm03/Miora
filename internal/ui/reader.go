@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -62,8 +63,24 @@ func readerPaneView(a *app.App, vb *viewBridge) {
 					}, func() {
 						editTabView(tab)
 					})
+					readerBottomEdge()
 				})
 			})
+		})
+	})
+}
+
+const readerBottomBlurHeight = 28
+
+// readerBottomEdge 让靠近窗口底部的正文逐渐模糊
+func readerBottomEdge() {
+	c := ui.Current()
+	ui.Show(func() bool { return !c.Preferences().ReduceTransparency }, func() {
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(readerBottomBlurHeight),
+		).IgnoreInput(true).Material(glass.Blur{
+			Radius: 3.5,
+			Mask:   &ui.LinearGradient{From: s.RGB(0, 0, 0), To: s.Transparent, Angle: 0},
 		})
 	})
 }
@@ -118,8 +135,6 @@ func bannerButton(label string, onClick func()) {
 var editorBindings = []editor.Binding{
 	{Mods: ui.Cmd | ui.Shift, Key: ui.KeyEnter, Command: editor.NoCommand},
 }
-
-const readerBottomPadding = 48
 
 func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.SoftWrap = true
@@ -187,7 +202,7 @@ func editTabView(tab *app.Tab) {
 			s.Width(s.Fill),
 			s.MaxWidth(860),
 			s.Height(s.Fill),
-			s.Padding(16, 28, readerBottomPadding, 28),
+			s.Padding(16, 28, 0, 28),
 			pose,
 		)
 		if urlCtrl != nil {
@@ -231,7 +246,7 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
-			s.Padding(16, 36, readerBottomPadding, 36),
+			s.Padding(16, 36, readerBottomBlurHeight, 36),
 			pose,
 		).Children(func() {
 			ui.Box().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {

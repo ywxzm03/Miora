@@ -63,6 +63,60 @@ func TestReaderScrollsWithSidebarOpen(t *testing.T) {
 	}
 }
 
+func TestReaderBottomEdgeInBothModes(t *testing.T) {
+	a, tt := openReaderScrollFixture(t)
+	a.ToggleSidebarOpen()
+	tt.Advance(workspaceMotion.Duration)
+	tab := a.ActiveTab()
+	for _, immersive := range []bool{false, true} {
+		if immersive {
+			a.ToggleImmersiveMode()
+			tt.Advance(workspaceMotion.Duration)
+		}
+		if a.ViewMode.Peek() == app.ModePreview {
+			a.ToggleViewMode()
+			tt.Frame()
+		}
+		editor, ok := tt.AccessByRole(ui.RoleTextField, "")
+		if !ok || editor.Bounds.Y+editor.Bounds.H != 700 {
+			t.Errorf("immersive=%v: editor should reach the window bottom, got %+v", immersive, editor.Bounds)
+		}
+		for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
+			if mode == app.ModePreview {
+				a.ToggleViewMode()
+				tt.Frame()
+			}
+			scrollY := func() float64 {
+				if mode == app.ModePreview {
+					return float64(tab.PreviewScroll.Y())
+				}
+				return tab.Editor.ScrollY()
+			}
+			before := scrollY()
+			tt.Scroll(ui.Point{X: 620, Y: 690}, 0, 90)
+			tt.Advance(300 * time.Millisecond)
+			if scrollY() <= before {
+				t.Errorf("immersive=%v mode=%v: wheel at the window bottom did not scroll", immersive, mode)
+			}
+			blurred := tt.Image()
+			tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+			sharp := tt.Image()
+			tt.SetPreferences(ui.Preferences{})
+			diff := 0
+			for y := 672; y < 700; y++ {
+				for x := 0; x < 1080; x++ {
+					if blurred.RGBAAt(x, y) != sharp.RGBAAt(x, y) {
+						diff++
+					}
+				}
+			}
+			if diff == 0 {
+				t.Errorf("immersive=%v mode=%v: bottom-edge blur did not affect the rendered text", immersive, mode)
+			}
+		}
+	}
+}
+
 func TestReaderElasticEdges(t *testing.T) {
 	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
 		name := "edit"
