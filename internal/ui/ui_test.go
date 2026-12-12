@@ -69,8 +69,24 @@ func TestSidebarSwitchAndSearchFilter(t *testing.T) {
 	if !tt.HasText("文件") {
 		t.Fatalf("expected sidebar title 文件, got %q", tt.Texts())
 	}
+	title, _ := tt.Find("文件")
+	for _, sample := range []struct {
+		y       float32
+		visible bool
+	}{{180, false}, {140, true}, {180, false}} {
+		tt.MoveTo(ui.Point{X: 120, Y: sample.y})
+		for _, label := range []string{"切换侧栏视图", "搜索"} {
+			if _, ok := tt.Find(label); ok != sample.visible {
+				t.Fatalf("%q visible at y=%g: got %v, want %v", label, sample.y, ok, sample.visible)
+			}
+		}
+		if bounds, _ := tt.Find("文件"); bounds != title {
+			t.Fatalf("sidebar title moved from %+v to %+v", title, bounds)
+		}
+	}
 
 	// Filter files via search button.
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
 	if err := tt.Click("搜索"); err != nil {
 		t.Fatalf("click search: %v", err)
 	}
@@ -119,6 +135,24 @@ func TestModeToggleToastAndSidebarCollapse(t *testing.T) {
 	if tt.HasText("编辑模式") || tt.HasText("预览模式") {
 		t.Fatalf("mode text should not be permanently displayed: %q", tt.Texts())
 	}
+	for _, sample := range []struct {
+		point   ui.Point
+		visible bool
+	}{
+		{ui.Point{X: 820, Y: 30}, false},
+		{ui.Point{X: 1000, Y: 80}, true},
+		{ui.Point{X: 1000, Y: 180}, false},
+		{ui.Point{X: 1040, Y: 20}, true},
+		{ui.Point{X: 120, Y: 40}, false},
+		{ui.Point{X: 1040, Y: 20}, true},
+	} {
+		tt.MoveTo(sample.point)
+		for _, label := range []string{"切换沉浸模式", "切换模式", "切换侧边栏"} {
+			if _, ok := tt.Find(label); ok != sample.visible {
+				t.Fatalf("%q visible at %+v: got %v, want %v", label, sample.point, ok, sample.visible)
+			}
+		}
+	}
 
 	// Edit buffer, then click mode toggle icon -> Preview syncs edited text + shows transient toast.
 	tab.Editor.Buffer.Edit(editor.Edit{Start: 0, End: len("# 异常"), Text: "# 标题"})
@@ -141,7 +175,7 @@ func TestModeToggleToastAndSidebarCollapse(t *testing.T) {
 	if err := tt.Click("切换侧边栏"); err != nil {
 		t.Fatalf("click sidebar collapse: %v", err)
 	}
-	tt.Frame()
+	tt.Advance(workspaceMotion.Duration)
 	if a.SidebarOpen.Peek() || tt.HasText("大纲") || tt.HasText("文件") {
 		t.Fatalf("sidebar should be hidden after collapse: open=%v texts=%q", a.SidebarOpen.Peek(), tt.Texts())
 	}
@@ -199,6 +233,7 @@ func TestTabDirtyDotLifecycleAndOutlineSync(t *testing.T) {
 	})
 
 	// Switch sidebar to Outline and click second outline item in Edit mode -> jumps cursor & updates ActiveHeading.
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
 	if err := tt.Click("切换侧栏视图"); err != nil {
 		t.Fatalf("click switch sidebar mode: %v", err)
 	}
@@ -215,6 +250,7 @@ func TestTabDirtyDotLifecycleAndOutlineSync(t *testing.T) {
 	}
 
 	// Switch to Preview mode and click first outline item -> updates ActiveHeading without panic.
+	tt.MoveTo(ui.Point{X: 1040, Y: 20})
 	if err := tt.Click("切换模式"); err != nil {
 		t.Fatalf("click mode toggle: %v", err)
 	}
@@ -329,6 +365,7 @@ func TestWelcomeScreenAndRecentFolders(t *testing.T) {
 	if tt.HasText("最近打开") || tt.HasText("MDX") {
 		t.Fatalf("welcome page should be dismissed once a folder is opened, got %q", tt.Texts())
 	}
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
 	if _, ok := tt.Find("切换侧栏视图"); !ok {
 		t.Fatalf("expected sidebar chrome after opening workspace")
 	}
@@ -449,11 +486,12 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 
 	// Click immersive icon -> hides tabs, icons, and sidebar; shows toast reminder.
+	tt.MoveTo(ui.Point{X: 1040, Y: 20})
 	if err := tt.Click("切换沉浸模式"); err != nil {
 		t.Fatalf("click immersive toggle: %v", err)
 	}
 	tt.Frame()
-	if !a.ImmersiveMode.Peek() || !tt.HasText("已进入沉浸模式") {
+	if !a.ImmersiveMode.Peek() || a.StatusMessage.Peek() != "已进入沉浸状态" || !tt.HasText("已进入沉浸状态") {
 		t.Fatalf("expected immersive mode active with toast, got active=%v texts=%q", a.ImmersiveMode.Peek(), tt.Texts())
 	}
 	for _, hidden := range []string{"标签 doc.md", "切换模式", "切换侧边栏"} {
@@ -461,12 +499,21 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 			t.Fatalf("expected %q to be hidden in immersive mode", hidden)
 		}
 	}
+	if _, ok := tt.Find("切换沉浸模式"); !ok {
+		t.Fatal("exit icon should appear without moving the pointer after entry")
+	}
+	tt.Advance(workspaceMotion.Duration)
 	if tt.HasText("文件") || tt.HasText("大纲") {
 		t.Fatalf("sidebar should be hidden in immersive mode: %q", tt.Texts())
 	}
-
-	if _, ok := tt.Find("切换沉浸模式"); !ok {
-		t.Fatal("exit icon should appear without moving the pointer after entry")
+	// Check that the immersive header remains white after the transition.
+	frame := tt.Image()
+	x := frame.Bounds().Dx() / 2
+	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	for y := 0; y < int(lightPalette.TopBarMinHeight); y++ {
+		if pixel := frame.RGBAAt(x, y); pixel != white {
+			t.Fatalf("immersive header pixel at y=%d = %v, want white", y, pixel)
+		}
 	}
 
 	// Leaving the top strip hides the icon until the pointer returns.

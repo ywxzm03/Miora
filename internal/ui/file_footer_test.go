@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,40 @@ import (
 	"mdx/internal/app"
 	"mdx/internal/fileio"
 )
+
+func TestFileFooterMenusStayWhiteInDarkAppearance(t *testing.T) {
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	tt.SetDark(true)
+	tt.SetSystemMenus(true)
+	a.OpenFolderPath(t.TempDir())
+	waitApp(t, tt, func() bool { return a.WorkspaceRoot.Peek() != "" && tt.HasText("文件") })
+
+	for _, label := range []string{"切换文件夹", "文件操作"} {
+		tt.MoveTo(ui.Point{X: 100, Y: 680})
+		button, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing button %q", label)
+		}
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		menu, ok := tt.AccessByRole(ui.RoleMenu, label)
+		if !ok || tt.SystemMenu() != nil {
+			t.Fatalf("%q did not open an in-app menu", label)
+		}
+		if menu.Bounds.Y+menu.Bounds.H > button.Y {
+			t.Fatalf("%q menu bounds %+v are not above button %+v", label, menu.Bounds, button)
+		}
+		frame := tt.Image()
+		x, y := int(menu.Bounds.X+menu.Bounds.W/2), int(menu.Bounds.Y)+3
+		if pixel := frame.RGBAAt(x, y); pixel != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
+			t.Fatalf("%q menu background = %v, want white", label, pixel)
+		}
+		tt.Key(0, ui.KeyEscape)
+	}
+}
 
 func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	dir := t.TempDir()
@@ -53,6 +88,24 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 
 	if tt.HasText(footerActions) {
 		t.Fatal("file toolbar should be hidden before hover")
+	}
+	tt.MoveTo(ui.Point{X: 180, Y: 450})
+	if tt.HasText(footerActions) {
+		t.Fatal("file toolbar should stay hidden above the lower third")
+	}
+	tt.MoveTo(ui.Point{X: 180, Y: 500})
+	if !tt.HasText(footerActions) {
+		t.Fatal("file toolbar should show in the lower third")
+	}
+	tt.Resize(1080, 800)
+	tt.Frame()
+	if tt.HasText(footerActions) {
+		t.Fatal("file toolbar should hide when resizing puts the pointer above the lower third")
+	}
+	tt.Resize(1080, 700)
+	tt.MoveTo(ui.Point{X: 180, Y: 450})
+	if tt.HasText(footerActions) {
+		t.Fatal("file toolbar should hide when moving back above the lower third")
 	}
 	moveToFooter()
 	previewScreenshot(t, tt, "file-footer-hover")
@@ -101,6 +154,7 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 		}
 	}
 	tt.Key(0, ui.KeyEscape)
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
 	click("切换侧栏视图")
 	tt.MoveTo(ui.Point{X: 180, Y: 687})
 	if tt.HasText(footerActions) {

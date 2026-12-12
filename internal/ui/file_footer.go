@@ -21,19 +21,17 @@ const (
 )
 
 // fileFooterView 在文件页底部悬浮时显示工作区切换和文件操作
-func fileFooterView(a *app.App) {
+func fileFooterView(a *app.App, hovered func() bool) {
 	c := ui.Current()
-	hovered := ui.NewSignal(false)
 	folderMenu := ui.NewSignal(false)
 	actionsMenu := ui.NewSignal(false)
 	creating := ui.NewSignal("")
 
-	ui.Box().Style(s.Width(s.Fill), s.Height(fileFooterHeight), s.NoShrink(true)).
-		OnHover(hovered.Set).Children(func() {
+	ui.Box().Style(s.Width(s.Fill), s.Height(fileFooterHeight), s.NoShrink(true)).Children(func() {
 		// 菜单在工具栏上方打开，指针移入菜单后仍需保留锚点
-		ui.Show(func() bool { return hovered.Get() || folderMenu.Get() || actionsMenu.Get() }, func() {
-			ui.Row().Style(
-				s.Width(s.Fill), s.Height(s.Fill), s.Background(lightPalette.SidebarBg),
+		ui.Show(func() bool { return hovered() || folderMenu.Get() || actionsMenu.Get() }, func() {
+			ui.Themed(ui.LightTheme()).Style(
+				s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Background(lightPalette.SidebarBg),
 				s.BorderWidth(1, 0, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(lightPalette.BorderSubtle),
 			).Children(func() {
 				fileFolderMenu(a, folderMenu)
@@ -51,7 +49,7 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 	ui.Box().Label("切换文件夹").Style(
 		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, 12),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(lightPalette.HoverBg)),
+		selectionHoverBackground,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		root := a.WorkspaceRoot.Peek()
 		recent := a.RecentDirs.Peek()
@@ -82,7 +80,7 @@ func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool], creating 
 	ui.Box().Label("文件操作").Style(
 		s.Width(fileFooterHeight), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 		s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(lightPalette.BorderSubtle),
-		s.TextColor(lightPalette.TextSecondary), s.Cursor(s.CursorPointer), s.Hover(s.Background(lightPalette.HoverBg)),
+		s.TextColor(lightPalette.TextSecondary), s.Cursor(s.CursorPointer), selectionHoverBackground,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		root := a.WorkspaceRoot.Peek()
 		m.Item(createFile).Disabled(root == "").OnClick(func() { creating.Set(createFile) })

@@ -362,11 +362,7 @@ func (a *App) ToggleImmersiveMode() {
 		return
 	}
 	a.ImmersiveMode.Set(true)
-	if ui.Cmd == ui.Super {
-		a.NotifyStatus("已进入沉浸模式（⌘⇧Enter 退出）")
-	} else {
-		a.NotifyStatus("已进入沉浸模式（Ctrl+Shift+Enter 退出）")
-	}
+	a.NotifyStatus("已进入沉浸状态")
 }
 
 // ToggleSearchOpen shows or hides the sidebar search field, clearing the query when closed.

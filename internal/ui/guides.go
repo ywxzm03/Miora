@@ -103,13 +103,6 @@ func treeRowIndent(depth int, indent float32) {
 	}
 }
 
-func selectablePillStyle(active bool, base s.Attr) s.Attr {
-	if active {
-		return s.Of(base, s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary))
-	}
-	return s.Of(base, s.TextColor(lightPalette.TextSecondary), s.Hover(s.Background(lightPalette.HoverBg)))
-}
-
 func selectableRowTextStyle(active bool) s.Attr {
 	w := s.Weight(400)
 	if active {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"math"
 	"os"
 	"path/filepath"
@@ -37,11 +38,11 @@ func openReaderScrollFixture(t *testing.T) (*app.App, *ui.Tester) {
 	a.OpenFile(path)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 	a.ToggleSidebarOpen()
-	tt.Frame()
+	tt.Advance(workspaceMotion.Duration)
 	return a, tt
 }
 
-func TestReaderProgressAndElasticEdges(t *testing.T) {
+func TestReaderElasticEdges(t *testing.T) {
 	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
 		name := "edit"
 		if mode == app.ModePreview {
@@ -55,13 +56,12 @@ func TestReaderProgressAndElasticEdges(t *testing.T) {
 				a.ActiveTab().PreviewScroll.ScrollTo(0, 0)
 				tt.Frame()
 			}
-			progress := func() ui.AccessInfo {
-				t.Helper()
-				info, ok := tt.AccessByRole(ui.RoleProgress, "阅读进度")
-				if !ok {
-					t.Fatal("missing reader progress at the top")
+			tab := a.ActiveTab()
+			scrollY := func() float64 {
+				if mode == app.ModePreview {
+					return float64(tab.PreviewScroll.Y())
 				}
-				return info
+				return tab.Editor.ScrollY()
 			}
 			contentY := func() float32 {
 				t.Helper()
@@ -80,16 +80,19 @@ func TestReaderProgressAndElasticEdges(t *testing.T) {
 			}
 
 			p := ui.Point{X: 500, Y: 340}
-			start := progress()
-			if start.Now != 0 || start.Bounds.Y > 60 {
-				t.Fatalf("bad initial reading progress: %+v", start)
+			if _, ok := tt.AccessByRole(ui.RoleProgress, "阅读进度"); ok {
+				t.Fatal("reader still has a progress bar")
+			}
+			frame := tt.Image()
+			if pixel := frame.RGBAAt(frame.Bounds().Dx()/2, int(lightPalette.TopBarMinHeight)-1); pixel != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
+				t.Fatalf("header bottom pixel = %v, want white", pixel)
 			}
 			top := contentY()
 			tt.Scroll(p, 0, -100)
 			pull := contentY() - top
-			want := 55 / (1 + 55/(700-float64(start.Bounds.Y+start.Bounds.H)))
-			if math.Abs(float64(pull)-want) > 1 || progress().Now != 0 {
-				t.Fatalf("top pull = %.2f, Rill curve %.2f, progress = %g", pull, want, progress().Now)
+			want := 55 / (1 + 55/(700-float64(lightPalette.TopBarMinHeight)))
+			if math.Abs(float64(pull)-want) > 1 || scrollY() != 0 {
+				t.Fatalf("top pull = %.2f, Rill curve %.2f, scroll offset = %g", pull, want, scrollY())
 			}
 			tt.Advance(110 * time.Millisecond)
 			// 两次呈现共增加 32 ms，Rill 曲线在 20 ms 停留后开始衰减
@@ -107,21 +110,18 @@ func TestReaderProgressAndElasticEdges(t *testing.T) {
 			tt.Advance(900 * time.Millisecond)
 
 			tt.Scroll(p, 0, 250)
-			waitApp(t, tt, func() bool { return progress().Now > 0 && progress().Now < 1 })
-			tt.Frame()
-			if bar := progress(); math.Abs(float64(bar.Bounds.W)/1080-bar.Now) > 0.006 || bar.Bounds.H != 2 {
-				t.Fatalf("toolbar indicator width and progress disagree: %+v", bar)
-			}
-			previewScreenshot(t, tt, "reader-progress-"+name)
+			waitApp(t, tt, func() bool { return scrollY() > 0 })
+			middleY := scrollY()
 			tt.Scroll(p, 0, 100000)
 			tt.Advance(time.Second)
-			if got := progress().Now; got != 1 {
-				t.Fatalf("progress at the end = %g, want 1", got)
+			bottomY := scrollY()
+			if bottomY <= middleY {
+				t.Fatalf("bottom scroll offset = %g, want greater than %g", bottomY, middleY)
 			}
 			bottom := contentY()
 			tt.Scroll(p, 0, 100)
-			if contentY() >= bottom-1 || progress().Now != 1 {
-				t.Fatal("bottom rebound did not move the page or changed logical progress")
+			if contentY() >= bottom-1 || scrollY() != bottomY {
+				t.Fatal("bottom rebound did not move the page or changed the scroll offset")
 			}
 			tt.Advance(900 * time.Millisecond)
 			if math.Abs(float64(contentY()-bottom)) > 0.5 {
@@ -129,7 +129,7 @@ func TestReaderProgressAndElasticEdges(t *testing.T) {
 			}
 			if mode == app.ModeEdit {
 				tt.Key(0, ui.KeyPageDown)
-				waitApp(t, tt, func() bool { return progress().Now > 0 && progress().Now < 1 })
+				waitApp(t, tt, func() bool { return scrollY() > 0 && scrollY() < bottomY })
 			}
 			assertNoReactiveIssues(t, tt)
 		})

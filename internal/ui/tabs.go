@@ -9,31 +9,60 @@ import (
 	"mdx/internal/app"
 )
 
-func rightHeaderView(a *app.App, vb *viewBridge) {
+func rightHeaderView(a *app.App, sidebarReveal *ui.Animated, sidebarWidth func() float32, controlsHovered func() bool) {
 	bar := ui.Current().TitleBar()
-	isActive := ui.NewSelector(a.ActiveTabID)
+	immersive := ui.AnimateTo(func() float32 {
+		if a.ImmersiveMode.Get() {
+			return 1
+		}
+		return 0
+	}, workspaceMotion)
 
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 		b := bar.Get()
-		leftPad := float32(16)
-		if !a.SidebarOpen.Get() {
-			if b.Left > 0 {
-				leftPad = b.Left + 14
-			} else {
-				leftPad = 12
-			}
+		leftPad := 12 + 4*sidebarReveal.Get()
+		if b.Left > 0 {
+			leftPad = max(leftPad, b.Left+14-sidebarWidth())
 		}
 		rightPad := max(b.Right, 8) + 8
+		normalHeight := topBarHeight(b)
+		compactHeight := max(36, b.Height, b.Bottom)
 		return s.Of(
 			s.Width(s.Fill),
-			s.Height(topBarHeight(b)),
+			s.Height(normalHeight-(normalHeight-compactHeight)*immersive.Get()),
 			s.Padding(0, rightPad, 0, leftPad),
-			s.Gap(8),
 			s.Align(s.Center),
 			s.NoShrink(true),
 			s.Background(lightPalette.EditorBg),
+			s.Overflow(s.Clip),
 		)
 	})).Children(func() {
+		ui.Show(func() bool { return !a.ImmersiveMode.Get() }, func() {
+			rightHeaderControls(a, controlsHovered)
+		})
+		ui.Show(func() bool { return a.ImmersiveMode.Get() && controlsHovered() }, func() {
+			ui.Row().Style(
+				s.Position(s.Absolute),
+				s.Right(func() float32 { return max(bar.Get().Right, 8) + 8 }),
+				s.Top(0),
+				s.Bottom(0),
+				s.Align(s.Center),
+			).Children(func() {
+				immersiveToggleButton(a, true)
+			})
+		})
+	})
+}
+
+var headerControlsMotion = s.Of(
+	ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: workspaceMotion}),
+	s.Enter(s.Translate(0, -8), s.Opacity(0)),
+	s.Exit(s.Translate(0, -8), s.Opacity(0)),
+)
+
+func rightHeaderControls(a *app.App, controlsHovered func() bool) {
+	isActive := ui.NewSelector(a.ActiveTabID)
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center), headerControlsMotion).Children(func() {
 		// Scrollable horizontal tab strip with trailing drag space.
 		ui.Row().Role(ui.RoleTabList).Style(
 			s.Grow(1),
@@ -50,69 +79,45 @@ func rightHeaderView(a *app.App, vb *viewBridge) {
 			ui.Box().DragWindow().Style(s.Grow(1), s.MinWidth(24), s.Height(s.Fill))
 		})
 
-		// Fixed top-right icon buttons: shown only when a document is active.
+		// Reserve the controls' width so hovering cannot shift the tab strip.
 		ui.Show(func() bool { return a.ActiveTabID.Get() != "" }, func() {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				// Immersive mode toggle icon (placed to the left of the mode toggle icon).
-				immersiveToggleButton(a)
+			const buttonGap = 6
+			ui.Row().Style(s.Width(3*iconButtonSize+2*buttonGap), s.Gap(buttonGap), s.Align(s.Center), s.NoShrink(true)).
+				Children(func() {
+					ui.Show(controlsHovered, func() {
+						// Immersive mode toggle icon (placed to the left of the mode toggle icon).
+						immersiveToggleButton(a, false)
 
-				// Pure UI mode toggle icon (Edit <-> Preview).
-				ui.Box().Label("切换模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
-					a.ToggleViewMode()
-				}).Children(func() {
-					ui.Show(func() bool { return a.ViewMode.Get() == app.ModeEdit }, func() {
-						ui.Icon(iconModePreview).Style(s.Width(17), s.Height(17))
-					}, func() {
-						ui.Icon(iconModeEdit).Style(s.Width(17), s.Height(17))
+						// Pure UI mode toggle icon (Edit <-> Preview).
+						ui.Box().Label("切换模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
+							a.ToggleViewMode()
+						}).Children(func() {
+							ui.Show(func() bool { return a.ViewMode.Get() == app.ModeEdit }, func() {
+								ui.Icon(iconModePreview).Style(s.Width(17), s.Height(17))
+							}, func() {
+								ui.Icon(iconModeEdit).Style(s.Width(17), s.Height(17))
+							})
+						})
+
+						// In-place sidebar toggle button (consistent hollow icon in both open and collapsed states).
+						ui.Box().Label("切换侧边栏").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
+							a.ToggleSidebarOpen()
+						}).Children(func() {
+							ui.Icon(iconSidebarToggle).Style(s.Width(17), s.Height(17))
+						})
 					})
 				})
-
-				// In-place sidebar toggle button (consistent hollow icon in both open and collapsed states).
-				ui.Box().Label("切换侧边栏").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
-					a.ToggleSidebarOpen()
-				}).Children(func() {
-					ui.Icon(iconSidebarToggle).Style(s.Width(17), s.Height(17))
-				})
-			})
 		})
-		readingProgressView(a, vb)
 	})
 }
 
-func immersiveToggleButton(a *app.App) {
+func immersiveToggleButton(a *app.App, exit bool) {
+	icon := iconImmersiveEnter
+	if exit {
+		icon = iconImmersiveExit
+	}
 	ui.Box().Label("切换沉浸模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleImmersiveMode).Children(func() {
-		ui.Show(a.ImmersiveMode, func() {
-			ui.Icon(iconImmersiveExit).Style(s.Width(17), s.Height(17))
-		}, func() {
-			ui.Icon(iconImmersiveEnter).Style(s.Width(17), s.Height(17))
-		})
-	})
-}
-
-// immersiveTopBarView keeps a clean draggable titlebar strip in immersive mode so article content
-// clears window controls on both macOS and Windows; all tabs and icons stay hidden at rest, while
-// hovering the top strip reveals the exit-immersive icon.
-func immersiveTopBarView(a *app.App, vb *viewBridge) {
-	bar := ui.Current().TitleBar()
-	hovered := ui.NewSignal(false)
-
-	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
-		b := bar.Get()
-		rightPad := max(b.Right, 8) + 8
-		return s.Of(
-			s.Width(s.Fill),
-			s.Height(topBarHeight(b)),
-			s.Padding(0, rightPad, 0, 16),
-			s.Align(s.Center),
-			s.Justify(s.End),
-			s.NoShrink(true),
-			s.Background(lightPalette.EditorBg),
-		)
-	})).OnHover(hovered.Set).Children(func() {
-		ui.Show(hovered, func() {
-			immersiveToggleButton(a)
-		})
-		readingProgressView(a, vb)
+		ui.Icon(icon).Style(s.Width(17), s.Height(17))
 	})
 }
 
@@ -132,10 +137,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 			s.NoShrink(true),
 			s.Cursor(s.CursorPointer),
 		)
-		if isActive.Is(tab.ID) {
-			return s.Of(base, s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary))
-		}
-		return s.Of(base, s.TextColor(lightPalette.TextSecondary), s.Hover(s.Background(lightPalette.HoverBg)))
+		return selectablePillStyle(isActive.Is(tab.ID), base)
 	})).OnClick(func() {
 		a.SelectTab(tab.ID)
 	}).Children(func() {

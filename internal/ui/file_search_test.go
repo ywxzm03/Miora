@@ -33,6 +33,7 @@ func TestFileSearchTypingAndOpeningResult(t *testing.T) {
 	if tt.HasText(target) {
 		t.Fatal("nested file should begin in a collapsed folder")
 	}
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
 	if err := tt.Click("搜索"); err != nil {
 		t.Fatal(err)
 	}
@@ -61,4 +62,47 @@ func TestFileSearchTypingAndOpeningResult(t *testing.T) {
 		return tab != nil && tab.Path == canonical
 	})
 	assertNoReactiveIssues(t, tt)
+}
+
+func TestOutlineSearchShowsTypedTextInDarkAppearance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chapter.md")
+	if err := os.WriteFile(path, []byte("# 程序的编译\n\n# 其他内容\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	tt.SetDark(true)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 2
+	})
+	a.ToggleSidebarMode()
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("程序")
+	waitApp(t, tt, func() bool { return tt.HasText("程序的编译") && !tt.HasText("其他内容") })
+
+	field, ok := tt.Find("侧栏搜索")
+	if !ok {
+		t.Fatal("missing search field")
+	}
+	frame := tt.Image()
+	// Check inside the field so the focus ring cannot count as text.
+	darkPixels := 0
+	for y := int(field.Y) + 5; y < int(field.Y+field.H)-5; y++ {
+		for x := int(field.X) + 5; x < int(field.X)+40; x++ {
+			p := frame.RGBAAt(x, y)
+			if p.R < 112 && p.G < 112 && p.B < 112 {
+				darkPixels++
+			}
+		}
+	}
+	if darkPixels < 12 {
+		t.Fatalf("search text is not legible on the light field: %d dark pixels", darkPixels)
+	}
 }

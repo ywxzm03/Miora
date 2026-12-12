@@ -10,12 +10,29 @@ import (
 func sidebarView(a *app.App, vb *viewBridge) {
 	bar := ui.Current().TitleBar()
 
-	ui.Column().Style(
+	sidebar := ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.MinWidth(0),
 		s.Background(lightPalette.SidebarBg),
-	).Children(func() {
+	)
+	size := sidebar.Size()
+	pointerY := ui.NewSignal[float32](-1)
+	headerHovered := func() bool {
+		y := pointerY.Get()
+		return y >= 0 && y < size.Get().Height*0.22
+	}
+	footerHovered := func() bool {
+		y, height := pointerY.Get(), size.Get().Height
+		return y >= height*0.67 && y < height
+	}
+	sidebar.OnHover(func(in bool) {
+		if !in {
+			pointerY.Set(-1)
+		}
+	}).OnPointerMove(func(_, y float32) {
+		pointerY.Set(y)
+	}).Children(func() {
 		// On macOS with TitleBarHiddenInset, reserve a clean draggable clearance strip above
 		// the sidebar header so traffic lights never collide with the left switcher icon
 		// or push the centered "文件" / "大纲" title off-center. On Windows/fullscreen b.Left == 0.
@@ -27,7 +44,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 			}))
 		})
 
-		// Symmetric sidebar header: [Switch Icon]  [文件 / 大纲]  [Search Icon].
+		// Keep the title centered while either header control is hidden.
 		ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
 			h := float32(40)
@@ -37,31 +54,11 @@ func sidebarView(a *app.App, vb *viewBridge) {
 			return s.Of(
 				s.Width(s.Fill),
 				s.Height(h),
-				s.Padding(0, 12, 0, 12),
 				s.Align(s.Center),
-				s.Justify(s.SpaceBetween),
+				s.Justify(s.Center),
 				s.NoShrink(true),
 			)
 		})).Children(func() {
-			// Top-left panel switcher icon button (Files <-> Outline).
-			ui.Box().Label("切换侧栏视图").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
-				a.ToggleSidebarMode()
-			}).Children(func() {
-				ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
-					ui.Icon(iconSwitchToOutline).Style(
-						s.Width(18),
-						s.Height(18),
-						s.TextColor(lightPalette.HeaderIcon),
-					)
-				}, func() {
-					ui.Icon(iconSwitchToFiles).Style(
-						s.Width(18),
-						s.Height(18),
-						s.TextColor(lightPalette.OutlineToggleIcon),
-					)
-				})
-			})
-
 			// Centered panel title ("文件" or "大纲").
 			ui.Text(func() string {
 				if a.SidebarMode.Get() == app.SidebarFiles {
@@ -75,15 +72,17 @@ func sidebarView(a *app.App, vb *viewBridge) {
 				s.NoWrap(true),
 			)
 
-			// Top-right search magnifying glass icon button.
-			ui.Box().Label("搜索").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
-				a.ToggleSearchOpen()
-			}).Children(func() {
-				ui.Icon(iconSearch).Style(
-					s.Width(18),
-					s.Height(18),
-					s.TextColor(lightPalette.HeaderIcon),
-				)
+			ui.Show(headerHovered, func() {
+				sidebarHeaderButton(s.Left(12), "切换侧栏视图", a.ToggleSidebarMode, func() {
+					ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
+						ui.Icon(iconSwitchToOutline).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
+					}, func() {
+						ui.Icon(iconSwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.OutlineToggleIcon))
+					})
+				})
+				sidebarHeaderButton(s.Right(12), "搜索", a.ToggleSearchOpen, func() {
+					ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
+				})
 			})
 		})
 
@@ -98,6 +97,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 						s.Width(s.Fill),
 						s.Radius(lightPalette.CardRadius),
 						s.Background(lightPalette.HoverBg),
+						s.TextColor(lightPalette.TextPrimary),
 						s.FontSize(13),
 					).Focus()
 			})
@@ -106,11 +106,17 @@ func sidebarView(a *app.App, vb *viewBridge) {
 		// Main sidebar body: Files tree or Outline tree.
 		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
-				fileTreeView(a)
+				fileTreeView(a, footerHovered)
 			}, func() {
 				outlineTreeView(a, vb)
 			})
 		})
+	})
+}
+
+func sidebarHeaderButton(edge s.Attr, label string, click, icon func()) {
+	ui.Row().Style(s.Position(s.Absolute), edge, s.Top(0), s.Bottom(0), s.Align(s.Center)).Children(func() {
+		ui.Box().Label(label).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(click).Children(icon)
 	})
 }
 

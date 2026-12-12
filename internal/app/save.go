@@ -123,7 +123,7 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 				return
 			}
 
-			a.NotifyStatus("已保存 " + tab.Title)
+			a.NotifyStatus("已保存")
 			if wasDeleted {
 				a.RefreshWorkspace()
 			}

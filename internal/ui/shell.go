@@ -10,13 +10,14 @@ import (
 	"mdx/internal/media"
 )
 
+var workspaceMotion = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
+
 // viewBridge coordinates preview anchor jumps and shared document renderers.
 type viewBridge struct {
-	mounts       map[string]*previewMount
-	images       *media.Loader
-	math         *media.MathRenderer
-	mermaid      *media.MermaidRenderer
-	editProgress *ui.Signal[editReadingProgress]
+	mounts  map[string]*previewMount
+	images  *media.Loader
+	math    *media.MathRenderer
+	mermaid *media.MermaidRenderer
 }
 
 func newViewBridge(loader *media.Loader) *viewBridge {
@@ -24,11 +25,10 @@ func newViewBridge(loader *media.Loader) *viewBridge {
 		loader = media.NewLoader(media.Options{})
 	}
 	return &viewBridge{
-		mounts:       make(map[string]*previewMount),
-		images:       loader,
-		math:         media.NewMathRenderer(),
-		mermaid:      media.NewMermaidRenderer(),
-		editProgress: ui.NewSignal(editReadingProgress{}),
+		mounts:  make(map[string]*previewMount),
+		images:  loader,
+		math:    media.NewMathRenderer(),
+		mermaid: media.NewMermaidRenderer(),
 	}
 }
 
@@ -88,22 +88,6 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() { a.ToggleImmersiveMode() })
 		ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() { a.ToggleSidebarOpen() })
 
-		rightPane := func() {
-			ui.Column().Style(
-				s.Width(s.Fill),
-				s.Height(s.Fill),
-				s.MinWidth(0),
-				s.Background(lightPalette.EditorBg),
-			).Children(func() {
-				ui.Show(a.ImmersiveMode, func() {
-					immersiveTopBarView(a, vb)
-				}, func() {
-					rightHeaderView(a, vb)
-				})
-				readerPaneView(a, vb)
-			})
-		}
-
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
@@ -112,20 +96,60 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 			ui.Show(func() bool { return isWelcomeState(a) }, func() {
 				welcomeScreenView(a)
 			}, func() {
-				ui.Show(func() bool { return a.SidebarOpen.Get() && !a.ImmersiveMode.Get() }, func() {
-					ui.Split(a.SidebarWidth, func() {
-						sidebarView(a, vb)
-					}, rightPane).
-						Gap(0).
-						Reset(260).
-						Limits(ui.SplitLimits{
-							FirstMin:  200,
-							FirstMax:  420,
-							SecondMin: 360,
-						}).
-						Style(s.Width(s.Fill), s.Height(s.Fill))
-				}, rightPane)
+				workspaceView(a, vb)
 			})
 		})
 	}
+}
+
+func workspaceView(a *app.App, vb *viewBridge) {
+	open := func() bool { return a.SidebarOpen.Get() && !a.ImmersiveMode.Get() }
+	reveal := ui.AnimateTo(func() float32 {
+		if open() {
+			return 1
+		}
+		return 0
+	}, workspaceMotion)
+
+	window := ui.Current().Size()
+	titleBar := ui.Current().TitleBar()
+	pointer := ui.NewSignal(ui.Point{Y: -1})
+	pointerInReader := ui.NewSignal(false)
+	controlsHovered := func() bool {
+		p := pointer.Get()
+		return pointerInReader.Get() && p.Y >= 0 && p.Y < 100 && p.X >= window.Get().Width-titleBar.Get().Right-180
+	}
+	limits := ui.SplitLimits{FirstMin: 200, FirstMax: 420, SecondMin: 360}
+	sidebarWidth := func() float32 {
+		return max(limits.FirstMin, min(a.SidebarWidth.Get(), limits.FirstMax, window.Get().Width-limits.SecondMin))
+	}
+	visibleWidth := func() float32 { return sidebarWidth() * reveal.Get() }
+
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Box().Style(s.Width(visibleWidth), s.Height(s.Fill), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+			ui.Show(func() bool { return open() || reveal.Get() > 0 }, func() {
+				ui.Box().Disabled(func() bool { return !open() }).DimDisabled(false).
+					Style(s.Position(s.Absolute), s.Right(0), s.Width(sidebarWidth), s.Height(s.Fill)).
+					Children(func() { sidebarView(a, vb) })
+			})
+		})
+		reader := ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0))
+		reader.OnHover(pointerInReader.Set).OnPointerMove(func(x, y float32) {
+			wx, wy := reader.LocalToWindow(x, y)
+			pointer.Set(ui.Point{X: wx, Y: wy})
+		}).Children(func() {
+			rightHeaderView(a, reveal, visibleWidth, controlsHovered)
+			readerPaneView(a, vb)
+		})
+
+		// The native divider handles resizing when open. Keeping both panes outside
+		// the split lets the sidebar reach zero without remounting the reader.
+		ui.Show(func() bool { return open() && reveal.Settled() }, func() {
+			ui.Split(a.SidebarWidth, func() {}, func() {}).
+				Gap(0).
+				Reset(260).
+				Limits(limits).
+				Style(s.Position(s.Absolute), s.Insets(0), s.Width(s.Fill), s.Height(s.Fill))
+		})
+	})
 }

@@ -7,8 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-
-	"mdx/internal/app"
 )
 
 const (
@@ -160,39 +158,4 @@ func editorReaderScroll(ed *editor.State, height float32) readerScrollMetrics {
 		maxY:   float32(max(0, ed.LineTop(ed.Buffer.LineCount())-ed.ViewportHeight())),
 		height: height,
 	}
-}
-
-func readerProgressRatio(y, maxY float32) float64 {
-	if maxY <= 0 {
-		return 0
-	}
-	return float64(min(1, max(0, y/maxY)))
-}
-
-type editReadingProgress struct {
-	tabID string
-	ratio float64
-}
-
-// readingProgressView 复用 Rill 工具栏底部的 1 DIP 底线和 2 DIP 进度线
-func readingProgressView(a *app.App, vb *viewBridge) {
-	ui.Show(func() bool { return a.ActiveTabID.Get() != "" }, func() {
-		progress := func() float64 {
-			id := a.ActiveTabID.Get()
-			if a.ViewMode.Get() == app.ModePreview {
-				if tab := a.TabByID(id); tab != nil {
-					return readerProgressRatio(tab.PreviewScroll.Y(), tab.PreviewScroll.MaxY())
-				}
-			} else if sample := vb.editProgress.Get(); sample.tabID == id {
-				return sample.ratio
-			}
-			return 0
-		}
-		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0), s.Height(1), s.Width(s.Fill),
-			s.Background(s.Hex("#E4E4E0")), s.ZIndex(1)).PassThrough(true)
-		ui.Box().Role(ui.RoleProgress).Label("阅读进度").Range(0, 1, progress).PassThrough(true).
-			Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0), s.Height(2), s.ZIndex(2),
-				s.Width(func() s.Length { return s.Percent(float32(progress()) * 100) }),
-				s.Background(s.Hex("#171717").Alpha(0.55)))
-	})
 }

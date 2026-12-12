@@ -10,7 +10,7 @@ import (
 	"mdx/internal/workspace"
 )
 
-func fileTreeView(a *app.App) {
+func fileTreeView(a *app.App, footerHovered func() bool) {
 	isActive := ui.NewSelector(a.ActiveTabID)
 	searching := func() bool { return strings.TrimSpace(a.SearchQuery.Get()) != "" }
 
@@ -45,7 +45,7 @@ func fileTreeView(a *app.App) {
 				})
 			})
 		})
-		fileFooterView(a)
+		fileFooterView(a, footerHovered)
 	})
 }
 
@@ -69,7 +69,7 @@ func fileRowView(a *app.App, row workspace.FileTreeRow, isActive *ui.Selector[st
 				s.Align(s.Center),
 				s.Radius(lightPalette.PillRadius),
 				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(lightPalette.HoverBg)),
+				selectionHoverBackground,
 			).OnClick(func() {
 				a.ToggleDir(row.Path)
 			}).Children(func() {
@@ -107,9 +107,6 @@ func fileRowView(a *app.App, row workspace.FileTreeRow, isActive *ui.Selector[st
 		return
 	}
 
-	// File row aligned with tab bar visual hierarchy:
-	// 1) Active tab: soft rounded capsule (#EEEEF0) + crisp dark (#2C2C31, Weight 500) icon & text
-	// 2) Unselected: transparent bg + uniform secondary dark (#55555B, Weight 400) icon & text
 	el := ui.Row().Style(
 		s.Width(s.Fill),
 		s.Height(38),

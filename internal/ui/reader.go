@@ -60,7 +60,7 @@ func readerPaneView(a *app.App, vb *viewBridge) {
 					ui.Show(func() bool { return a.ViewMode.Get() == app.ModePreview }, func() {
 						previewTabView(a, tab, vb)
 					}, func() {
-						editTabView(tab, vb)
+						editTabView(tab)
 					})
 				})
 			})
@@ -135,7 +135,7 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.Bindings = editorBindings
 }
 
-func editTabView(tab *app.Tab, vb *viewBridge) {
+func editTabView(tab *app.Tab) {
 	c := ui.Current()
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
 
@@ -203,23 +203,8 @@ func editTabView(tab *app.Tab, vb *viewBridge) {
 			edEl.Focus()
 			if urlCtrl != nil {
 				urlCtrl.el = edEl
+				edEl.DrawOver(urlCtrl.drawUnderlines)
 			}
-			lastRatio := -1.0
-			edEl.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				if urlCtrl != nil {
-					urlCtrl.drawUnderlines(p, r)
-				}
-				m := read()
-				ratio := readerProgressRatio(m.y, m.maxY)
-				if ratio != lastRatio {
-					lastRatio = ratio
-					c.Post(func() {
-						if edEl.Valid() {
-							vb.editProgress.Set(editReadingProgress{tabID: tab.ID, ratio: ratio})
-						}
-					})
-				}
-			})
 		})
 	})
 }

@@ -34,7 +34,7 @@ func openPreviewFixture(t *testing.T, dir, source string, width, height float32)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 	a.ToggleSidebarOpen()
 	a.ToggleViewMode()
-	tt.Frame()
+	tt.Advance(workspaceMotion.Duration)
 	return a, tt
 }
 

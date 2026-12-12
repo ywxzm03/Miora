@@ -71,6 +71,15 @@ var lightPalette = palette{
 	TopBarMinHeight:   44,
 }
 
+var selectionHoverBackground = s.Hover(s.Background(lightPalette.HoverBg))
+
+func selectablePillStyle(active bool, base s.Attr) s.Attr {
+	if active {
+		return s.Of(base, s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary))
+	}
+	return s.Of(base, selectionHoverBackground, s.TextColor(lightPalette.TextSecondary))
+}
+
 const (
 	markdownLetterSpacing float32 = 0.4
 	listLineHeight        float32 = 1.58
@@ -233,10 +242,12 @@ func topBarHeight(bar ui.TitleBar) float32 {
 	return max(lightPalette.TopBarMinHeight, bar.Height, bar.Bottom)
 }
 
+const iconButtonSize = 28
+
 func iconButtonStyle() s.Attr {
 	return s.Of(
-		s.Width(28),
-		s.Height(28),
+		s.Width(iconButtonSize),
+		s.Height(iconButtonSize),
 		s.Radius(8),
 		s.Align(s.Center),
 		s.Justify(s.Center),
