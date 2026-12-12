@@ -3,6 +3,8 @@ package ui
 import (
 	"net/url"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -24,6 +26,13 @@ type previewRenderCtx struct {
 	mermaid                 *media.MermaidRenderer
 	baseDir                 string
 	refDefs                 string
+	refSource               string
+	sourcePrepared          bool
+	ownsSource              bool
+	doc                     *parser.Document
+	docSource               string
+	lineIndex               *mdxmd.SourceIndex
+	headingOrdinals         []int
 	onLink                  func(dest string)
 	onFootnote              func(label string)
 	footnoteNumber          func(label string) int
@@ -34,9 +43,10 @@ type previewRenderCtx struct {
 
 // previewMount 保存单个标签在预览模式下的独立渲染上下文。
 type previewMount struct {
-	view      *markdown.ViewElement
-	sentinels map[int]*ui.Element
-	scrollEl  ui.Element
+	view         *markdown.ViewElement
+	sentinels    map[int]*ui.Element
+	sentinelOrds []int
+	scrollEl     ui.Element
 }
 
 const (
@@ -497,6 +507,9 @@ func previewTabView(
 							el := new(ui.Element)
 							ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
 							mount.sentinels[ord] = el
+							if at, found := slices.BinarySearch(mount.sentinelOrds, ord); !found {
+								mount.sentinelOrds = slices.Insert(mount.sentinelOrds, at, ord)
+							}
 							if ord == initialHeading {
 								// 在首帧布局时定位，也适用于列表内的标题
 								initialHeading = -1
@@ -505,6 +518,9 @@ func previewTabView(
 							ui.OnCleanup(func() {
 								if mount.sentinels[ord] == el {
 									delete(mount.sentinels, ord)
+									if at, found := slices.BinarySearch(mount.sentinelOrds, ord); found {
+										mount.sentinelOrds = slices.Delete(mount.sentinelOrds, at, at+1)
+									}
 								}
 							})
 						}
@@ -523,12 +539,13 @@ func previewTabView(
 						}
 
 						ctx := &previewRenderCtx{
-							th:      th,
-							images:  vb.images,
-							math:    vb.math,
-							mermaid: vb.mermaid,
-							baseDir: baseDir,
-							onLink:  onLink,
+							th:         th,
+							images:     vb.images,
+							math:       vb.math,
+							mermaid:    vb.mermaid,
+							baseDir:    baseDir,
+							ownsSource: true,
+							onLink:     onLink,
 							onFootnote: func(label string) {
 								if mount.view != nil {
 									mount.view.ScrollToAnchor(mdxmd.PreviewFootnoteAnchorPrefix + label)
@@ -597,34 +614,47 @@ func nestedPreviewMarkdownView(src string, ctx *previewRenderCtx) {
 }
 
 func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount, landedAtBottom bool) {
-	if !mount.scrollEl.Valid() || len(mount.sentinels) == 0 {
+	if !mount.scrollEl.Valid() || len(mount.sentinelOrds) == 0 {
 		return
 	}
 	viewport := mount.scrollEl.Bounds()
 	topThreshold := viewport.Y + 20
 	viewportBottom := viewport.Y + viewport.H
+	if landedAtBottom {
+		if sent := mount.sentinels[tab.ActiveHeading.Peek()]; sent != nil && sent.Valid() {
+			y := sent.Bounds().Y
+			if y >= viewport.Y && y < viewportBottom {
+				return
+			}
+		}
+	}
+
+	firstAfter := sort.Search(len(mount.sentinelOrds), func(i int) bool {
+		sent := mount.sentinels[mount.sentinelOrds[i]]
+		return sent != nil && sent.Valid() && sent.Bounds().Y > topThreshold
+	})
 	passedOrd, passedY := -1, float32(0)
-	visibleOrd, visibleY := -1, float32(0)
-	for ord, sent := range mount.sentinels {
-		if !sent.Valid() {
+	for i := firstAfter - 1; i >= 0; i-- {
+		ord := mount.sentinelOrds[i]
+		sent := mount.sentinels[ord]
+		if sent == nil || !sent.Valid() {
+			continue
+		}
+		passedOrd, passedY = ord, sent.Bounds().Y
+		break
+	}
+	visibleOrd := -1
+	for i := firstAfter; i < len(mount.sentinelOrds); i++ {
+		ord := mount.sentinelOrds[i]
+		sent := mount.sentinels[ord]
+		if sent == nil || !sent.Valid() {
 			continue
 		}
 		y := sent.Bounds().Y
-		// 到达文末时，目标标题可能仍在视口中间
-		if landedAtBottom && ord == tab.ActiveHeading.Peek() && y >= viewport.Y && y < viewportBottom {
-			return
-		}
-		if y <= topThreshold {
-			if passedOrd == -1 || y > passedY || (y == passedY && ord > passedOrd) {
-				passedOrd, passedY = ord, y
-			}
-			continue
-		}
 		if y < viewportBottom {
-			if visibleOrd == -1 || y < visibleY || (y == visibleY && ord < visibleOrd) {
-				visibleOrd, visibleY = ord, y
-			}
+			visibleOrd = ord
 		}
+		break
 	}
 	// 上一标题仍在视口内时保留高亮，离开后由首个可见标题接管
 	if passedOrd >= 0 && passedY >= viewport.Y {
@@ -663,6 +693,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 			codeBlockView(b, th, ctx.onChangeLang)
 		},
 		Block: func(d *parser.Document, i int) bool {
+			ctx.prepareDocument(d)
 			b := d.Block(i)
 			switch b.Kind {
 			case parser.Frontmatter:
@@ -670,7 +701,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 				return true
 			case parser.Heading:
 				if !shareSelection && ctx.registerHeadingSentinel != nil {
-					ctx.registerHeadingSentinel(mdxmd.HeadingOrdinal(d, i))
+					ctx.registerHeadingSentinel(ctx.headingOrdinal(i))
 				}
 				if mdxmd.HasRichInlineHTML(d, i) {
 					richInlineBlockView(d, i, ctx)
@@ -678,11 +709,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 				}
 				return false
 			case parser.List:
-				listCtx := *ctx
-				if listCtx.refDefs == "" {
-					listCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
-				}
-				listBlockView(d, i, mdxmd.ListDepth(d, i), &listCtx)
+				listBlockView(d, i, mdxmd.ListDepth(d, i), ctx)
 				return true
 			case parser.Paragraph:
 				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
@@ -699,19 +726,11 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 			case parser.HTMLBlock:
 				raw := d.Lines(i)
 				if det, ok := mdxmd.ParseDetailsBlock(raw); ok {
-					detCtx := *ctx
-					if detCtx.refDefs == "" {
-						detCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
-					}
-					detailsBlockView(det, mdxmd.SourceLineAt(d.Source(), b.Start), &detCtx)
+					detailsBlockView(det, ctx.sourceLineAt(b.Start), ctx)
 					return true
 				}
 				if tbl, ok := mdxmd.ParseHTMLTable(raw); ok {
-					tableCtx := *ctx
-					if tableCtx.refDefs == "" {
-						tableCtx.refDefs = mdxmd.ExtractLinkRefDefs(d.Source())
-					}
-					previewTableView(tbl, nil, &tableCtx)
+					previewTableView(tbl, nil, ctx)
 					return true
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
@@ -722,6 +741,48 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 			return false
 		},
 	}
+}
+
+// prepareDocument 为当前解析文档建立行与标题索引，并只从顶层文档提取引用定义
+func (ctx *previewRenderCtx) prepareDocument(d *parser.Document) {
+	src := d.Source()
+	if ctx.doc == d && ctx.docSource == src {
+		return
+	}
+	ctx.doc = d
+	ctx.docSource = src
+	ctx.lineIndex = mdxmd.NewSourceIndex(ctx.docSource)
+	ctx.headingOrdinals = mdxmd.HeadingOrdinals(d)
+	if !ctx.ownsSource || (ctx.sourcePrepared && ctx.refSource == ctx.docSource) {
+		return
+	}
+	ctx.refDefs = mdxmd.ExtractLinkRefDefs(ctx.docSource)
+	ctx.refSource = ctx.docSource
+	ctx.sourcePrepared = true
+}
+
+func (ctx *previewRenderCtx) sourceLineAt(off int) int {
+	if ctx.lineIndex == nil {
+		return 1
+	}
+	return ctx.lineIndex.LineAt(off)
+}
+
+func (ctx *previewRenderCtx) headingOrdinal(blockIdx int) int {
+	if blockIdx >= 0 && blockIdx < len(ctx.headingOrdinals) {
+		return ctx.headingOrdinals[blockIdx]
+	}
+	return 0
+}
+
+func (ctx *previewRenderCtx) nestedDocument() previewRenderCtx {
+	child := *ctx
+	child.ownsSource = false
+	child.doc = nil
+	child.docSource = ""
+	child.lineIndex = nil
+	child.headingOrdinals = nil
+	return child
 }
 
 func indexFootnoteNumbers(d *parser.Document) map[string]int {

@@ -28,10 +28,11 @@ type diskMeta struct {
 }
 
 type diskCache struct {
-	dir      string
-	maxBytes int64
-	mu       sync.Mutex
-	pruned   bool
+	dir          string
+	maxBytes     int64
+	mu           sync.Mutex
+	pruneRunning bool
+	pruneAgain   bool
 }
 
 func newDiskCache(dir string, maxBytes int64) *diskCache {
@@ -82,12 +83,14 @@ func (c *diskCache) put(url string, data []byte, meta diskMeta) {
 	}
 
 	c.mu.Lock()
-	shouldPrune := !c.pruned
-	c.pruned = true
-	c.mu.Unlock()
-	if shouldPrune {
-		go c.prune()
+	if c.pruneRunning {
+		c.pruneAgain = true
+		c.mu.Unlock()
+		return
 	}
+	c.pruneRunning = true
+	c.mu.Unlock()
+	go c.pruneLoop()
 }
 
 func (c *diskCache) remove(url string) {
@@ -97,6 +100,21 @@ func (c *diskCache) remove(url string) {
 	bodyPath, metaPath := c.paths(url)
 	_ = os.Remove(bodyPath)
 	_ = os.Remove(metaPath)
+}
+
+func (c *diskCache) pruneLoop() {
+	for {
+		c.prune()
+		c.mu.Lock()
+		if c.pruneAgain {
+			c.pruneAgain = false
+			c.mu.Unlock()
+			continue
+		}
+		c.pruneRunning = false
+		c.mu.Unlock()
+		return
+	}
 }
 
 func (c *diskCache) prune() {

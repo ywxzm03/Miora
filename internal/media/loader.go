@@ -152,9 +152,9 @@ func (l *Loader) Load(ctx context.Context, baseDir, rawURL string) (ui.ImageSour
 	kind, norm := Classify(rawURL)
 	switch kind {
 	case KindLocal:
-		return l.loadLocal(baseDir, norm)
+		return l.loadLocal(ctx, baseDir, norm)
 	case KindData:
-		return l.loadData(norm)
+		return l.loadData(ctx, norm)
 	case KindRemote:
 		return l.loadRemote(ctx, norm)
 	default:
@@ -162,7 +162,7 @@ func (l *Loader) Load(ctx context.Context, baseDir, rawURL string) (ui.ImageSour
 	}
 }
 
-func (l *Loader) loadLocal(baseDir, raw string) (ui.ImageSource, error) {
+func (l *Loader) loadLocal(ctx context.Context, baseDir, raw string) (ui.ImageSource, error) {
 	candidates := ResolveLocalPaths(baseDir, raw)
 	var (
 		chosen string
@@ -185,6 +185,16 @@ func (l *Loader) loadLocal(baseDir, raw string) (ui.ImageSource, error) {
 		return src, nil
 	}
 
+	select {
+	case l.sem <- struct{}{}:
+		defer func() { <-l.sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if src, ok := l.getMem(key, true, modNS, size); ok {
+		return src, nil
+	}
+
 	data, err := os.ReadFile(chosen)
 	if err != nil {
 		return nil, err
@@ -203,8 +213,17 @@ func (l *Loader) loadLocal(baseDir, raw string) (ui.ImageSource, error) {
 	return src, nil
 }
 
-func (l *Loader) loadData(raw string) (ui.ImageSource, error) {
+func (l *Loader) loadData(ctx context.Context, raw string) (ui.ImageSource, error) {
 	key := dataKey(raw)
+	if src, ok := l.getMem(key, false, 0, 0); ok {
+		return src, nil
+	}
+	select {
+	case l.sem <- struct{}{}:
+		defer func() { <-l.sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if src, ok := l.getMem(key, false, 0, 0); ok {
 		return src, nil
 	}
@@ -250,6 +269,13 @@ func (l *Loader) loadRemote(ctx context.Context, rawURL string) (ui.ImageSource,
 func (l *Loader) fetchRemote(ctx context.Context, rawURL, memKey string) (ui.ImageSource, error) {
 	hintExt := urlPathExt(rawURL)
 
+	select {
+	case l.sem <- struct{}{}:
+		defer func() { <-l.sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
 	// Try persistent disk cache first for instant offline/restart display.
 	if data, meta, ok := l.disk.get(rawURL); ok {
 		if src, memSize, err := Decode(data, meta.ContentType, hintExt, l.maxSide); err == nil {
@@ -257,13 +283,6 @@ func (l *Loader) fetchRemote(ctx context.Context, rawURL, memKey string) (ui.Ima
 			return src, nil
 		}
 		l.disk.remove(rawURL)
-	}
-
-	select {
-	case l.sem <- struct{}{}:
-		defer func() { <-l.sem }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)

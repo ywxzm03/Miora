@@ -69,27 +69,33 @@ func ExtractChildBlockMarkdown(d *parser.Document, blockIdx int) string {
 // (e.g. "[id]: https://example.com") outside fenced code blocks so child views
 // rendered for list items can resolve reference links defined elsewhere.
 func ExtractLinkRefDefs(src string) string {
-	lines := strings.Split(src, "\n")
 	var defs []string
 	var fenceChar byte
 	fenceLen := 0
 
-	for _, raw := range lines {
+	for start := 0; start < len(src); {
+		end := strings.IndexByte(src[start:], '\n')
+		if end < 0 {
+			end = len(src)
+		} else {
+			end += start
+		}
+		raw := src[start:end]
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimLeft(line, " \t")
 		if fenceLen > 0 {
 			if isClosingFenceLine(trimmed, fenceChar, fenceLen) {
 				fenceChar, fenceLen = 0, 0
 			}
-			continue
-		}
-		if ch, n, ok := openingFencePrefix(trimmed); ok {
+		} else if ch, n, ok := openingFencePrefix(trimmed); ok {
 			fenceChar, fenceLen = ch, n
-			continue
-		}
-		if looksLikeLinkRefDef(line) {
+		} else if looksLikeLinkRefDef(line) {
 			defs = append(defs, line)
 		}
+		if end == len(src) {
+			break
+		}
+		start = end + 1
 	}
 	return strings.Join(defs, "\n")
 }

@@ -205,7 +205,7 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 				raw := d.Lines(c)
 				if det, ok := mdxmd.ParseDetailsBlock(raw); ok {
 					childCtx := listChildRenderCtx(ctx, inQuote)
-					detailsBlockView(det, mdxmd.SourceLineAt(d.Source(), cb.Start), &childCtx)
+					detailsBlockView(det, ctx.sourceLineAt(cb.Start), &childCtx)
 					return
 				}
 				if tbl, ok := mdxmd.ParseHTMLTable(raw); ok {
@@ -220,7 +220,7 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 				renderListChildMarkdown(d, c, inQuote, ctx)
 			case parser.Heading:
 				if ctx.registerHeadingSentinel != nil {
-					ctx.registerHeadingSentinel(mdxmd.HeadingOrdinal(d, c))
+					ctx.registerHeadingSentinel(ctx.headingOrdinal(c))
 				}
 				if listInlineNeedsRichText(d, c) {
 					childCtx := listChildRenderCtx(ctx, inQuote)
@@ -248,7 +248,7 @@ func listChildRenderCtx(ctx *previewRenderCtx, inQuote bool) previewRenderCtx {
 	if inQuote {
 		childTheme.Text = ctx.th.QuoteText
 	}
-	childCtx := *ctx
+	childCtx := ctx.nestedDocument()
 	childCtx.th = &childTheme
 	return childCtx
 }
@@ -260,7 +260,7 @@ func renderListChildMarkdown(d *parser.Document, blockIdx int, inQuote bool, ctx
 	}
 
 	cb := d.Block(blockIdx)
-	baseLine := mdxmd.SourceLineAt(d.Source(), cb.Start)
+	baseLine := ctx.sourceLineAt(cb.Start)
 
 	childCtx := listChildRenderCtx(ctx, inQuote)
 	childCtx.onChangeLang = func(sourceLine int, newLang string) bool {

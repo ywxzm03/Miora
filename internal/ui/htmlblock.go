@@ -66,7 +66,7 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 				).Children(func() {
 					childSrc := mdxmd.NormalizePreviewMarkdown(body)
 					bodyBaseLine := blockStartLine + det.BodyLineOffset
-					childCtx := *ctx
+					childCtx := ctx.nestedDocument()
 					childCtx.onChangeLang = func(sourceLine int, newLang string) bool {
 						if sourceLine <= 0 {
 							return false
