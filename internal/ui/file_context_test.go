@@ -600,7 +600,10 @@ func TestDoubleClickFileAndFolderTriggersInlineRename(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" })
 	tt.Type("readme")
 	tt.Key(0, ui.KeyEnter)
-	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("readme.md") && !tt.HasText("intro.md") })
+	waitApp(t, tt, func() bool {
+		return a.RenamingPath.Peek() == "" && tt.HasText("readme.md") && !tt.HasText("intro.md") &&
+			a.ActiveTab() != nil && a.ActiveTab().Title == "readme.md"
+	})
 	if _, err := os.Stat(filepath.Join(dir, "readme.md")); err != nil {
 		t.Fatalf("expected readme.md on disk: %v", err)
 	}

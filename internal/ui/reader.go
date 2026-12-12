@@ -10,8 +10,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"mdx/internal/markdownview"
 
 	"mdx/internal/app"
 	mdxmd "mdx/internal/markdown"
@@ -43,10 +43,15 @@ type previewRenderCtx struct {
 
 // previewMount 保存单个标签在预览模式下的独立渲染上下文。
 type previewMount struct {
-	view         *markdown.ViewElement
-	sentinels    map[int]*ui.Element
-	sentinelOrds []int
-	scrollEl     ui.Element
+	view          *markdown.ViewElement
+	sentinels     map[int]*ui.Element
+	sentinelOrds  []int
+	scrollEl      ui.Element
+	virtual       bool
+	jumping       bool
+	jumpCancel    func()
+	pinnedHeading int
+	pinnedSeen    bool
 }
 
 const (
@@ -57,6 +62,7 @@ const (
 	previewHorizontalPadding       float32 = 36
 	readerNormalTextMaxWidth       float32 = 820
 	readerImmersiveTextMaxWidth    float32 = 900
+	previewVirtualizeAfterBytes            = 128 << 10
 )
 
 func readerImmersiveTopPaddingForHeight(windowHeight float32) float32 {
@@ -217,6 +223,7 @@ func bannerButton(label string, onClick func()) {
 // editorBindings 解绑编辑器内的 Cmd/Ctrl+Shift+Enter，让沉浸模式快捷键冒泡。
 var editorBindings = []editor.Binding{
 	{Mods: ui.Cmd | ui.Shift, Key: ui.KeyEnter, Command: editor.NoCommand},
+	{Mods: ui.Cmd, Key: ui.KeyY, Command: editor.Redo},
 }
 
 func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
@@ -432,16 +439,21 @@ func previewTabView(
 	readerWidth func() float32,
 	immersive *ui.Animated,
 ) {
-	c := ui.Current()
-	var scrollEl ui.Element
 	state := tab.PreviewScroll
-	pose, onScroll := readerElasticScroll(func() readerScrollMetrics {
-		return readerScrollMetrics{y: state.Y(), maxY: state.MaxY(), height: scrollEl.LayoutBounds().H}
-	}, func(y float32) {
-		state.ScrollTo(0, y)
-	})
+	virtual := len(mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Peek())) >= previewVirtualizeAfterBytes
 
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(lightPalette.EditorBg)).Children(func() {
+		if virtual {
+			previewMarkdownContent(a, tab, vb, readerWidth, immersive, state, ui.Element{}, true, s.Of())
+			return
+		}
+
+		var scrollEl ui.Element
+		pose, onScroll := readerElasticScroll(func() readerScrollMetrics {
+			return readerScrollMetrics{y: state.Y(), maxY: state.MaxY(), height: scrollEl.LayoutBounds().H}
+		}, func(y float32) {
+			state.ScrollTo(0, y)
+		})
 		ui.ScrollView().
 			Ref(&scrollEl).
 			TrackScroll(state).
@@ -451,152 +463,203 @@ func previewTabView(
 				s.Width(s.Fill),
 				s.Height(s.Fill),
 			).Children(func() {
-			ui.Box().Style(
-				s.Width(s.Fill),
-				s.Align(s.Center),
-				s.Padding(readerTopPadding, previewHorizontalPadding, readerBottomPadding, previewHorizontalPadding),
-				s.PaddingTop(func() float32 {
-					return readerTopPaddingFor(immersive.Get(), c.Size().Get().Height)
-				}),
-				pose,
-			).Children(func() {
-				ui.Box().Style(
-					s.Width(s.Fill),
-					s.MaxWidth(func() float32 {
-						return readerTextMaxWidth(readerWidth(), immersive.Get(), previewHorizontalPadding)
-					}),
-				).Children(func() {
-					ui.DynamicOn(tab.PreviewEpoch.Get, func(_ uint64) {
-						mount := &previewMount{
-							sentinels: make(map[int]*ui.Element),
-							scrollEl:  scrollEl,
-						}
+			previewMarkdownContent(a, tab, vb, readerWidth, immersive, state, scrollEl, false, pose)
+		})
+	})
+}
 
-						baseDir := filepath.Dir(tab.Path)
-						onLink := func(dest string) {
-							if encoded, ok := strings.CutPrefix(dest, "#"+mdxmd.PreviewFootnoteAnchorPrefix); ok {
-								if label, err := url.PathUnescape(encoded); err == nil {
-									dest = "#" + mdxmd.PreviewFootnoteAnchorPrefix + label
-								}
-							}
-							switch {
-							case strings.HasPrefix(dest, "#"):
-								if mount.view != nil {
-									mount.view.ScrollToAnchor(dest)
-								}
-							case ui.SafeToOpen(dest):
-								c.OpenURL(dest)
-							}
-						}
+func previewMarkdownContent(
+	a *app.App,
+	tab *app.Tab,
+	vb *viewBridge,
+	readerWidth func() float32,
+	immersive *ui.Animated,
+	state *ui.ScrollState,
+	viewportEl ui.Element,
+	virtual bool,
+	pose s.Attr,
+) {
+	c := ui.Current()
+	contentStyle := []s.Attr{
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Padding(readerTopPadding, previewHorizontalPadding, readerBottomPadding, previewHorizontalPadding),
+		s.PaddingTop(func() float32 {
+			return readerTopPaddingFor(immersive.Get(), c.Size().Get().Height)
+		}),
+	}
+	if virtual {
+		contentStyle = append(contentStyle, s.Height(s.Fill), s.MinHeight(0))
+	} else {
+		contentStyle = append(contentStyle, pose)
+	}
+	ui.Box().Style(contentStyle...).Children(func() {
+		textStyle := []s.Attr{
+			s.Width(s.Fill),
+			s.MaxWidth(func() float32 {
+				return readerTextMaxWidth(readerWidth(), immersive.Get(), previewHorizontalPadding)
+			}),
+		}
+		if virtual {
+			textStyle = append(textStyle, s.Height(s.Fill), s.MinHeight(0))
+		}
+		ui.Box().Style(textStyle...).Children(func() {
+			ui.DynamicOn(tab.PreviewEpoch.Get, func(_ uint64) {
+				mount := &previewMount{
+					sentinels:     make(map[int]*ui.Element),
+					scrollEl:      viewportEl,
+					virtual:       virtual,
+					pinnedHeading: -1,
+				}
 
-						th := markdownTheme()
-						anchorBlock := func(d *parser.Document, name string) int {
-							if label, ok := strings.CutPrefix(name, mdxmd.PreviewFootnoteAnchorPrefix); ok {
-								if idx, found := d.Footnote(label); found {
-									return idx
-								}
-								return -1
-							}
-							return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
+				baseDir := filepath.Dir(tab.Path)
+				onLink := func(dest string) {
+					if encoded, ok := strings.CutPrefix(dest, "#"+mdxmd.PreviewFootnoteAnchorPrefix); ok {
+						if label, err := url.PathUnescape(encoded); err == nil {
+							dest = "#" + mdxmd.PreviewFootnoteAnchorPrefix + label
 						}
-						onChangeLang := func(sourceLine int, newLang string) bool {
-							return a.SetCodeBlockLanguage(tab, sourceLine, newLang)
+					}
+					switch {
+					case strings.HasPrefix(dest, "#"):
+						if mount.view != nil {
+							mount.view.ScrollToAnchor(dest)
 						}
-						initialHeading := tab.ActiveHeading.Peek()
-						registerSentinel := func(ord int) {
-							el := new(ui.Element)
-							ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
-							mount.sentinels[ord] = el
-							if at, found := slices.BinarySearch(mount.sentinelOrds, ord); !found {
-								mount.sentinelOrds = slices.Insert(mount.sentinelOrds, at, ord)
-							}
-							if ord == initialHeading {
-								// 在首帧布局时定位，也适用于列表内的标题
-								initialHeading = -1
-								el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
-							}
-							ui.OnCleanup(func() {
-								if mount.sentinels[ord] == el {
-									delete(mount.sentinels, ord)
-									if at, found := slices.BinarySearch(mount.sentinelOrds, ord); found {
-										mount.sentinelOrds = slices.Delete(mount.sentinelOrds, at, at+1)
-									}
-								}
-							})
-						}
+					case ui.SafeToOpen(dest):
+						c.OpenURL(dest)
+					}
+				}
 
-						var activeDoc *parser.Document
-						var activeSource string
-						var noteNumbers map[string]int
-						footnoteNumber := func(label string) int {
-							if activeDoc == nil {
-								return 0
-							}
-							if noteNumbers == nil {
-								noteNumbers = indexFootnoteNumbers(activeDoc)
-							}
-							return noteNumbers[parser.NormalizeLabel(label)]
+				th := markdownTheme()
+				anchorBlock := func(d *parser.Document, name string) int {
+					if label, ok := strings.CutPrefix(name, mdxmd.PreviewFootnoteAnchorPrefix); ok {
+						if idx, found := d.Footnote(label); found {
+							return idx
 						}
-
-						ctx := &previewRenderCtx{
-							th:         th,
-							images:     vb.images,
-							math:       vb.math,
-							mermaid:    vb.mermaid,
-							baseDir:    baseDir,
-							ownsSource: true,
-							onLink:     onLink,
-							onFootnote: func(label string) {
-								if mount.view != nil {
-									mount.view.ScrollToAnchor(mdxmd.PreviewFootnoteAnchorPrefix + label)
-								}
-							},
-							footnoteNumber:          footnoteNumber,
-							onChangeLang:            onChangeLang,
-							registerHeadingSentinel: registerSentinel,
-							anchorBlock:             anchorBlock,
+						return -1
+					}
+					return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
+				}
+				onChangeLang := func(sourceLine int, newLang string) bool {
+					return a.SetCodeBlockLanguage(tab, sourceLine, newLang)
+				}
+				initialHeading := tab.ActiveHeading.Peek()
+				registerSentinel := func(ord int) {
+					el := new(ui.Element)
+					ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
+					mount.sentinels[ord] = el
+					if at, found := slices.BinarySearch(mount.sentinelOrds, ord); !found {
+						mount.sentinelOrds = slices.Insert(mount.sentinelOrds, at, ord)
+					}
+					if ord == initialHeading {
+						// 在首帧布局时定位，也适用于列表内的标题
+						initialHeading = -1
+						el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
+					}
+					ui.OnCleanup(func() {
+						if mount.sentinels[ord] == el {
+							delete(mount.sentinels, ord)
+							if at, found := slices.BinarySearch(mount.sentinelOrds, ord); found {
+								mount.sentinelOrds = slices.Delete(mount.sentinelOrds, at, at+1)
+							}
 						}
-						opts := buildPreviewMarkdownOptions(ctx, false)
-						baseBlock := opts.Block
-						opts.Block = func(d *parser.Document, i int) bool {
-							if activeDoc != d || activeSource != d.Source() {
-								activeDoc = d
-								activeSource = d.Source()
-								noteNumbers = nil
-							}
-							return baseBlock(d, i)
-						}
-
-						mount.view = markdown.View(func() string {
-							return mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Get())
-						}, opts)
-						mount.view.Style(s.LetterSpacing(markdownLetterSpacing))
-						vb.mounts[tab.ID] = mount
-						ui.OnCleanup(func() {
-							if vb.mounts[tab.ID] == mount {
-								delete(vb.mounts, tab.ID)
-							}
-						})
-
-						// 监听滚动位置与内容高度，同步当前大纲标题
-						type scrollSample struct {
-							y, maxY   float32
-							scrolling bool
-						}
-						ui.Watch(func() scrollSample {
-							return scrollSample{
-								y:         state.Y(),
-								maxY:      state.MaxY(),
-								scrolling: state.Scrolling(),
-							}
-						}, func(next, prev scrollSample) {
-							// 大纲点击触发的滚动经过其他标题时，保留已点选的标题
-							if next.scrolling {
-								return
-							}
-							updatePreviewActiveHeading(tab, mount, prev.scrolling && next.y == next.maxY)
-						})
 					})
+				}
+
+				var activeDoc *parser.Document
+				var activeSource string
+				var noteNumbers map[string]int
+				footnoteNumber := func(label string) int {
+					if activeDoc == nil {
+						return 0
+					}
+					if noteNumbers == nil {
+						noteNumbers = indexFootnoteNumbers(activeDoc)
+					}
+					return noteNumbers[parser.NormalizeLabel(label)]
+				}
+
+				ctx := &previewRenderCtx{
+					th:         th,
+					images:     vb.images,
+					math:       vb.math,
+					mermaid:    vb.mermaid,
+					baseDir:    baseDir,
+					ownsSource: true,
+					onLink:     onLink,
+					onFootnote: func(label string) {
+						if mount.view != nil {
+							mount.view.ScrollToAnchor(mdxmd.PreviewFootnoteAnchorPrefix + label)
+						}
+					},
+					footnoteNumber:          footnoteNumber,
+					onChangeLang:            onChangeLang,
+					registerHeadingSentinel: registerSentinel,
+					anchorBlock:             anchorBlock,
+				}
+				opts := buildPreviewMarkdownOptions(ctx, false)
+				baseBlock := opts.Block
+				opts.Block = func(d *parser.Document, i int) bool {
+					if activeDoc != d || activeSource != d.Source() {
+						activeDoc = d
+						activeSource = d.Source()
+						noteNumbers = nil
+					}
+					return baseBlock(d, i)
+				}
+
+				mount.view = markdown.View(func() string {
+					return mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Get())
+				}, opts)
+				mount.view.Style(s.LetterSpacing(markdownLetterSpacing))
+				if virtual {
+					mount.scrollEl = mount.view.Element
+					if initialHeading >= 0 {
+						mount.jumping = true
+						mount.pinnedHeading = initialHeading
+						mount.pinnedSeen = false
+						mount.jumpCancel = c.After(outlineScrollMotion.Duration, func() {
+							mount.jumping = false
+						})
+						c.After(0, func() {
+							if !mount.view.ScrollToAnchor(mdxmd.OutlineAnchor(initialHeading), outlineScrollMotion) {
+								mount.jumping = false
+							}
+						})
+					}
+					ui.Watch(mount.view.VisibleSeq().Get, func(_, _ int) {
+						if mount.jumping {
+							return
+						}
+						updatePreviewActiveHeading(tab, mount, false)
+					})
+				} else {
+					// 监听滚动位置与内容高度，同步当前大纲标题
+					type scrollSample struct {
+						y, maxY   float32
+						scrolling bool
+					}
+					ui.Watch(func() scrollSample {
+						return scrollSample{
+							y:         state.Y(),
+							maxY:      state.MaxY(),
+							scrolling: state.Scrolling(),
+						}
+					}, func(next, prev scrollSample) {
+						// 大纲点击触发的滚动经过其他标题时，保留已点选的标题
+						if next.scrolling {
+							return
+						}
+						updatePreviewActiveHeading(tab, mount, prev.scrolling && next.y == next.maxY)
+					})
+				}
+				vb.mounts[tab.ID] = mount
+				ui.OnCleanup(func() {
+					if mount.jumpCancel != nil {
+						mount.jumpCancel()
+					}
+					if vb.mounts[tab.ID] == mount {
+						delete(vb.mounts, tab.ID)
+					}
 				})
 			})
 		})
@@ -618,6 +681,20 @@ func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount, landedAtBotto
 		return
 	}
 	viewport := mount.scrollEl.Bounds()
+	if mount.virtual && mount.pinnedHeading >= 0 {
+		if sent := mount.sentinels[mount.pinnedHeading]; sent != nil && sent.Valid() {
+			mount.pinnedSeen = true
+			if y := sent.Bounds().Y; y >= viewport.Y && y < viewport.Y+viewport.H {
+				tab.ActiveHeading.Set(mount.pinnedHeading)
+				return
+			}
+		}
+		if mount.jumping || !mount.pinnedSeen {
+			return
+		}
+		mount.pinnedHeading = -1
+		mount.pinnedSeen = false
+	}
 	topThreshold := viewport.Y + 20
 	viewportBottom := viewport.Y + viewport.H
 	if landedAtBottom {
@@ -669,11 +746,17 @@ func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount, landedAtBotto
 func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *markdown.Options {
 	th := ctx.th
 	return &markdown.Options{
-		Theme:          th,
-		Extensions:     mdxmd.PreviewExtensions,
-		LoadImage:      ctx.images.MarkdownLoader(ctx.baseDir),
-		AnchorBlock:    ctx.anchorBlock,
-		ShareSelection: shareSelection,
+		Theme:               th,
+		Extensions:          mdxmd.PreviewExtensions,
+		VirtualizeAfter:     previewVirtualizeAfterBytes,
+		VirtualizeListItems: 200,
+		LoadImage:           ctx.images.MarkdownLoader(ctx.baseDir),
+		AnchorBlock:         ctx.anchorBlock,
+		ShareSelection:      shareSelection,
+		Item: func(d *parser.Document, list, item, ordinal int) bool {
+			listBlockItemView(d, list, item, ordinal, ctx)
+			return true
+		},
 		Math: func(tex string) {
 			displayMathView(ctx.math, th, tex)
 		},

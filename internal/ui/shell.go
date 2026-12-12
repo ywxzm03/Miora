@@ -57,7 +57,20 @@ func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
 			})
 			return
 		}
-		m.view.ScrollToAnchor(mdxmd.OutlineAnchor(ord))
+		if m.virtual {
+			m.jumping = true
+			m.pinnedHeading = ord
+			m.pinnedSeen = false
+			if m.jumpCancel != nil {
+				m.jumpCancel()
+			}
+			m.jumpCancel = ui.Current().After(outlineScrollMotion.Duration, func() {
+				m.jumping = false
+			})
+		}
+		if !m.view.ScrollToAnchor(mdxmd.OutlineAnchor(ord), outlineScrollMotion) {
+			m.jumping = false
+		}
 	}
 }
 

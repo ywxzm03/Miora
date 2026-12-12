@@ -8,7 +8,7 @@ import (
 	"github.com/caelyreth/untie/render"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"mdx/internal/markdownview"
 
 	"mdx/internal/media"
 )

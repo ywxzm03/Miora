@@ -63,6 +63,33 @@ func TestLongDocumentHistoryDoesNotCopyWholeText(t *testing.T) {
 	}
 }
 
+func TestClosingTabReleasesOutlineTimer(t *testing.T) {
+	h := newHarness(t, nil)
+	h.app.outlineDebounce = time.Hour
+	path := filepath.Join(t.TempDir(), "timer.md")
+	if err := os.WriteFile(path, []byte("# Title\n\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.app.OpenFile(path)
+	h.waitUntil("file opened", func() bool { return h.app.ActiveTab() != nil })
+	tab := h.app.ActiveTab()
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "x"})
+	h.app.SyncTabText(tab)
+	if !tab.Editor.Buffer.Undo() {
+		t.Fatal("edit should be undoable")
+	}
+	h.app.SyncTabText(tab)
+	if tab.outlineTimer == nil {
+		t.Fatal("editing should schedule an outline refresh")
+	}
+
+	h.app.RequestCloseTab(tab.ID)
+	h.waitUntil("tab closed", func() bool { return len(h.app.Tabs.Peek()) == 0 })
+	if tab.outlineTimer != nil {
+		t.Fatal("closing a tab should release its outline timer")
+	}
+}
+
 func TestOpensRecreatedPathAfterRename(t *testing.T) {
 	h := newHarness(t, nil)
 	dir := t.TempDir()

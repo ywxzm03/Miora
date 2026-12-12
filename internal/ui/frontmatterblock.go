@@ -5,8 +5,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/syntax"
+	"mdx/internal/markdownview"
 )
 
 func frontmatterBlockView(format, body string, th *markdown.Theme) {

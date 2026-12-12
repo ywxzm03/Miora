@@ -6,8 +6,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"mdx/internal/markdownview"
 
 	mdxmd "mdx/internal/markdown"
 )

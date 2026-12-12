@@ -317,6 +317,7 @@ func (a *App) removeTab(id string) {
 	removed := tabs[idx]
 	if removed.outlineTimer != nil {
 		removed.outlineTimer.Stop()
+		removed.outlineTimer = nil
 	}
 	a.unwatchTabDir(removed.Path)
 

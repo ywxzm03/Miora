@@ -7,8 +7,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"mdx/internal/markdownview"
 
 	mdxmd "mdx/internal/markdown"
 )
@@ -34,24 +34,68 @@ func listBlockView(d *parser.Document, listIdx, depth int, ctx *previewRenderCtx
 		itemGap = th.FontSize * th.ItemSpacing
 	}
 
+	renderItem := func(idx, itemIdx int) {
+		topPad := float32(0)
+		if idx > 0 {
+			topPad = itemGap
+		}
+		ui.Row().Role(ui.RoleListItem).Style(
+			s.Width(s.Fill),
+			s.Align(s.Start),
+			s.Padding(topPad, 0, 0, 0),
+		).Children(func() {
+			listItemContentView(d, listIdx, itemIdx, idx, depth, inQuote, ctx, gutterW)
+		})
+	}
+
 	ui.Column().Role(ui.RoleList).Style(s.Width(s.Fill)).Children(func() {
 		for idx, itemIdx := range itemIndices {
-			topPad := float32(0)
-			if idx > 0 {
-				topPad = itemGap
-			}
-			ib := d.Block(itemIdx)
-			ui.Row().Role(ui.RoleListItem).Style(
-				s.Width(s.Fill),
-				s.Align(s.Start),
-				s.Padding(topPad, 0, 0, 0),
-			).Children(func() {
-				listItemMarkerView(th, b.Ordered, b.Number+idx, b.Marker, depth, gutterW, ib.Task)
-				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-					listItemBodyView(d, itemIdx, depth, b.Tight, inQuote, ctx)
-				})
-			})
+			renderItem(idx, itemIdx)
 		}
+	})
+}
+
+func listBlockItemView(d *parser.Document, listIdx, itemIdx, ordinal int, ctx *previewRenderCtx) {
+	b := d.Block(listIdx)
+	th := ctx.th
+	count := 0
+	for k := listIdx + 1; k < b.Next; k = d.Block(k).Next {
+		count++
+	}
+	lastNum := b.Number + max(0, count-1)
+	gutterW := th.FontSize * th.ListIndent
+	if b.Ordered {
+		gutterW = orderedListGutterWidth(ui.Current(), th, lastNum, b.Marker)
+	}
+	topPad := float32(0)
+	if ordinal > 0 {
+		topPad = th.FontSize * listLooseSpacing
+		if b.Tight {
+			topPad = th.FontSize * th.ItemSpacing
+		}
+	}
+	ui.Row().Role(ui.RoleListItem).Style(
+		s.Width(s.Fill),
+		s.Align(s.Start),
+		s.Padding(topPad, 0, 0, 0),
+	).Children(func() {
+		listItemContentView(d, listIdx, itemIdx, ordinal, mdxmd.ListDepth(d, listIdx), mdxmd.InsidePlainQuote(d, listIdx), ctx, gutterW)
+	})
+}
+
+func listItemContentView(
+	d *parser.Document,
+	listIdx, itemIdx, ordinal, depth int,
+	inQuote bool,
+	ctx *previewRenderCtx,
+	gutterW float32,
+) {
+	b := d.Block(listIdx)
+	th := ctx.th
+	ib := d.Block(itemIdx)
+	listItemMarkerView(th, b.Ordered, b.Number+ordinal, b.Marker, depth, gutterW, ib.Task)
+	ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+		listItemBodyView(d, itemIdx, depth, b.Tight, inQuote, ctx)
 	})
 }
 
