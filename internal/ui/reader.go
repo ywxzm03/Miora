@@ -40,7 +40,42 @@ type previewMount struct {
 	scrollEl  ui.Element
 }
 
-func readerPaneView(a *app.App, vb *viewBridge) {
+const (
+	readerTopPadding               float32 = 16
+	readerImmersiveTopPaddingRatio float32 = 0.08
+	readerTopFadeOverlap           float32 = 32
+	editorHorizontalPadding        float32 = 28
+	previewHorizontalPadding       float32 = 36
+	readerNormalTextMaxWidth       float32 = 820
+	readerImmersiveTextMaxWidth    float32 = 900
+)
+
+func readerImmersiveTopPaddingForHeight(windowHeight float32) float32 {
+	return windowHeight * readerImmersiveTopPaddingRatio
+}
+
+func readerTopPaddingFor(immersive, windowHeight float32) float32 {
+	immersiveTop := readerImmersiveTopPaddingForHeight(windowHeight)
+	return readerTopPadding + (immersiveTop-readerTopPadding)*immersive
+}
+
+func readerTopFadeHeightFor(immersive, windowHeight float32) float32 {
+	return readerTopPaddingFor(immersive, windowHeight) + readerTopFadeOverlap
+}
+
+func readerTopFadeOpacity(immersive, windowHeight, scrollY float32) float32 {
+	fadeHeight := readerTopFadeHeightFor(immersive, windowHeight)
+	scrollPastTop := max(0, scrollY-readerTopPaddingFor(immersive, windowHeight))
+	return immersive * min(1, scrollPastTop/fadeHeight)
+}
+
+func readerTextMaxWidth(readerWidth, immersive, horizontalPadding float32) float32 {
+	capWidth := readerNormalTextMaxWidth +
+		(readerImmersiveTextMaxWidth-readerNormalTextMaxWidth)*immersive
+	return min(max(0, readerWidth-2*horizontalPadding), capWidth)
+}
+
+func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, immersive *ui.Animated) {
 	ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.DynamicOn(a.ActiveTabID.Get, func(tabID string) {
 			tab := a.TabByID(tabID)
@@ -54,18 +89,48 @@ func readerPaneView(a *app.App, vb *viewBridge) {
 				a.SyncTabText(tab)
 			})
 
+			editScroll := ui.NewSignal(float32(tab.Editor.ScrollY()))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				conflictBannerView(a, tab)
 				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 					ui.Show(func() bool { return a.ViewMode.Get() == app.ModePreview }, func() {
-						previewTabView(a, tab, vb)
+						previewTabView(a, tab, vb, readerWidth, immersive)
 					}, func() {
-						editTabView(a, tab, vb)
+						editTabView(a, tab, vb, readerWidth, immersive, editScroll)
+					})
+					readerTopEdgeFade(immersive, func() float32 {
+						if a.ViewMode.Get() == app.ModePreview {
+							return tab.PreviewScroll.Y()
+						}
+						return editScroll.Get()
 					})
 					readerBottomEdge()
 				})
 			})
 		})
+	})
+}
+
+// readerTopEdgeFade 在正文离开文档顶部后，将靠近窗口顶部的文字渐隐到背景
+func readerTopEdgeFade(immersive *ui.Animated, scrollY func() float32) {
+	c := ui.Current()
+	fadeHeight := func() float32 {
+		return readerTopFadeHeightFor(immersive.Get(), c.Size().Get().Height)
+	}
+	opacity := func() float32 {
+		return readerTopFadeOpacity(immersive.Get(), c.Size().Get().Height, scrollY())
+	}
+	ui.Show(func() bool {
+		return opacity() > 0 && !c.Preferences().ReduceTransparency
+	}, func() {
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(fadeHeight),
+			s.ZIndex(1),
+			s.Opacity(opacity),
+			ui.GradientFill(ui.LinearGradient{
+				From: lightPalette.EditorBg, To: lightPalette.EditorBg.Alpha(0), Angle: 180,
+			}),
+		).IgnoreInput(true)
 	})
 }
 
@@ -152,7 +217,27 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.Bindings = editorBindings
 }
 
-func editTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
+// editorInputMayMoveViewport 覆盖会改变编辑器滚动位置或触发自动显露光标的输入
+func editorInputMayMoveViewport(kind editor.InputKind) bool {
+	switch kind {
+	case editor.InputKeyDown,
+		editor.InputText,
+		editor.InputCommand,
+		editor.InputPointerDown,
+		editor.InputScroll:
+		return true
+	}
+	return false
+}
+
+func editTabView(
+	a *app.App,
+	tab *app.Tab,
+	vb *viewBridge,
+	readerWidth func() float32,
+	immersive *ui.Animated,
+	editScroll *ui.Signal[float32],
+) {
 	c := ui.Current()
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
 
@@ -162,6 +247,19 @@ func editTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 		urlCtrl.attach()
 		ui.OnCleanup(urlCtrl.detach)
 	}
+	baseInput := tab.Editor.OnInput
+	tab.Editor.OnInput = func(ev editor.InputEvent) bool {
+		handled := baseInput != nil && baseInput(ev)
+		if editorInputMayMoveViewport(ev.Kind) {
+			c.Post(func() {
+				editScroll.Set(float32(tab.Editor.ScrollY()))
+			})
+		}
+		return handled
+	}
+	ui.OnCleanup(func() {
+		tab.Editor.OnInput = baseInput
+	})
 
 	var edEl ui.Element
 	viewport := ui.Box().Style(
@@ -176,6 +274,7 @@ func editTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 	}
 	scrollTo := func(y float32) {
 		tab.Editor.SetScrollY(float64(y))
+		editScroll.Set(y)
 		edEl.Relayout()
 	}
 	pose, onScroll := readerElasticScroll(read, scrollTo)
@@ -202,9 +301,18 @@ func editTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 	}).Children(func() {
 		wrap := ui.Box().Style(
 			s.Width(s.Fill),
-			s.MaxWidth(860),
+			s.MaxWidth(func() float32 {
+				return min(
+					readerWidth(),
+					readerTextMaxWidth(readerWidth(), immersive.Get(), editorHorizontalPadding)+
+						2*editorHorizontalPadding,
+				)
+			}),
 			s.Height(s.Fill),
-			s.Padding(16, 28, 0, 28),
+			s.Padding(readerTopPadding, editorHorizontalPadding, 0, editorHorizontalPadding),
+			s.PaddingTop(func() float32 {
+				return readerTopPaddingFor(immersive.Get(), c.Size().Get().Height)
+			}),
 			pose,
 		)
 		if urlCtrl != nil {
@@ -228,7 +336,14 @@ func editTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 	})
 }
 
-func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
+func previewTabView(
+	a *app.App,
+	tab *app.Tab,
+	vb *viewBridge,
+	readerWidth func() float32,
+	immersive *ui.Animated,
+) {
+	c := ui.Current()
 	var scrollEl ui.Element
 	state := tab.PreviewScroll
 	pose, onScroll := readerElasticScroll(func() readerScrollMetrics {
@@ -237,139 +352,147 @@ func previewTabView(a *app.App, tab *app.Tab, vb *viewBridge) {
 		state.ScrollTo(0, y)
 	})
 
-	ui.ScrollView().
-		Ref(&scrollEl).
-		TrackScroll(state).
-		ScrollbarAxes(true, false).
-		OnScroll(onScroll).
-		Style(
-			s.Width(s.Fill),
-			s.Height(s.Fill),
-			s.Background(lightPalette.EditorBg),
-		).Children(func() {
-		ui.Box().Style(
-			s.Width(s.Fill),
-			s.Align(s.Center),
-			s.Padding(16, 36, previewBottomPadding, 36),
-			pose,
-		).Children(func() {
-			ui.Box().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {
-				ui.DynamicOn(tab.PreviewEpoch.Get, func(_ uint64) {
-					mount := &previewMount{
-						sentinels: make(map[int]*ui.Element),
-						scrollEl:  scrollEl,
-					}
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(lightPalette.EditorBg)).Children(func() {
+		ui.ScrollView().
+			Ref(&scrollEl).
+			TrackScroll(state).
+			ScrollbarAxes(true, false).
+			OnScroll(onScroll).
+			Style(
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+			).Children(func() {
+			ui.Box().Style(
+				s.Width(s.Fill),
+				s.Align(s.Center),
+				s.Padding(readerTopPadding, previewHorizontalPadding, previewBottomPadding, previewHorizontalPadding),
+				s.PaddingTop(func() float32 {
+					return readerTopPaddingFor(immersive.Get(), c.Size().Get().Height)
+				}),
+				pose,
+			).Children(func() {
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.MaxWidth(func() float32 {
+						return readerTextMaxWidth(readerWidth(), immersive.Get(), previewHorizontalPadding)
+					}),
+				).Children(func() {
+					ui.DynamicOn(tab.PreviewEpoch.Get, func(_ uint64) {
+						mount := &previewMount{
+							sentinels: make(map[int]*ui.Element),
+							scrollEl:  scrollEl,
+						}
 
-					c := ui.Current()
-					baseDir := filepath.Dir(tab.Path)
-					onLink := func(dest string) {
-						if encoded, ok := strings.CutPrefix(dest, "#"+mdxmd.PreviewFootnoteAnchorPrefix); ok {
-							if label, err := url.PathUnescape(encoded); err == nil {
-								dest = "#" + mdxmd.PreviewFootnoteAnchorPrefix + label
+						baseDir := filepath.Dir(tab.Path)
+						onLink := func(dest string) {
+							if encoded, ok := strings.CutPrefix(dest, "#"+mdxmd.PreviewFootnoteAnchorPrefix); ok {
+								if label, err := url.PathUnescape(encoded); err == nil {
+									dest = "#" + mdxmd.PreviewFootnoteAnchorPrefix + label
+								}
+							}
+							switch {
+							case strings.HasPrefix(dest, "#"):
+								if mount.view != nil {
+									mount.view.ScrollToAnchor(dest)
+								}
+							case ui.SafeToOpen(dest):
+								c.OpenURL(dest)
 							}
 						}
-						switch {
-						case strings.HasPrefix(dest, "#"):
-							if mount.view != nil {
-								mount.view.ScrollToAnchor(dest)
-							}
-						case ui.SafeToOpen(dest):
-							c.OpenURL(dest)
-						}
-					}
 
-					th := markdownTheme()
-					anchorBlock := func(d *parser.Document, name string) int {
-						if label, ok := strings.CutPrefix(name, mdxmd.PreviewFootnoteAnchorPrefix); ok {
-							if idx, found := d.Footnote(label); found {
-								return idx
+						th := markdownTheme()
+						anchorBlock := func(d *parser.Document, name string) int {
+							if label, ok := strings.CutPrefix(name, mdxmd.PreviewFootnoteAnchorPrefix); ok {
+								if idx, found := d.Footnote(label); found {
+									return idx
+								}
+								return -1
 							}
-							return -1
+							return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
 						}
-						return mdxmd.ResolveAnchorBlock(d, tab.Outline.Peek(), name)
-					}
-					onChangeLang := func(sourceLine int, newLang string) bool {
-						return a.SetCodeBlockLanguage(tab, sourceLine, newLang)
-					}
-					registerSentinel := func(ord int) {
-						el := new(ui.Element)
-						ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
-						mount.sentinels[ord] = el
+						onChangeLang := func(sourceLine int, newLang string) bool {
+							return a.SetCodeBlockLanguage(tab, sourceLine, newLang)
+						}
+						registerSentinel := func(ord int) {
+							el := new(ui.Element)
+							ui.Box().Ref(el).Role(ui.RoleNone).Style(s.Height(0))
+							mount.sentinels[ord] = el
+							ui.OnCleanup(func() {
+								if mount.sentinels[ord] == el {
+									delete(mount.sentinels, ord)
+								}
+							})
+						}
+
+						var activeDoc *parser.Document
+						var activeSource string
+						var noteNumbers map[string]int
+						footnoteNumber := func(label string) int {
+							if activeDoc == nil {
+								return 0
+							}
+							if noteNumbers == nil {
+								noteNumbers = indexFootnoteNumbers(activeDoc)
+							}
+							return noteNumbers[parser.NormalizeLabel(label)]
+						}
+
+						ctx := &previewRenderCtx{
+							th:      th,
+							images:  vb.images,
+							math:    vb.math,
+							mermaid: vb.mermaid,
+							baseDir: baseDir,
+							onLink:  onLink,
+							onFootnote: func(label string) {
+								if mount.view != nil {
+									mount.view.ScrollToAnchor(mdxmd.PreviewFootnoteAnchorPrefix + label)
+								}
+							},
+							footnoteNumber:          footnoteNumber,
+							onChangeLang:            onChangeLang,
+							registerHeadingSentinel: registerSentinel,
+							anchorBlock:             anchorBlock,
+						}
+						opts := buildPreviewMarkdownOptions(ctx, false)
+						baseBlock := opts.Block
+						opts.Block = func(d *parser.Document, i int) bool {
+							if activeDoc != d || activeSource != d.Source() {
+								activeDoc = d
+								activeSource = d.Source()
+								noteNumbers = nil
+							}
+							return baseBlock(d, i)
+						}
+
+						mount.view = markdown.View(func() string {
+							return mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Get())
+						}, opts)
+						mount.view.Style(s.LetterSpacing(markdownLetterSpacing))
+						vb.mounts[tab.ID] = mount
 						ui.OnCleanup(func() {
-							if mount.sentinels[ord] == el {
-								delete(mount.sentinels, ord)
+							if vb.mounts[tab.ID] == mount {
+								delete(vb.mounts, tab.ID)
 							}
 						})
-					}
 
-					var activeDoc *parser.Document
-					var activeSource string
-					var noteNumbers map[string]int
-					footnoteNumber := func(label string) int {
-						if activeDoc == nil {
-							return 0
+						if ord := tab.ActiveHeading.Peek(); ord >= 0 {
+							mount.view.ScrollToAnchor(mdxmd.OutlineAnchor(ord))
 						}
-						if noteNumbers == nil {
-							noteNumbers = indexFootnoteNumbers(activeDoc)
-						}
-						return noteNumbers[parser.NormalizeLabel(label)]
-					}
 
-					ctx := &previewRenderCtx{
-						th:      th,
-						images:  vb.images,
-						math:    vb.math,
-						mermaid: vb.mermaid,
-						baseDir: baseDir,
-						onLink:  onLink,
-						onFootnote: func(label string) {
-							if mount.view != nil {
-								mount.view.ScrollToAnchor(mdxmd.PreviewFootnoteAnchorPrefix + label)
+						// Watch committed scroll offset & content height changes to sync active outline heading.
+						type scrollSample struct {
+							y    float32
+							maxY float32
+						}
+						ui.Watch(func() scrollSample {
+							return scrollSample{
+								y:    tab.PreviewScroll.Y(),
+								maxY: tab.PreviewScroll.MaxY(),
 							}
-						},
-						footnoteNumber:          footnoteNumber,
-						onChangeLang:            onChangeLang,
-						registerHeadingSentinel: registerSentinel,
-						anchorBlock:             anchorBlock,
-					}
-					opts := buildPreviewMarkdownOptions(ctx, false)
-					baseBlock := opts.Block
-					opts.Block = func(d *parser.Document, i int) bool {
-						if activeDoc != d || activeSource != d.Source() {
-							activeDoc = d
-							activeSource = d.Source()
-							noteNumbers = nil
-						}
-						return baseBlock(d, i)
-					}
-
-					mount.view = markdown.View(func() string {
-						return mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Get())
-					}, opts)
-					mount.view.Style(s.LetterSpacing(markdownLetterSpacing))
-					vb.mounts[tab.ID] = mount
-					ui.OnCleanup(func() {
-						if vb.mounts[tab.ID] == mount {
-							delete(vb.mounts, tab.ID)
-						}
-					})
-
-					if ord := tab.ActiveHeading.Peek(); ord >= 0 {
-						mount.view.ScrollToAnchor(mdxmd.OutlineAnchor(ord))
-					}
-
-					// Watch committed scroll offset & content height changes to sync active outline heading.
-					type scrollSample struct {
-						y    float32
-						maxY float32
-					}
-					ui.Watch(func() scrollSample {
-						return scrollSample{
-							y:    tab.PreviewScroll.Y(),
-							maxY: tab.PreviewScroll.MaxY(),
-						}
-					}, func(_, _ scrollSample) {
-						updatePreviewActiveHeading(tab, mount)
+						}, func(_, _ scrollSample) {
+							updatePreviewActiveHeading(tab, mount)
+						})
 					})
 				})
 			})

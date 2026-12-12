@@ -242,6 +242,12 @@ func topBarHeight(bar ui.TitleBar) float32 {
 	return max(lightPalette.TopBarMinHeight, bar.Height, bar.Bottom)
 }
 
+const readerHeaderMinHeight float32 = 32
+
+func readerHeaderHeight(bar ui.TitleBar) float32 {
+	return max(readerHeaderMinHeight, bar.Height, bar.Bottom)
+}
+
 const iconButtonSize = 28
 
 func iconButtonStyle() s.Attr {

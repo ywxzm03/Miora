@@ -540,6 +540,14 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 	if _, ok := tt.Find("切换沉浸模式"); !ok {
 		t.Fatal("exit icon should appear without moving the pointer after entry")
 	}
+	if !tt.DragRegionAt(ui.Point{X: 540, Y: 16}) {
+		t.Fatal("immersive mode should keep a draggable window region at the top")
+	}
+	drags := tt.WindowDrags()
+	tt.ClickAt(ui.Point{X: 540, Y: 16})
+	if tt.WindowDrags() != drags+1 {
+		t.Fatalf("immersive drag region moved the window %d times, want %d", tt.WindowDrags(), drags+1)
+	}
 	tt.Advance(workspaceMotion.Duration)
 	if tt.HasText("文件") || tt.HasText("大纲") {
 		t.Fatalf("sidebar should be hidden in immersive mode: %q", tt.Texts())

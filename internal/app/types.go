@@ -84,11 +84,12 @@ type PostFunc func(fn func())
 
 // Config configures a new App instance.
 type Config struct {
-	Dialogs         DialogService
-	Watcher         WatchService
-	Recent          RecentStore
-	Post            PostFunc
-	OutlineDebounce time.Duration
+	Dialogs                DialogService
+	Watcher                WatchService
+	Recent                 RecentStore
+	Post                   PostFunc
+	OutlineDebounce        time.Duration
+	SetWindowButtonsHidden func(bool)
 }
 
 // Tab 表示一个已打开的 Markdown 文档标签，Editor.Buffer 为正文唯一事实源。

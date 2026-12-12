@@ -9,14 +9,14 @@ import (
 	"mdx/internal/app"
 )
 
-func rightHeaderView(a *app.App, sidebarReveal *ui.Animated, sidebarWidth func() float32, controlsHovered func() bool) {
+func rightHeaderView(
+	a *app.App,
+	sidebarReveal *ui.Animated,
+	sidebarWidth func() float32,
+	controlsHovered func() bool,
+	immersive *ui.Animated,
+) {
 	bar := ui.Current().TitleBar()
-	immersive := ui.AnimateTo(func() float32 {
-		if a.ImmersiveMode.Get() {
-			return 1
-		}
-		return 0
-	}, workspaceMotion)
 
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 		b := bar.Get()
@@ -25,11 +25,10 @@ func rightHeaderView(a *app.App, sidebarReveal *ui.Animated, sidebarWidth func()
 			leftPad = max(leftPad, b.Left+14-sidebarWidth())
 		}
 		rightPad := max(b.Right, 8) + 8
-		normalHeight := topBarHeight(b)
-		compactHeight := max(36, b.Height, b.Bottom)
+		normalHeight := readerHeaderHeight(b)
 		return s.Of(
 			s.Width(s.Fill),
-			s.Height(normalHeight-(normalHeight-compactHeight)*immersive.Get()),
+			s.Height(normalHeight*(1-immersive.Get())),
 			s.Padding(0, rightPad, 0, leftPad),
 			s.Align(s.Center),
 			s.NoShrink(true),
@@ -40,17 +39,42 @@ func rightHeaderView(a *app.App, sidebarReveal *ui.Animated, sidebarWidth func()
 		ui.Show(func() bool { return !a.ImmersiveMode.Get() }, func() {
 			rightHeaderControls(a, controlsHovered)
 		})
-		ui.Show(func() bool { return a.ImmersiveMode.Get() && controlsHovered() }, func() {
-			ui.Row().Style(
-				s.Position(s.Absolute),
-				s.Right(func() float32 { return max(bar.Get().Right, 8) + 8 }),
-				s.Top(0),
-				s.Bottom(0),
-				s.Align(s.Center),
-			).Children(func() {
-				immersiveToggleButton(a, true)
-			})
+	})
+}
+
+func immersiveExitControl(a *app.App, controlsHovered func() bool) {
+	bar := ui.Current().TitleBar()
+	ui.Show(func() bool { return a.ImmersiveMode.Get() && controlsHovered() }, func() {
+		ui.Row().Style(
+			s.Position(s.Absolute),
+			s.Right(func() float32 { return max(bar.Get().Right, 8) + 8 }),
+			s.Top(0),
+			s.Height(func() float32 { return topBarHeight(bar.Get()) }),
+			s.Align(s.Center),
+			s.ZIndex(2),
+		).Children(func() {
+			immersiveToggleButton(a, true)
 		})
+	})
+}
+
+// immersiveDragRegion 在沉浸模式隐藏标题栏后保留窗口顶部的拖拽区域
+func immersiveDragRegion(pointerInReader *ui.Signal[bool], pointer *ui.Signal[ui.Point]) {
+	bar := ui.Current().TitleBar()
+	var handle ui.Element
+	handle = ui.Box().DragWindow().Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.Right(func() float32 {
+			return max(bar.Get().Right, 8) + 8 + iconButtonSize + 8
+		}),
+		s.Top(0),
+		s.Height(readerHeaderMinHeight),
+		s.ZIndex(1),
+	).OnPointerMove(func(x, y float32) {
+		pointerInReader.Set(true)
+		wx, wy := handle.LocalToWindow(x, y)
+		pointer.Set(ui.Point{X: wx, Y: wy})
 	})
 }
 

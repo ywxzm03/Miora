@@ -321,7 +321,7 @@ func (a *App) removeTab(id string) {
 		if len(next) == 0 {
 			a.ActiveTabID.Set("")
 			a.SidebarOpen.Set(true)
-			a.ImmersiveMode.Set(false)
+			a.setImmersiveMode(false)
 		} else if idx < len(next) {
 			a.SelectTab(next[idx].ID)
 		} else {

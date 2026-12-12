@@ -111,6 +111,12 @@ func workspaceView(a *app.App, vb *viewBridge) {
 		}
 		return 0
 	}, workspaceMotion)
+	immersive := ui.AnimateTo(func() float32 {
+		if a.ImmersiveMode.Get() {
+			return 1
+		}
+		return 0
+	}, workspaceMotion)
 
 	window := ui.Current().Size()
 	titleBar := ui.Current().TitleBar()
@@ -125,6 +131,7 @@ func workspaceView(a *app.App, vb *viewBridge) {
 		return max(limits.FirstMin, min(a.SidebarWidth.Get(), limits.FirstMax, window.Get().Width-limits.SecondMin))
 	}
 	visibleWidth := func() float32 { return sidebarWidth() * reveal.Get() }
+	readerWidth := func() float32 { return max(0, window.Get().Width-visibleWidth()) }
 
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Box().Style(s.Width(visibleWidth), s.Height(s.Fill), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
@@ -139,8 +146,12 @@ func workspaceView(a *app.App, vb *viewBridge) {
 			wx, wy := reader.LocalToWindow(x, y)
 			pointer.Set(ui.Point{X: wx, Y: wy})
 		}).Children(func() {
-			rightHeaderView(a, reveal, visibleWidth, controlsHovered)
-			readerPaneView(a, vb)
+			rightHeaderView(a, reveal, visibleWidth, controlsHovered, immersive)
+			ui.Show(a.ImmersiveMode.Get, func() {
+				immersiveDragRegion(pointerInReader, pointer)
+			})
+			readerPaneView(a, vb, readerWidth, immersive)
+			immersiveExitControl(a, controlsHovered)
 		})
 
 		// The native divider handles resizing when open. Keeping both panes outside

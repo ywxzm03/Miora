@@ -38,19 +38,20 @@ type App struct {
 	StatusMessage *ui.Signal[string]
 	StatusSeq     *ui.Signal[uint64]
 
-	workspace       *workspace.Index
-	dialogs         DialogService
-	watcher         WatchService
-	recent          RecentStore
-	dirWatches      map[string]WatchHandle
-	dirWatchRef     map[string]int
-	saveFunc        func(path string, content []byte) (fileio.FileStamp, error)
-	postMu          sync.RWMutex
-	postFn          PostFunc
-	outlineDebounce time.Duration
-	closing         bool
-	ctx             context.Context
-	cancel          context.CancelFunc
+	workspace              *workspace.Index
+	dialogs                DialogService
+	watcher                WatchService
+	recent                 RecentStore
+	dirWatches             map[string]WatchHandle
+	dirWatchRef            map[string]int
+	saveFunc               func(path string, content []byte) (fileio.FileStamp, error)
+	postMu                 sync.RWMutex
+	postFn                 PostFunc
+	setWindowButtonsHidden func(bool)
+	outlineDebounce        time.Duration
+	closing                bool
+	ctx                    context.Context
+	cancel                 context.CancelFunc
 }
 
 // New constructs an App controller with initial reactive signals.
@@ -69,32 +70,33 @@ func New(cfg Config) *App {
 		}
 	}
 	return &App{
-		Tabs:            ui.NewSignalFunc([]*Tab(nil), nil),
-		ActiveTabID:     ui.NewSignal(""),
-		ViewMode:        ui.NewSignal(ModeEdit),
-		ImmersiveMode:   ui.NewSignal(false),
-		SidebarMode:     ui.NewSignal(SidebarFiles),
-		SidebarOpen:     ui.NewSignal(true),
-		SidebarWidth:    ui.NewSignal[float32](260),
-		SearchOpen:      ui.NewSignal(false),
-		SearchQuery:     ui.NewSignal(""),
-		WorkspaceRoot:   ui.NewSignal(""),
-		FileRows:        ui.NewSignalFunc([]workspace.FileTreeRow(nil), nil),
-		RenamingPath:    ui.NewSignal(""),
-		RecentDirs:      ui.NewSignalFunc(initialRecent, nil),
-		ScanTruncated:   ui.NewSignal(false),
-		StatusMessage:   ui.NewSignal(""),
-		StatusSeq:       ui.NewSignal[uint64](0),
-		workspace:       workspace.NewIndex(),
-		dialogs:         cfg.Dialogs,
-		watcher:         cfg.Watcher,
-		recent:          cfg.Recent,
-		dirWatches:      make(map[string]WatchHandle),
-		dirWatchRef:     make(map[string]int),
-		postFn:          cfg.Post,
-		outlineDebounce: debounce,
-		ctx:             ctx,
-		cancel:          cancel,
+		Tabs:                   ui.NewSignalFunc([]*Tab(nil), nil),
+		ActiveTabID:            ui.NewSignal(""),
+		ViewMode:               ui.NewSignal(ModeEdit),
+		ImmersiveMode:          ui.NewSignal(false),
+		SidebarMode:            ui.NewSignal(SidebarFiles),
+		SidebarOpen:            ui.NewSignal(true),
+		SidebarWidth:           ui.NewSignal[float32](260),
+		SearchOpen:             ui.NewSignal(false),
+		SearchQuery:            ui.NewSignal(""),
+		WorkspaceRoot:          ui.NewSignal(""),
+		FileRows:               ui.NewSignalFunc([]workspace.FileTreeRow(nil), nil),
+		RenamingPath:           ui.NewSignal(""),
+		RecentDirs:             ui.NewSignalFunc(initialRecent, nil),
+		ScanTruncated:          ui.NewSignal(false),
+		StatusMessage:          ui.NewSignal(""),
+		StatusSeq:              ui.NewSignal[uint64](0),
+		workspace:              workspace.NewIndex(),
+		dialogs:                cfg.Dialogs,
+		watcher:                cfg.Watcher,
+		recent:                 cfg.Recent,
+		dirWatches:             make(map[string]WatchHandle),
+		dirWatchRef:            make(map[string]int),
+		postFn:                 cfg.Post,
+		setWindowButtonsHidden: cfg.SetWindowButtonsHidden,
+		outlineDebounce:        debounce,
+		ctx:                    ctx,
+		cancel:                 cancel,
 	}
 }
 
@@ -357,15 +359,25 @@ func (a *App) ToggleSidebarOpen() {
 // ToggleImmersiveMode toggles distraction-free immersive reading/editing for the active document.
 func (a *App) ToggleImmersiveMode() {
 	if a.ImmersiveMode.Peek() {
-		a.ImmersiveMode.Set(false)
+		a.setImmersiveMode(false)
 		a.NotifyStatus("已退出沉浸模式")
 		return
 	}
 	if a.ActiveTabID.Peek() == "" {
 		return
 	}
-	a.ImmersiveMode.Set(true)
+	a.setImmersiveMode(true)
 	a.NotifyStatus("已进入沉浸状态")
+}
+
+func (a *App) setImmersiveMode(active bool) {
+	if a.ImmersiveMode.Peek() == active {
+		return
+	}
+	a.ImmersiveMode.Set(active)
+	if a.setWindowButtonsHidden != nil {
+		a.setWindowButtonsHidden(active)
+	}
 }
 
 // ToggleSearchOpen shows or hides the sidebar search field, clearing the query when closed.

@@ -193,6 +193,24 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 	}
 }
 
+func TestImmersiveModeUpdatesWindowButtons(t *testing.T) {
+	var hidden []bool
+	a := New(Config{
+		SetWindowButtonsHidden: func(value bool) {
+			hidden = append(hidden, value)
+		},
+	})
+	t.Cleanup(a.Shutdown)
+	a.ActiveTabID.Set("tab")
+
+	a.ToggleImmersiveMode()
+	a.ToggleImmersiveMode()
+
+	if len(hidden) != 2 || !hidden[0] || hidden[1] {
+		t.Fatalf("window button visibility changes = %v, want [true false]", hidden)
+	}
+}
+
 func TestOpenFolderAndSearchFilter(t *testing.T) {
 	h := newHarness(t, nil)
 	dir := t.TempDir()

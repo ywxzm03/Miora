@@ -92,6 +92,13 @@ func TestReaderBottomEdgeInBothModes(t *testing.T) {
 				}
 				return tab.Editor.ScrollY()
 			}
+			if mode == app.ModePreview {
+				tab.PreviewScroll.ScrollTo(0, 0)
+			} else {
+				tab.Editor.Select(0, 0)
+				tab.Editor.ScrollTo(0)
+			}
+			tt.Frame()
 			before := scrollY()
 			tt.Scroll(ui.Point{X: 620, Y: 690}, 0, 90)
 			tt.Advance(300 * time.Millisecond)
@@ -119,6 +126,122 @@ func TestReaderBottomEdgeInBothModes(t *testing.T) {
 				t.Errorf("immersive=%v mode=%v: bottom edge should fade in place, got %d lightened and %d darkened pixels", immersive, mode, lightened, darkened)
 			}
 		}
+	}
+}
+
+func TestImmersiveTopEdgeStaysSharpAtDocumentStart(t *testing.T) {
+	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
+		name := "edit"
+		if mode == app.ModePreview {
+			name = "preview"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := openReaderScrollFixture(t)
+			if mode == app.ModePreview {
+				a.ToggleViewMode()
+				tt.Frame()
+			}
+			a.ToggleImmersiveMode()
+			tt.Advance(workspaceMotion.Duration)
+			assertReaderTopFade(t, tt, false)
+		})
+	}
+}
+
+func TestImmersiveTopEdgeFadesAfterScrolling(t *testing.T) {
+	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
+		name := "edit"
+		if mode == app.ModePreview {
+			name = "preview"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := openReaderScrollFixture(t)
+			if mode == app.ModePreview {
+				a.ToggleViewMode()
+				tt.Frame()
+			}
+			a.ToggleImmersiveMode()
+			tt.Advance(workspaceMotion.Duration)
+			tt.Scroll(ui.Point{X: 620, Y: 120}, 0, 240)
+			tt.Advance(100 * time.Millisecond)
+			tab := a.ActiveTab()
+			scrollY := float32(tab.Editor.ScrollY())
+			if mode == app.ModePreview {
+				scrollY = tab.PreviewScroll.Y()
+			}
+			if top := readerImmersiveTopPaddingForHeight(700); scrollY <= top {
+				t.Fatalf("scroll offset = %g, want past immersive top padding %g", scrollY, top)
+			}
+			assertReaderTopFade(t, tt, true)
+		})
+	}
+}
+
+func TestImmersiveTopPaddingFollowsWindowHeight(t *testing.T) {
+	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
+		name := "edit"
+		if mode == app.ModePreview {
+			name = "preview"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := openReaderScrollFixture(t)
+			if mode == app.ModePreview {
+				a.ToggleViewMode()
+				tt.Frame()
+			}
+			a.ToggleImmersiveMode()
+			tt.Advance(workspaceMotion.Duration)
+			tab := a.ActiveTab()
+
+			for _, height := range []float32{560, 700, 900} {
+				tt.Resize(1080, height)
+				tt.Advance(workspaceMotion.Duration)
+				got := float32(0)
+				if mode == app.ModePreview {
+					tab.PreviewScroll.ScrollTo(0, 0)
+					tt.Frame()
+					heading, ok := tt.AccessByRole(ui.RoleHeading, "滚动开头")
+					if !ok {
+						t.Fatalf("height %g: missing preview heading", height)
+					}
+					got = heading.Bounds.Y
+				} else {
+					editor, ok := tt.AccessByRole(ui.RoleTextField, "")
+					if !ok {
+						t.Fatalf("height %g: missing editor", height)
+					}
+					got = editor.Bounds.Y
+				}
+				want := readerImmersiveTopPaddingForHeight(height)
+				if got != want {
+					t.Fatalf("height %g: top padding = %g, want %g", height, got, want)
+				}
+			}
+		})
+	}
+}
+
+func assertReaderTopFade(t *testing.T, tt *ui.Tester, want bool) {
+	t.Helper()
+	faded := tt.Image()
+	tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	sharp := tt.Image()
+	tt.SetPreferences(ui.Preferences{})
+
+	lightened, darkened := 0, 0
+	for y := 0; y < int(readerTopFadeHeightFor(1, 700)); y++ {
+		for x := 0; x < 1080; x++ {
+			base, tint := sharp.RGBAAt(x, y), faded.RGBAAt(x, y)
+			if int(tint.R) > int(base.R)+2 {
+				lightened++
+			}
+			if int(tint.R)+2 < int(base.R) {
+				darkened++
+			}
+		}
+	}
+	if want && lightened == 0 || !want && lightened != 0 {
+		t.Fatalf("top fade = %d lightened, %d darkened, want visible=%v", lightened, darkened, want)
 	}
 }
 

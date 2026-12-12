@@ -24,7 +24,7 @@ func (a *App) OpenFolderPath(dir string) {
 	}
 	a.SidebarMode.Set(SidebarFiles)
 	a.SidebarOpen.Set(true)
-	a.ImmersiveMode.Set(false)
+	a.setImmersiveMode(false)
 	a.SearchQuery.Set("")
 	a.RenamingPath.Set("")
 	a.ScanTruncated.Set(false)

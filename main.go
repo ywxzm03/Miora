@@ -73,17 +73,25 @@ func main() {
 		return
 	}
 
+	var (
+		win     *mygo.Window
+		pending []string
+	)
+
 	dialogs := platform.NewDialogs()
 	controller := app.New(app.Config{
 		Dialogs: dialogs,
 		Watcher: platform.Watcher{},
 		Recent:  fileio.NewRecentFileStore(fileio.DefaultRecentStorePath()),
+		SetWindowButtonsHidden: func(hidden bool) {
+			if win == nil {
+				return
+			}
+			mygo.RunOnMain(func() {
+				platform.SetWindowButtonsHidden(win.NativeHandle(), hidden)
+			})
+		},
 	})
-
-	var (
-		win     *mygo.Window
-		pending []string
-	)
 
 	mygo.App.OnOpenFile(func(path string) {
 		if win == nil {
