@@ -103,6 +103,8 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 				a.RequestCloseTab(id)
 			}
 		})
+		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyLeft, func() { a.SelectAdjacentTab(-1) })
+		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyRight, func() { a.SelectAdjacentTab(1) })
 		ui.Shortcut(ui.Cmd, ui.KeyE, func() { a.ToggleViewMode() })
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() { a.ToggleImmersiveMode() })
 		ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() { a.ToggleSidebarOpen() })

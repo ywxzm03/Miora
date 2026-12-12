@@ -514,6 +514,46 @@ func TestEditOutlineClickScrollsSmoothly(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestTabNavigationShortcuts(t *testing.T) {
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	dir := t.TempDir()
+	for i, title := range []string{"B", "A", "C"} {
+		path := filepath.Join(dir, title+".md")
+		if err := os.WriteFile(path, []byte("# 标题"+title+"\n\n正文"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a.OpenFile(path)
+		waitApp(t, tt, func() bool { return len(a.Tabs.Peek()) == i+1 })
+	}
+
+	tt.ClickAt(ui.Point{X: 510, Y: 135})
+	if field, ok := tt.AccessByRole(ui.RoleTextField, ""); !ok || !field.Focused {
+		t.Fatal("expected editor focus before navigating tabs")
+	}
+	useShortcut := func(key ui.Key, title string) {
+		t.Helper()
+		tt.Key(ui.Cmd|ui.Alt, key)
+		if got := a.ActiveTab().Title; got != title {
+			t.Fatalf("active tab after %v = %q, want %q", key, got, title)
+		}
+	}
+	useShortcut(ui.KeyRight, "C.md")
+	useShortcut(ui.KeyLeft, "A.md")
+	useShortcut(ui.KeyLeft, "B.md")
+	useShortcut(ui.KeyLeft, "B.md")
+	useShortcut(ui.KeyRight, "A.md")
+
+	a.ToggleViewMode()
+	tt.Frame()
+	useShortcut(ui.KeyRight, "C.md")
+	if _, ok := tt.AccessByRole(ui.RoleHeading, "标题C"); !ok {
+		t.Fatal("preview did not show the selected tab")
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
 func TestTabWidthStableOnBoldToggle(t *testing.T) {
 	dir := t.TempDir()
 	p1 := filepath.Join(dir, "Chapter-01.md")

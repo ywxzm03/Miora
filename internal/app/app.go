@@ -356,6 +356,20 @@ func (a *App) SelectTab(id string) {
 	}
 }
 
+// SelectAdjacentTab selects the tab at offset from the active tab in the tab strip.
+func (a *App) SelectAdjacentTab(offset int) {
+	tabs := a.Tabs.Peek()
+	active := a.ActiveTabID.Peek()
+	for i, tab := range tabs {
+		if tab.ID == active {
+			if next := i + offset; next >= 0 && next < len(tabs) {
+				a.SelectTab(tabs[next].ID)
+			}
+			return
+		}
+	}
+}
+
 // ToggleSidebarMode switches between Files and Outline panels and clears the search input.
 func (a *App) ToggleSidebarMode() {
 	if a.SidebarMode.Peek() == SidebarFiles {
