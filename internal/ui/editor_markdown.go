@@ -3,6 +3,7 @@ package ui
 import (
 	"slices"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -324,8 +325,11 @@ func (h *markdownEditorHighlighter) Highlight(last int, budget time.Duration) bo
 	count, bytes := 0, 0
 	for h.ready <= last {
 		line := h.text.Line(h.ready - 1)
-		var next uint64
-		h.scratch, next = h.base.Tokenize(line, h.states[h.ready-1], h.scratch[:0])
+		next := h.states[h.ready-1]
+		// 围栏和 HTML 注释才会让初始状态延续到下一行
+		if next != 0 || strings.ContainsAny(line, "`~<") {
+			h.scratch, next = h.base.Tokenize(line, next, h.scratch[:0])
+		}
 		if h.ready < len(h.states) {
 			if h.ready > h.dirtyUntil && h.states[h.ready] == next {
 				h.ready = len(h.states)

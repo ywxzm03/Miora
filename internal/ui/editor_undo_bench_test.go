@@ -142,7 +142,13 @@ func BenchmarkEditorTyping(b *testing.B) {
 					if ed.Buffer.Len() != original+24*len("字") {
 						b.Fatal("typing did not insert all characters")
 					}
-					tt.Key(ui.Cmd, ui.KeyZ)
+					for ed.Buffer.Len() > original {
+						previous := ed.Buffer.Len()
+						tt.Key(ui.Cmd, ui.KeyZ)
+						if ed.Buffer.Len() >= previous {
+							b.Fatal("undo did not remove typed text")
+						}
+					}
 					if ed.Buffer.Len() != original {
 						b.Fatal("undo did not restore the original text")
 					}

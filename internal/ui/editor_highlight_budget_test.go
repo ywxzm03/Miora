@@ -54,6 +54,9 @@ func TestMarkdownHighlighterReusesUnchangedSuffixAfterEdit(t *testing.T) {
 	if !h.Highlight(last, time.Second) {
 		t.Fatal("initial highlight did not finish")
 	}
+	if calls != 0 {
+		t.Errorf("plain lines need no lexer calls to determine the next line's state, got %d", calls)
+	}
 	for _, replacement := range []string{"after!", "```", "before"} {
 		old := buf.Snapshot()
 		end := old.LineEnd(0)
