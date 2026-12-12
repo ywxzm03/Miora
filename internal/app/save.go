@@ -39,6 +39,16 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 		}
 		return
 	}
+	if rename := a.renameAffecting(tab.Path); rename != nil {
+		rename.after = append(rename.after, func() {
+			if a.TabByID(tab.ID) == tab {
+				a.saveTab(tab, force, onDone)
+			} else if onDone != nil {
+				onDone(false)
+			}
+		})
+		return
+	}
 	if onDone != nil {
 		tab.afterSave = append(tab.afterSave, onDone)
 	}
@@ -48,10 +58,11 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 	}
 
 	tab.saving = true
-	written := snapshotBytes(tab.Editor.Buffer.Snapshot())
+	snap := tab.Editor.Buffer.Snapshot()
 	path := tab.Path
+	a.savingPaths[tab] = path
 	title := tab.Title
-	expectedStamp := tab.diskStamp
+	expectedStamp := tab.saved.stamp
 	saveFn := a.saveFunc
 
 	go func() {
@@ -66,6 +77,7 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 				}
 				if choice != ChoiceSave {
 					a.post(func() {
+						delete(a.savingPaths, tab)
 						tab.saving = false
 						tab.pendingSave = false
 						tab.Conflict.Set(ConflictChanged)
@@ -80,6 +92,7 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 			newStamp fileio.FileStamp
 			err      error
 		)
+		written := snapshotBytes(snap)
 		if saveFn != nil {
 			newStamp, err = saveFn(path, written)
 		} else {
@@ -87,6 +100,7 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 		}
 
 		a.post(func() {
+			delete(a.savingPaths, tab)
 			tab.saving = false
 			if err != nil {
 				slog.Warn("save failed", "path", path, "err", err)
@@ -97,13 +111,11 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 			}
 
 			wasDeleted := tab.Conflict.Peek() == ConflictDeleted
-			tab.savedBytes = written
-			tab.diskStamp = newStamp
+			tab.saved = savedDocument{bytes: written, textLen: snap.Len(), stamp: newStamp}
 			tab.Conflict.Set(ConflictNone)
 
 			buf := tab.Editor.Buffer
-			curBytes := snapshotBytes(buf.Snapshot())
-			if bytes.Equal(curBytes, tab.savedBytes) {
+			if tab.saved.matches(buf.Snapshot()) {
 				buf.MarkSaved()
 				tab.Dirty.Set(false)
 			} else {
@@ -147,19 +159,17 @@ func (a *App) ReloadTab(tab *Tab) {
 	path := tab.Path
 	go func() {
 		res, err := fileio.ReadFile(path)
-		if err != nil {
-			slog.Warn("reload file failed", "path", path, "err", err)
-			a.post(func() {
+		a.post(func() {
+			if tab.Path != path || a.TabByID(tab.ID) != tab {
+				return
+			}
+			if err != nil {
+				slog.Warn("reload file failed", "path", path, "err", err)
 				if errors.Is(err, os.ErrNotExist) {
 					tab.Conflict.Set(ConflictDeleted)
 					tab.Dirty.Set(true)
 				}
 				a.NotifyStatus("重载失败：" + err.Error())
-			})
-			return
-		}
-		a.post(func() {
-			if a.TabByID(tab.ID) != tab {
 				return
 			}
 			a.applyDiskReload(tab, res, "已从磁盘重载 "+tab.Title)
@@ -172,8 +182,7 @@ func (a *App) applyDiskReload(tab *Tab, res fileio.ReadResult, toast string) {
 	buf := tab.Editor.Buffer
 	buf.Reset(text)
 	tab.lastTextVer = buf.Version()
-	tab.savedBytes = append([]byte(nil), res.Content...)
-	tab.diskStamp = res.Stamp
+	tab.saved = savedDocument{bytes: res.Content, textLen: buf.Len(), stamp: res.Stamp}
 	tab.readOnly = res.ReadOnly
 	tab.Dirty.Set(false)
 	tab.Conflict.Set(ConflictNone)

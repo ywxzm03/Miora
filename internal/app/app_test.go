@@ -194,33 +194,35 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 }
 
 func TestMountLoadedTabRemapsReadCompletedBeforeRename(t *testing.T) {
+	h := newHarness(t, nil)
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "draft.md")
 	newPath := filepath.Join(dir, "final.md")
 	content := []byte("# Final\n")
-	if err := os.WriteFile(newPath, content, 0o644); err != nil {
+	if err := os.WriteFile(oldPath, content, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	oldCanon, err := fileio.CanonicalPath(oldPath)
-	if err != nil {
-		t.Fatal(err)
+	h.app.OpenFile(oldPath)
+	var completeRead func()
+	select {
+	case completeRead = <-h.posted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("file read did not finish")
 	}
+	h.app.RenameWorkspaceItem(oldPath, filepath.Base(newPath), false)
+	h.waitUntil("rename finished", func() bool { return len(h.app.renames) == 0 })
 	newCanon, err := fileio.CanonicalPath(newPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	a := New(Config{})
-	t.Cleanup(a.Shutdown)
-	a.rememberRenamedPath(oldCanon, newCanon)
-	a.mountLoadedTab(fileio.ReadResult{
-		CanonicalPath: oldCanon,
-		Content:       content,
-	})
-
-	tab := a.ActiveTab()
-	if tab == nil || tab.ID != newCanon || tab.Title != "final.md" {
-		t.Fatalf("late read mounted as %+v, want %s", tab, newCanon)
+	completeRead()
+	h.waitUntil("renamed file opened", func() bool { return h.app.ActiveTab() != nil })
+	tab := h.app.ActiveTab()
+	if tab.ID != newCanon || tab.Title != "final.md" || tab.Editor.Buffer.String() != string(content) {
+		t.Fatalf("late read mounted as %q with content %q, want %s", tab.ID, tab.Editor.Buffer.String(), newCanon)
+	}
+	if len(h.app.opening) != 0 {
+		t.Fatal("completed read was retained")
 	}
 }
 

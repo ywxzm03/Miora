@@ -30,6 +30,7 @@ func (h editorURLHover) matches(line int, u mdxmd.EditorURLSpan) bool {
 type markdownURLController struct {
 	ed       *editor.State
 	baseLang *editor.Language
+	original *editor.Language
 	openURL  func(string)
 
 	el         ui.Element
@@ -62,16 +63,12 @@ func newMarkdownURLController(ed *editor.State, openURL func(string)) *markdownU
 }
 
 func (c *markdownURLController) attach() {
+	c.original = c.ed.Buffer.Language()
 	c.ed.Buffer.SetLanguage(c.language())
-	c.ed.OnInput = c.handleInput
 }
 
 func (c *markdownURLController) detach() {
-	if c.ed.OnInput != nil {
-		c.ed.OnInput = nil
-	}
-	c.pointerIn = false
-	c.hovered = editorURLHover{}
+	c.ed.Buffer.SetLanguage(c.original)
 }
 
 func (c *markdownURLController) language() *editor.Language {

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
 	"os"
@@ -47,7 +46,9 @@ type App struct {
 	recent                 RecentStore
 	dirWatches             map[string]WatchHandle
 	dirWatchRef            map[string]int
-	renamedPaths           map[string]string
+	opening                map[*pendingOpen]struct{}
+	renames                []*pendingRename
+	savingPaths            map[*Tab]string
 	saveFunc               func(path string, content []byte) (fileio.FileStamp, error)
 	postMu                 sync.RWMutex
 	postFn                 PostFunc
@@ -97,7 +98,8 @@ func New(cfg Config) *App {
 		recent:                 cfg.Recent,
 		dirWatches:             make(map[string]WatchHandle),
 		dirWatchRef:            make(map[string]int),
-		renamedPaths:           make(map[string]string),
+		opening:                make(map[*pendingOpen]struct{}),
+		savingPaths:            make(map[*Tab]string),
 		postFn:                 cfg.Post,
 		setWindowButtonsHidden: cfg.SetWindowButtonsHidden,
 		outlineDebounce:        debounce,
@@ -272,8 +274,8 @@ func (a *App) openFile(path string, focusTree bool) {
 	if path == "" {
 		return
 	}
-	path = a.resolveRenamedPath(path)
 	if canon, err := fileio.CanonicalPath(path); err == nil {
+		path = canon
 		if existing := a.TabByID(canon); existing != nil {
 			a.SelectTab(existing.ID)
 			if focusTree {
@@ -283,16 +285,37 @@ func (a *App) openFile(path string, focusTree bool) {
 		}
 	}
 
+	request := &pendingOpen{path: path, focusTree: focusTree}
+	a.opening[request] = struct{}{}
+	a.readOpenRequest(request)
+}
+
+type pendingOpen struct {
+	path      string // 主线程持有的当前读取目标
+	focusTree bool
+}
+
+func (a *App) readOpenRequest(request *pendingOpen) {
+	path := request.path
+	if rename := a.renameAffecting(path); rename != nil {
+		rename.after = append(rename.after, func() { a.readOpenRequest(request) })
+		return
+	}
 	go func() {
 		res, err := fileio.ReadFile(path)
-		if err != nil {
-			slog.Warn("read file failed", "path", path, "err", err)
-			a.post(func() { a.NotifyStatus("无法打开文件：" + filepath.Base(path) + " (" + err.Error() + ")") })
-			return
-		}
 		a.post(func() {
+			if path != request.path || a.renameAffecting(path) != nil {
+				a.readOpenRequest(request)
+				return
+			}
+			delete(a.opening, request)
+			if err != nil {
+				slog.Warn("read file failed", "path", path, "err", err)
+				a.NotifyStatus("无法打开文件：" + filepath.Base(path) + " (" + err.Error() + ")")
+				return
+			}
 			a.mountLoadedTab(res)
-			if focusTree {
+			if request.focusTree {
 				a.focusFileTree(res.CanonicalPath)
 			}
 		})
@@ -300,7 +323,6 @@ func (a *App) openFile(path string, focusTree bool) {
 }
 
 func (a *App) mountLoadedTab(res fileio.ReadResult) {
-	res.CanonicalPath = a.resolveRenamedPath(res.CanonicalPath)
 	if existing := a.TabByID(res.CanonicalPath); existing != nil {
 		a.SelectTab(existing.ID)
 		return
@@ -323,8 +345,7 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 		Outline:       ui.NewSignalFunc(markdown.OutlineIndex{}, nil),
 		ActiveHeading: ui.NewSignal(-1),
 		readOnly:      res.ReadOnly,
-		savedBytes:    append([]byte(nil), res.Content...),
-		diskStamp:     res.Stamp,
+		saved:         savedDocument{bytes: res.Content, textLen: buf.Len(), stamp: res.Stamp},
 		lastTextVer:   buf.Version(),
 	}
 
@@ -471,8 +492,7 @@ func (a *App) SyncTabText(tab *Tab) {
 	tab.lastTextVer = ver
 
 	snap := buf.Snapshot()
-	curBytes := snapshotBytes(snap)
-	dirty := !bytes.Equal(curBytes, tab.savedBytes)
+	dirty := !tab.saved.matches(snap)
 	if !dirty && tab.Conflict.Peek() != ConflictDeleted {
 		buf.MarkSaved()
 	}
@@ -547,10 +567,4 @@ func (a *App) parseOutlineNow(tab *Tab) {
 			a.syncCursorHeading(tab)
 		})
 	}()
-}
-
-func snapshotBytes(snap editor.Snapshot) []byte {
-	var buf bytes.Buffer
-	_, _ = snap.WriteTo(&buf)
-	return buf.Bytes()
 }

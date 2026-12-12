@@ -144,6 +144,21 @@ func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 	}()
 }
 
+type pendingRename struct {
+	path      string
+	directory bool
+	after     []func() // 重命名完成后在主线程恢复重叠路径上的操作
+}
+
+func (a *App) renameAffecting(path string) *pendingRename {
+	for _, rename := range a.renames {
+		if _, match := remapPath(path, rename.path, rename.path, rename.directory); match {
+			return rename
+		}
+	}
+	return nil
+}
+
 // RenameWorkspaceItem 重命名磁盘条目，同步已打开标签并刷新文件树。
 func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 	oldCanon, err := fileio.CanonicalPath(oldPath)
@@ -152,12 +167,36 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 		a.NotifyStatus("重命名失败：" + err.Error())
 		return
 	}
+	resume := func() { a.RenameWorkspaceItem(oldPath, newName, directory) }
+	for _, rename := range a.renames {
+		_, nested := remapPath(oldCanon, rename.path, rename.path, rename.directory)
+		_, contains := remapPath(rename.path, oldCanon, oldCanon, directory)
+		if nested || contains {
+			rename.after = append(rename.after, resume)
+			return
+		}
+	}
+	for tab, path := range a.savingPaths {
+		if _, match := remapPath(path, oldCanon, oldCanon, directory); match {
+			tab.afterSave = append(tab.afterSave, func(bool) { resume() })
+			return
+		}
+	}
+	rename := &pendingRename{path: oldCanon, directory: directory}
+	a.renames = append(a.renames, rename)
 	go func() {
 		newPath, err := fileio.RenameWorkspaceItem(oldCanon, newName, directory)
-		if err != nil {
-			a.post(func() {
-				a.CancelRename(oldPath)
-				a.CancelRename(oldCanon)
+		newCanon := newPath
+		if err == nil {
+			if canonical, canonErr := fileio.CanonicalPath(newPath); canonErr == nil {
+				newCanon = canonical
+			}
+		}
+		a.post(func() {
+			defer a.finishRename(rename)
+			a.CancelRename(oldPath)
+			a.CancelRename(oldCanon)
+			if err != nil {
 				switch {
 				case errors.Is(err, fileio.ErrInvalidEntryName):
 					a.NotifyStatus("请输入有效的名称")
@@ -166,18 +205,14 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 				default:
 					a.NotifyStatus("重命名失败：" + err.Error())
 				}
-			})
-			return
-		}
-		newCanon, canonErr := fileio.CanonicalPath(newPath)
-		if canonErr != nil {
-			newCanon = filepath.Clean(newPath)
-		}
-		a.post(func() {
-			a.CancelRename(oldPath)
-			a.CancelRename(oldCanon)
+				return
+			}
 			if newCanon != oldCanon {
-				a.rememberRenamedPath(oldCanon, newCanon)
+				for request := range a.opening {
+					if path, ok := remapPath(request.path, oldCanon, newCanon, directory); ok {
+						request.path = path
+					}
+				}
 				a.reconcileRenamedTabs(oldCanon, newCanon, directory)
 				if directory && oldCanon == a.workspace.RootPath() {
 					a.removeRecentDir(oldCanon)
@@ -192,6 +227,13 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 			}
 		})
 	}()
+}
+
+func (a *App) finishRename(rename *pendingRename) {
+	a.renames = slices.DeleteFunc(a.renames, func(r *pendingRename) bool { return r == rename })
+	for _, resume := range rename.after {
+		resume()
+	}
 }
 
 // DeleteWorkspaceItem 删除磁盘条目，关闭对应标签并刷新或清空工作区。
@@ -313,31 +355,6 @@ func (a *App) focusFileTree(path string) {
 	}
 	a.FileTreeSelected.Set(rows[0].Path)
 	a.FileTreeFocus.Set(rows[0].Path)
-}
-
-// rememberRenamedPath keeps late async reads attached to a renamed file or directory.
-func (a *App) rememberRenamedPath(oldPath, newPath string) {
-	for source, target := range a.renamedPaths {
-		if target == oldPath {
-			a.renamedPaths[source] = newPath
-		}
-	}
-	a.renamedPaths[oldPath] = newPath
-}
-
-func (a *App) resolveRenamedPath(path string) string {
-	best := ""
-	for oldPath := range a.renamedPaths {
-		if path == oldPath || strings.HasPrefix(path, oldPath+string(filepath.Separator)) {
-			if len(oldPath) > len(best) {
-				best = oldPath
-			}
-		}
-	}
-	if best == "" {
-		return path
-	}
-	return a.renamedPaths[best] + strings.TrimPrefix(path, best)
 }
 
 func (a *App) startBackgroundScan() {

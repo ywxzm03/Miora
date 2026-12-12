@@ -107,12 +107,17 @@ type Tab struct {
 	ActiveHeading *ui.Signal[int]
 
 	readOnly     bool
-	savedBytes   []byte
-	diskStamp    fileio.FileStamp
+	saved        savedDocument
 	lastTextVer  uint64
 	saving       bool
 	pendingSave  bool
 	outlineGen   uint64
 	outlineTimer *time.Timer
 	afterSave    []func(ok bool)
+}
+
+type savedDocument struct {
+	bytes   []byte // 当前磁盘版本的原始字节，保存和监听只读共享
+	textLen int    // 编辑器内部统一行尾后的字节数
+	stamp   fileio.FileStamp
 }

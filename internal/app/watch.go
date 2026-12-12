@@ -51,7 +51,7 @@ func (a *App) handleDirWatchEvent(dir string) {
 		}
 	}
 	type checkItem struct {
-		tabID      string
+		tab        *Tab
 		path       string
 		savedBytes []byte
 		textVer    uint64
@@ -62,9 +62,9 @@ func (a *App) handleDirWatchEvent(dir string) {
 			continue
 		}
 		targets = append(targets, checkItem{
-			tabID:      tab.ID,
+			tab:        tab,
 			path:       tab.Path,
-			savedBytes: append([]byte(nil), tab.savedBytes...),
+			savedBytes: tab.saved.bytes,
 			textVer:    tab.Editor.Buffer.Version(),
 		})
 	}
@@ -78,8 +78,8 @@ func (a *App) handleDirWatchEvent(dir string) {
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					a.post(func() {
-						tab := a.TabByID(item.tabID)
-						if tab == nil || tab.saving {
+						tab := item.tab
+						if tab.Path != item.path || a.TabByID(tab.ID) != tab || tab.saving {
 							return
 						}
 						tab.Conflict.Set(ConflictDeleted)
@@ -93,11 +93,11 @@ func (a *App) handleDirWatchEvent(dir string) {
 				continue
 			}
 			a.post(func() {
-				tab := a.TabByID(item.tabID)
-				if tab == nil || tab.saving {
+				tab := item.tab
+				if tab.Path != item.path || a.TabByID(tab.ID) != tab || tab.saving {
 					return
 				}
-				if bytes.Equal(res.Content, tab.savedBytes) {
+				if bytes.Equal(res.Content, tab.saved.bytes) {
 					return
 				}
 				if !tab.Dirty.Peek() && tab.Editor.Buffer.Version() == item.textVer {

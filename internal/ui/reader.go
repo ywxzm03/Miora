@@ -260,7 +260,6 @@ func editTabView(
 	if isMarkdownEditor(tab.Editor) {
 		urlCtrl = newMarkdownURLController(tab.Editor, c.OpenURL)
 		urlCtrl.attach()
-		ui.OnCleanup(urlCtrl.detach)
 	}
 	baseInput := tab.Editor.OnInput
 	tab.Editor.OnInput = func(ev editor.InputEvent) bool {
@@ -268,7 +267,10 @@ func editTabView(
 		if movesViewport {
 			stopOutlineScroll()
 		}
-		handled := baseInput != nil && baseInput(ev)
+		handled := urlCtrl != nil && urlCtrl.handleInput(ev)
+		if !handled && baseInput != nil {
+			handled = baseInput(ev)
+		}
 		if movesViewport {
 			c.Post(func() {
 				editScroll.Set(float32(tab.Editor.ScrollY()))
@@ -278,6 +280,9 @@ func editTabView(
 	}
 	ui.OnCleanup(func() {
 		tab.Editor.OnInput = baseInput
+		if urlCtrl != nil {
+			urlCtrl.detach()
+		}
 	})
 
 	var edEl ui.Element
