@@ -42,6 +42,27 @@ func openReaderScrollFixture(t *testing.T) (*app.App, *ui.Tester) {
 	return a, tt
 }
 
+func TestReaderScrollsWithSidebarOpen(t *testing.T) {
+	a, tt := openReaderScrollFixture(t)
+	a.ToggleSidebarOpen()
+	tt.Advance(workspaceMotion.Duration)
+	tab := a.ActiveTab()
+	at := ui.Point{X: 620, Y: 380}
+
+	tt.Scroll(at, 0, 240)
+	if tab.Editor.ScrollY() <= 0 {
+		t.Error("editor did not scroll with the sidebar open")
+	}
+	a.ToggleViewMode()
+	tt.Frame()
+	tab.PreviewScroll.ScrollTo(0, 0)
+	tt.Frame()
+	tt.Scroll(at, 0, 240)
+	if tab.PreviewScroll.Y() <= 0 {
+		t.Error("preview did not scroll with the sidebar open")
+	}
+}
+
 func TestReaderElasticEdges(t *testing.T) {
 	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
 		name := "edit"

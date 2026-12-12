@@ -149,7 +149,16 @@ func workspaceView(a *app.App, vb *viewBridge) {
 				Gap(0).
 				Reset(260).
 				Limits(limits).
-				Style(s.Position(s.Absolute), s.Insets(0), s.Width(s.Fill), s.Height(s.Fill))
+				Style(s.Position(s.Absolute), s.Insets(0), s.Width(s.Fill), s.Height(s.Fill),
+					s.Dynamic(func() s.Attr {
+						// The overlay needs only the grip; its empty panes would intercept wheel events.
+						const gripHalfWidth = 4
+						width := sidebarWidth()
+						return s.ClipInset(s.Inset{
+							Left:  width - gripHalfWidth,
+							Right: window.Get().Width - width - gripHalfWidth,
+						})
+					}))
 		})
 	})
 }
