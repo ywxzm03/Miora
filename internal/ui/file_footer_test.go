@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -129,11 +130,11 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "Untitled.md" })
 
 	chooseAction("复制相对路径")
-	if got := tt.Clipboard(); got != "Untitled.md" {
+	if got := tt.Clipboard(); got != filepath.Join("Untitled", "Untitled.md") {
 		t.Fatalf("relative path clipboard = %q", got)
 	}
 	chooseAction("复制路径")
-	want, err := fileio.CanonicalPath(filepath.Join(root, "Untitled.md"))
+	want, err := fileio.CanonicalPath(filepath.Join(root, "Untitled", "Untitled.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,5 +157,40 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	if tt.HasText(footerActions) {
 		t.Fatal("file toolbar appeared on the outline page")
 	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestFooterMenuCloseRestoresSelectedFileTreeFocus(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.md", "b.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("a.md") && tt.HasText("b.md") })
+	if err := tt.Click("a.md"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "a.md" })
+
+	for _, label := range []string{"切换文件夹", "文件操作"} {
+		tt.MoveTo(ui.Point{X: 180, Y: 687})
+		waitApp(t, tt, func() bool { return tt.HasText(label) })
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		menu, ok := tt.AccessByRole(ui.RoleMenu, label)
+		if !ok || !menu.Focused {
+			t.Fatalf("%q menu did not take keyboard focus", label)
+		}
+		tt.Key(0, ui.KeyEscape)
+		waitApp(t, tt, func() bool { return fileTreeRowFocused(tt, "a.md") })
+	}
+
 	assertNoReactiveIssues(t, tt)
 }

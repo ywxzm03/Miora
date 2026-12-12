@@ -193,6 +193,37 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 	}
 }
 
+func TestMountLoadedTabRemapsReadCompletedBeforeRename(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "draft.md")
+	newPath := filepath.Join(dir, "final.md")
+	content := []byte("# Final\n")
+	if err := os.WriteFile(newPath, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldCanon, err := fileio.CanonicalPath(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newCanon, err := fileio.CanonicalPath(newPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := New(Config{})
+	t.Cleanup(a.Shutdown)
+	a.rememberRenamedPath(oldCanon, newCanon)
+	a.mountLoadedTab(fileio.ReadResult{
+		CanonicalPath: oldCanon,
+		Content:       content,
+	})
+
+	tab := a.ActiveTab()
+	if tab == nil || tab.ID != newCanon || tab.Title != "final.md" {
+		t.Fatalf("late read mounted as %+v, want %s", tab, newCanon)
+	}
+}
+
 func TestImmersiveModeUpdatesWindowButtons(t *testing.T) {
 	var hidden []bool
 	a := New(Config{

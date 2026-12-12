@@ -30,6 +30,7 @@ func (a *App) OpenFolderPath(dir string) {
 	a.ScanTruncated.Set(false)
 	a.WorkspaceRoot.Set(a.workspace.RootPath())
 	a.RebuildFileRows()
+	a.focusFileTree("")
 	a.recordRecentDir(a.workspace.RootPath())
 	a.startBackgroundScan()
 }
@@ -71,16 +72,33 @@ func (a *App) CancelRename(path string) {
 	}
 }
 
-// CreateUntitledItem creates an Untitled file or folder in the workspace root,
-// refreshes the tree, and activates inline renaming on the newly created entry.
+// CreateUntitledItem creates an Untitled file or folder in the workspace root.
 func (a *App) CreateUntitledItem(directory bool) {
+	a.CreateUntitledItemIn(a.workspace.RootPath(), directory)
+}
+
+// CreateUntitledItemIn creates an Untitled file or folder in baseDir,
+// refreshes the tree, and activates inline renaming on the newly created entry.
+func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 	root := a.workspace.RootPath()
 	if root == "" {
 		a.NotifyStatus("请先打开文件夹")
 		return
 	}
+	if baseDir == "" {
+		baseDir = root
+	}
+	baseCanon, err := fileio.CanonicalPath(baseDir)
+	if err != nil {
+		a.NotifyStatus("新建失败：" + err.Error())
+		return
+	}
+	if rel, relErr := filepath.Rel(root, baseCanon); relErr != nil || !filepath.IsLocal(rel) {
+		a.NotifyStatus("新建失败：目标目录不在当前工作区")
+		return
+	}
 	go func() {
-		path, err := fileio.CreateUntitledItem(root, directory)
+		path, err := fileio.CreateUntitledItem(baseCanon, directory)
 		if err != nil {
 			a.post(func() {
 				kind := "新建文件"
@@ -118,6 +136,9 @@ func (a *App) CreateUntitledItem(directory bool) {
 				a.SearchQuery.Set("")
 				a.SearchOpen.Set(false)
 			}
+			if err := a.workspace.EnsureDirExpanded(baseCanon); err != nil {
+				slog.Warn("expand create target failed", "dir", baseCanon, "err", err)
+			}
 			if directory && a.workspace.FilesOnly() {
 				a.OpenFolderPath(root)
 			} else {
@@ -127,6 +148,7 @@ func (a *App) CreateUntitledItem(directory bool) {
 			if readOK {
 				a.mountLoadedTab(loaded)
 			}
+			a.focusFileTree(canonPath)
 		})
 	}()
 }
@@ -165,6 +187,7 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 			a.CancelRename(oldPath)
 			a.CancelRename(oldCanon)
 			if newCanon != oldCanon {
+				a.rememberRenamedPath(oldCanon, newCanon)
 				a.reconcileRenamedTabs(oldCanon, newCanon, directory)
 				if directory && oldCanon == a.workspace.RootPath() {
 					a.removeRecentDir(oldCanon)
@@ -174,6 +197,7 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 						a.workspace.RenameExpanded(oldCanon, newCanon)
 					}
 					a.RefreshWorkspace()
+					a.focusFileTree(newCanon)
 				}
 			}
 		})
@@ -213,6 +237,8 @@ func (a *App) clearWorkspace() {
 	a.RenamingPath.Set("")
 	a.ScanTruncated.Set(false)
 	a.FileRows.Set(nil)
+	a.FileTreeFocus.Set("")
+	a.FileTreeSelected.Set("")
 }
 
 func (a *App) reconcileRenamedTabs(oldPath, newPath string, directory bool) {
@@ -277,6 +303,52 @@ func remapPath(p, oldPath, newPath string, directory bool) (string, bool) {
 // RebuildFileRows recomputes visible file tree rows for the current SearchQuery.
 func (a *App) RebuildFileRows() {
 	a.FileRows.Set(a.workspace.VisibleRows(a.SearchQuery.Peek()))
+}
+
+// focusFileTree keeps keyboard focus in the file tree after opening or changing a workspace item.
+func (a *App) focusFileTree(path string) {
+	rows := a.FileRows.Peek()
+	if len(rows) == 0 {
+		a.FileTreeFocus.Set("")
+		a.FileTreeSelected.Set("")
+		return
+	}
+	if path != "" {
+		for _, row := range rows {
+			if row.Path == path {
+				a.FileTreeSelected.Set(path)
+				a.FileTreeFocus.Set(path)
+				return
+			}
+		}
+	}
+	a.FileTreeSelected.Set(rows[0].Path)
+	a.FileTreeFocus.Set(rows[0].Path)
+}
+
+// rememberRenamedPath keeps late async reads attached to a renamed file or directory.
+func (a *App) rememberRenamedPath(oldPath, newPath string) {
+	for source, target := range a.renamedPaths {
+		if target == oldPath {
+			a.renamedPaths[source] = newPath
+		}
+	}
+	a.renamedPaths[oldPath] = newPath
+}
+
+func (a *App) resolveRenamedPath(path string) string {
+	best := ""
+	for oldPath := range a.renamedPaths {
+		if path == oldPath || strings.HasPrefix(path, oldPath+string(filepath.Separator)) {
+			if len(oldPath) > len(best) {
+				best = oldPath
+			}
+		}
+	}
+	if best == "" {
+		return path
+	}
+	return a.renamedPaths[best] + strings.TrimPrefix(path, best)
 }
 
 func (a *App) startBackgroundScan() {

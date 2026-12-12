@@ -325,7 +325,7 @@ func editTabView(
 		wrap.Children(func() {
 			edEl = editor.View(tab.Editor).
 				Style(s.Width(s.Fill), s.Height(s.Fill))
-			if a.RenamingPath.Peek() == "" && !vb.fileTree.FocusWithin() {
+			if a.RenamingPath.Peek() == "" && a.FileTreeFocus.Peek() == "" && !vb.fileTree.FocusWithin() {
 				edEl.Focus()
 			}
 			if urlCtrl != nil {

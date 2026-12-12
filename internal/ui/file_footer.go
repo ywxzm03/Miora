@@ -17,10 +17,24 @@ const (
 )
 
 // fileFooterView 在文件页底部悬浮时显示工作区切换和文件操作
-func fileFooterView(a *app.App, hovered func() bool) {
+func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 	c := ui.Current()
 	folderMenu := ui.NewSignal(false)
 	actionsMenu := ui.NewSignal(false)
+
+	restoreAfterMenu := func(on, prev bool) {
+		if !prev || on {
+			return
+		}
+		c.Post(func() {
+			if folderMenu.Peek() || actionsMenu.Peek() {
+				return
+			}
+			restoreFocus()
+		})
+	}
+	ui.Watch(folderMenu.Get, restoreAfterMenu)
+	ui.Watch(actionsMenu.Get, restoreAfterMenu)
 
 	ui.Box().Style(s.Width(s.Fill), s.Height(fileFooterHeight), s.NoShrink(true)).Children(func() {
 		// 菜单在工具栏上方打开，指针移入菜单后仍需保留锚点
@@ -76,8 +90,7 @@ func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool]) {
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		root := a.WorkspaceRoot.Peek()
-		m.Item(createFile).Disabled(root == "").OnClick(func() { a.CreateUntitledItem(false) })
-		m.Item(createFolder).Disabled(root == "").OnClick(func() { a.CreateUntitledItem(true) })
+		fileCreateMenuItems(m, a, fileFooterCreateBaseDir(a, root))
 		m.Separator()
 		m.Item("打开文件").OnClick(a.OpenFilesDialog)
 		m.Item("打开文件夹").OnClick(a.OpenFolderDialog)
@@ -97,6 +110,20 @@ func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool]) {
 	}).Children(func() {
 		ui.Icon(iconFileActions).Style(s.Width(16), s.Height(16))
 	})
+}
+
+// fileFooterCreateBaseDir uses the selected tree item's parent, or the folder itself, as the create target.
+func fileFooterCreateBaseDir(a *app.App, root string) string {
+	if target, ok := selectedFileTreeTarget(a, a.FileTreeSelected.Peek()); ok {
+		if target.IsDir {
+			return target.Path
+		}
+		return filepath.Dir(target.Path)
+	}
+	if tab := a.ActiveTab(); tab != nil {
+		return filepath.Dir(tab.Path)
+	}
+	return root
 }
 
 // workspaceActionPath 优先使用工作区中的当前文件，否则使用工作区根目录

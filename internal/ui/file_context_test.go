@@ -70,6 +70,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		t.Fatalf("expand guides: %v", err)
 	}
 	waitApp(t, tt, func() bool { return tt.HasText("setup.md") })
+	tt.Advance(200 * time.Millisecond)
 	// Open nested file so we also verify rename/delete reconcile open tabs.
 	if err := tt.Click("setup.md"); err != nil {
 		t.Fatalf("open setup.md: %v", err)
@@ -94,8 +95,9 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	if err := tt.RightClick("guides"); err != nil {
 		t.Fatalf("right click folder: %v", err)
 	}
-	wantFolderMenu := []string{createFile, "重命名", "复制路径", "复制相对路径", fmLabel, "删除"}
+	wantFolderMenu := []string{createFile, createFolder, "重命名", "复制路径", "复制相对路径", fmLabel, "删除"}
 	assertDrawnMenu(t, tt, wantFolderMenu)
+	assertRowMenuPosition(t, tt, "guides")
 	assertRedMenuItem(t, tt, "删除")
 	if copyRect, ok := tt.Find("复制路径"); ok {
 		tt.MoveTo(copyRect.Center())
@@ -126,7 +128,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		t.Fatalf("folder copied relative path = %q, want guides", got)
 	}
 
-	// New file from folder context menu creates Untitled.md directly under top-level root and focuses inline rename.
+	// New file from a folder context menu creates it inside that folder and focuses inline rename.
 	if err := tt.RightClick("guides"); err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +141,8 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	tt.Type("daily")
 	tt.Key(0, ui.KeyEnter)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("daily.md") })
-	if _, err := os.Stat(filepath.Join(dir, "daily.md")); err != nil {
-		t.Fatalf("expected inline-renamed daily.md under top-level root, err=%v", err)
+	if _, err := os.Stat(filepath.Join(subDir, "daily.md")); err != nil {
+		t.Fatalf("expected inline-renamed daily.md under guides, err=%v", err)
 	}
 	if a.ActiveTab() == nil || a.ActiveTab().Title != "daily.md" {
 		t.Fatalf("expected active tab renamed to daily.md, got %+v", a.ActiveTab())
@@ -154,8 +156,8 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled.md") })
 	tt.Key(0, ui.KeyEscape)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" })
-	if _, err := os.Stat(filepath.Join(dir, "Untitled.md")); err != nil {
-		t.Fatalf("expected Untitled.md kept after Escape, err=%v", err)
+	if _, err := os.Stat(filepath.Join(subDir, "Untitled.md")); err != nil {
+		t.Fatalf("expected Untitled.md kept after Escape under guides, err=%v", err)
 	}
 	if err := tt.RightClick("guides"); err != nil {
 		t.Fatal(err)
@@ -164,16 +166,17 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled 1.md") })
 	tt.Key(0, ui.KeyEnter)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" })
-	if _, err := os.Stat(filepath.Join(dir, "Untitled 1.md")); err != nil {
-		t.Fatalf("expected Untitled 1.md created under top-level root, err=%v", err)
+	if _, err := os.Stat(filepath.Join(subDir, "Untitled 1.md")); err != nil {
+		t.Fatalf("expected Untitled 1.md created under guides, err=%v", err)
 	}
 
 	// 2. Right-click file: verify exact menu items, red "删除", file-targeted reveal, copy paths, rename, delete.
 	if err := tt.RightClick("setup.md"); err != nil {
 		t.Fatalf("right click file: %v", err)
 	}
-	wantFileMenu := []string{"重命名", "复制路径", "复制相对路径", fmLabel, "删除"}
+	wantFileMenu := []string{createFile, createFolder, "重命名", "复制路径", "复制相对路径", fmLabel, "删除"}
 	assertDrawnMenu(t, tt, wantFileMenu)
+	assertRowMenuPosition(t, tt, "setup.md")
 	assertRedMenuItem(t, tt, "删除")
 	clickMenu(fmLabel)
 	if len(revealed) != 2 || revealed[1].path != canonSubFile || revealed[1].dir {
@@ -200,6 +203,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	tt.Type("install")
 	tt.Key(0, ui.KeyEnter)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("install.md") && !tt.HasText("setup.md") })
+	tt.Advance(200 * time.Millisecond)
 	if tab := a.TabByID(filepath.Join(canonSub, "install.md")); tab == nil || tab.Title != "install.md" {
 		t.Fatalf("expected open tab to be renamed to install.md, tabs=%v", a.Tabs.Peek())
 	}
@@ -229,6 +233,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	tt.Type("handbook")
 	tt.ClickAt(ui.Point{X: 520, Y: 280})
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("handbook") && !tt.HasText("guides") })
+	tt.Advance(200 * time.Millisecond)
 
 	if err := tt.RightClick("handbook"); err != nil {
 		t.Fatal(err)
@@ -266,6 +271,180 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" })
 	if info, err := os.Stat(filepath.Join(dir, "Untitled 1")); err != nil || !info.IsDir() {
 		t.Fatalf("expected Untitled 1 dir created in top-level root, err=%v", err)
+	}
+
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestFolderKeyboardArrowsExpandCollapseAndResetNestedState(t *testing.T) {
+	dir := t.TempDir()
+	subDir := filepath.Join(dir, "guides")
+	nestedDir := filepath.Join(subDir, "nested")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedDir, "deep.md"), []byte("# Deep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "anchor.md"), []byte("# Anchor\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("guides") && tt.HasText("anchor.md") && !tt.HasText("nested") })
+	waitApp(t, tt, func() bool { return fileTreeRowFocused(tt, filepath.Base(dir)) })
+	tt.Key(0, ui.KeyDown)
+	if !fileTreeRowFocused(tt, "guides") {
+		t.Fatal("Down should focus the folder row")
+	}
+
+	collapsedAnchorY := fileRowY(t, tt, "anchor.md")
+	tt.Key(0, ui.KeyRight)
+	if !tt.Animating() {
+		t.Fatal("expanding a folder should start a short fold animation")
+	}
+	expandedAnchorY := advanceFolderMotion(t, tt, "anchor.md", collapsedAnchorY, true)
+	if expandedAnchorY <= collapsedAnchorY {
+		t.Fatal("expanding a folder should push the rows below it down")
+	}
+	tt.Key(0, ui.KeyRight)
+	if !tt.HasText("nested") {
+		t.Fatal("Right on an expanded folder should keep it expanded")
+	}
+	tt.Key(0, ui.KeyDown)
+	if !fileTreeRowFocused(tt, "nested") {
+		t.Fatal("Down should focus the nested folder row")
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Advance(200 * time.Millisecond)
+	if !tt.HasText("deep.md") {
+		t.Fatal("Right should expand the focused nested folder")
+	}
+
+	tt.Key(0, ui.KeyUp)
+	if !fileTreeRowFocused(tt, "guides") {
+		t.Fatal("Up should return focus to the parent folder row")
+	}
+	tt.Key(0, ui.KeyLeft)
+	collapsedAnchorY = advanceFolderMotion(t, tt, "anchor.md", fileRowY(t, tt, "anchor.md"), false)
+	if collapsedAnchorY >= expandedAnchorY {
+		t.Fatal("collapsing a folder should pull the rows below it up")
+	}
+	if tt.HasText("nested") || tt.HasText("deep.md") {
+		t.Fatal("collapsed parent should hide its nested rows")
+	}
+	tt.Key(0, ui.KeyLeft)
+	if tt.HasText("nested") {
+		t.Fatal("Left on a collapsed folder should keep it collapsed")
+	}
+
+	tt.Key(0, ui.KeyRight)
+	tt.Advance(200 * time.Millisecond)
+	if !tt.HasText("nested") {
+		t.Fatal("expanded parent should show its nested folder again")
+	}
+	if tt.HasText("deep.md") {
+		t.Fatal("re-expanding the parent must leave its former child folders collapsed")
+	}
+	if _, ok := tt.Find("展开 nested"); !ok {
+		t.Fatal("nested folder should show the collapsed arrow after its parent reopens")
+	}
+
+	assertNoReactiveIssues(t, tt)
+}
+
+func advanceFolderMotion(t *testing.T, tt *ui.Tester, row string, startY float32, expanding bool) float32 {
+	t.Helper()
+	previous := startY
+	for range 12 {
+		tt.Advance(16 * time.Millisecond)
+		current := fileRowY(t, tt, row)
+		if expanding && current+0.5 < previous {
+			t.Fatalf("%s moved upward during expansion: %.1f -> %.1f", row, previous, current)
+		}
+		if !expanding && current > previous+0.5 {
+			t.Fatalf("%s moved downward during collapse: %.1f -> %.1f", row, previous, current)
+		}
+		previous = current
+	}
+	return previous
+}
+
+func fileRowY(t *testing.T, tt *ui.Tester, row string) float32 {
+	t.Helper()
+	bounds, ok := tt.Find(row)
+	if !ok {
+		t.Fatalf("file row %q not found", row)
+	}
+	return bounds.Y
+}
+
+func TestFileAndFolderMenusCreateInTheSelectedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "notes")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(folder, "inside.md")
+	if err := os.WriteFile(inside, []byte("# Inside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootFile := filepath.Join(dir, "root.md")
+	if err := os.WriteFile(rootFile, []byte("# Root\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("notes") && tt.HasText("root.md") })
+
+	// A collapsed folder expands when its menu creates a child.
+	if err := tt.RightClick("notes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(createFolder); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled") })
+	tt.Type("folder-child")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return tt.HasText("folder-child") && tt.HasText("inside.md") })
+	if info, err := os.Stat(filepath.Join(folder, "folder-child")); err != nil || !info.IsDir() {
+		t.Fatalf("folder menu did not create inside the folder: %v", err)
+	}
+
+	// A file row uses its parent directory for both create actions.
+	if err := tt.RightClick("inside.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(createFile); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled.md") })
+	tt.Type("nested-file")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return tt.HasText("nested-file.md") })
+	if _, err := os.Stat(filepath.Join(folder, "nested-file.md")); err != nil {
+		t.Fatalf("file menu did not create in the file parent: %v", err)
+	}
+
+	if err := tt.RightClick("inside.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(createFolder); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled") })
+	tt.Type("nested-folder")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return tt.HasText("nested-folder") })
+	if info, err := os.Stat(filepath.Join(folder, "nested-folder")); err != nil || !info.IsDir() {
+		t.Fatalf("file menu did not create a folder in the file parent: %v", err)
 	}
 
 	assertNoReactiveIssues(t, tt)
@@ -405,6 +584,141 @@ func TestDoubleClickFileAndFolderTriggersInlineRename(t *testing.T) {
 	}
 
 	assertNoReactiveIssues(t, tt)
+}
+
+func TestFileTreeFocusSurvivesOpenFileAndSupportsArrowNavigation(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.md", "b.md", "c.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool {
+		return tt.HasText("a.md") && tt.HasText("b.md") && tt.HasText("c.md")
+	})
+
+	if err := tt.Click("a.md"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "a.md" })
+	if !fileTreeRowFocused(tt, "a.md") {
+		t.Fatal("opening a file must keep focus in the file tree")
+	}
+
+	tt.Key(0, ui.KeyDown)
+	if !fileTreeRowFocused(tt, "b.md") {
+		t.Fatal("Down must move the file tree selection to the next row")
+	}
+	tt.Key(0, ui.KeyUp)
+	if !fileTreeRowFocused(tt, "a.md") {
+		t.Fatal("Up must move the file tree selection to the previous row")
+	}
+
+	tt.Key(ui.Cmd, ui.KeyN)
+	wantMenu := []string{createFile, createFolder, "重命名", "复制路径", "复制相对路径", platform.FileManagerActionLabel(), "删除"}
+	assertDrawnMenu(t, tt, wantMenu)
+	assertRowMenuPosition(t, tt, "a.md")
+	tt.Key(0, ui.KeyEscape)
+	if !fileTreeRowFocused(tt, "a.md") {
+		t.Fatal("closing the row menu must restore file tree focus")
+	}
+
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestFileTreeFocusAfterCreateRenameAndOpenFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "seed.md"), []byte("# Seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("seed.md") })
+
+	if err := tt.Click("seed.md"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "seed.md" })
+
+	// 新建文件夹后，行内重命名完成仍由文件树持有焦点
+	tt.RightClickAt(ui.Point{X: 110, Y: 430})
+	if err := tt.Click(createFolder); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" })
+	tt.Type("docs")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("docs") })
+	waitApp(t, tt, func() bool { return fileTreeRowFocused(tt, "docs") })
+
+	// 在文件夹菜单中新建文件，重命名完成仍保持文件树焦点
+	tt.Key(ui.Cmd, ui.KeyN)
+	if err := tt.Click(createFile); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled.md") })
+	tt.Type("notes")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("notes.md") })
+	waitApp(t, tt, func() bool { return fileTreeRowFocused(tt, "notes.md") })
+
+	// 重命名后焦点跟随新路径
+	if err := tt.RightClick("notes.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("重命名"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" })
+	tt.Type("final")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("final.md") })
+	waitApp(t, tt, func() bool { return fileTreeRowFocused(tt, "final.md") })
+
+	// 打开另一个文件夹后，焦点落在新文件树的第一行
+	next := t.TempDir()
+	if err := os.WriteFile(filepath.Join(next, "next.md"), []byte("# Next\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.OpenFolderPath(next)
+	waitApp(t, tt, func() bool {
+		return tt.HasText("next.md") && fileTreeRowFocused(tt, filepath.Base(next))
+	})
+
+	assertNoReactiveIssues(t, tt)
+}
+
+func fileTreeRowFocused(tt *ui.Tester, name string) bool {
+	row, ok := tt.AccessByRole(ui.RoleButton, name)
+	return ok && row.Focused
+}
+
+func assertRowMenuPosition(t *testing.T, tt *ui.Tester, rowLabel string) {
+	t.Helper()
+	row, ok := tt.AccessByRole(ui.RoleButton, rowLabel)
+	if !ok {
+		t.Fatalf("row %q not found", rowLabel)
+	}
+	menu, ok := tt.AccessByRole(ui.RoleMenu, "")
+	if !ok {
+		t.Fatal("row menu not found")
+	}
+	if menu.Bounds.Y < row.Bounds.Y+row.Bounds.H {
+		t.Fatalf("menu at %+v overlaps the selected row %+v", menu.Bounds, row.Bounds)
+	}
+	rowRight := row.Bounds.X + row.Bounds.W
+	menuRight := menu.Bounds.X + menu.Bounds.W
+	if menuRight < rowRight-8 || menuRight > rowRight+8 {
+		t.Fatalf("menu right edge %.1f is not aligned with row right edge %.1f", menuRight, rowRight)
+	}
 }
 
 func assertDrawnMenu(t *testing.T, tt *ui.Tester, want []string) {

@@ -21,22 +21,24 @@ const defaultOutlineDebounce = 150 * time.Millisecond
 
 // App 表示单窗口 MDX 应用的根状态控制器。
 type App struct {
-	Tabs          *ui.Signal[[]*Tab]
-	ActiveTabID   *ui.Signal[string]
-	ViewMode      *ui.Signal[ViewMode]
-	ImmersiveMode *ui.Signal[bool]
-	SidebarMode   *ui.Signal[SidebarMode]
-	SidebarOpen   *ui.Signal[bool]
-	SidebarWidth  *ui.Signal[float32]
-	SearchOpen    *ui.Signal[bool]
-	SearchQuery   *ui.Signal[string]
-	WorkspaceRoot *ui.Signal[string]
-	FileRows      *ui.Signal[[]workspace.FileTreeRow]
-	RenamingPath  *ui.Signal[string]
-	RecentDirs    *ui.Signal[[]string]
-	ScanTruncated *ui.Signal[bool]
-	StatusMessage *ui.Signal[string]
-	StatusSeq     *ui.Signal[uint64]
+	Tabs             *ui.Signal[[]*Tab]
+	ActiveTabID      *ui.Signal[string]
+	ViewMode         *ui.Signal[ViewMode]
+	ImmersiveMode    *ui.Signal[bool]
+	SidebarMode      *ui.Signal[SidebarMode]
+	SidebarOpen      *ui.Signal[bool]
+	SidebarWidth     *ui.Signal[float32]
+	SearchOpen       *ui.Signal[bool]
+	SearchQuery      *ui.Signal[string]
+	WorkspaceRoot    *ui.Signal[string]
+	FileRows         *ui.Signal[[]workspace.FileTreeRow]
+	FileTreeFocus    *ui.Signal[string]
+	FileTreeSelected *ui.Signal[string]
+	RenamingPath     *ui.Signal[string]
+	RecentDirs       *ui.Signal[[]string]
+	ScanTruncated    *ui.Signal[bool]
+	StatusMessage    *ui.Signal[string]
+	StatusSeq        *ui.Signal[uint64]
 
 	workspace              *workspace.Index
 	dialogs                DialogService
@@ -44,6 +46,7 @@ type App struct {
 	recent                 RecentStore
 	dirWatches             map[string]WatchHandle
 	dirWatchRef            map[string]int
+	renamedPaths           map[string]string
 	saveFunc               func(path string, content []byte) (fileio.FileStamp, error)
 	postMu                 sync.RWMutex
 	postFn                 PostFunc
@@ -81,6 +84,8 @@ func New(cfg Config) *App {
 		SearchQuery:            ui.NewSignal(""),
 		WorkspaceRoot:          ui.NewSignal(""),
 		FileRows:               ui.NewSignalFunc([]workspace.FileTreeRow(nil), nil),
+		FileTreeFocus:          ui.NewSignal(""),
+		FileTreeSelected:       ui.NewSignal(""),
 		RenamingPath:           ui.NewSignal(""),
 		RecentDirs:             ui.NewSignalFunc(initialRecent, nil),
 		ScanTruncated:          ui.NewSignal(false),
@@ -92,6 +97,7 @@ func New(cfg Config) *App {
 		recent:                 cfg.Recent,
 		dirWatches:             make(map[string]WatchHandle),
 		dirWatchRef:            make(map[string]int),
+		renamedPaths:           make(map[string]string),
 		postFn:                 cfg.Post,
 		setWindowButtonsHidden: cfg.SetWindowButtonsHidden,
 		outlineDebounce:        debounce,
@@ -216,7 +222,7 @@ func (a *App) OpenFilesDialog() {
 		}
 		a.post(func() {
 			for _, p := range paths {
-				a.OpenFile(p)
+				a.openFile(p, true)
 			}
 		})
 	}()
@@ -257,19 +263,27 @@ func (a *App) OpenPaths(paths []string, notifyErr bool) {
 		if info.IsDir() {
 			a.OpenFolderPath(p)
 		} else {
-			a.OpenFile(p)
+			a.openFile(p, true)
 		}
 	}
 }
 
 // OpenFile opens a Markdown file or activates its existing tab if already open.
 func (a *App) OpenFile(path string) {
+	a.openFile(path, false)
+}
+
+func (a *App) openFile(path string, focusTree bool) {
 	if path == "" {
 		return
 	}
+	path = a.resolveRenamedPath(path)
 	if canon, err := fileio.CanonicalPath(path); err == nil {
 		if existing := a.TabByID(canon); existing != nil {
 			a.SelectTab(existing.ID)
+			if focusTree {
+				a.focusFileTree(existing.ID)
+			}
 			return
 		}
 	}
@@ -281,11 +295,17 @@ func (a *App) OpenFile(path string) {
 			a.post(func() { a.NotifyStatus("无法打开文件：" + filepath.Base(path) + " (" + err.Error() + ")") })
 			return
 		}
-		a.post(func() { a.mountLoadedTab(res) })
+		a.post(func() {
+			a.mountLoadedTab(res)
+			if focusTree {
+				a.focusFileTree(res.CanonicalPath)
+			}
+		})
 	}()
 }
 
 func (a *App) mountLoadedTab(res fileio.ReadResult) {
+	res.CanonicalPath = a.resolveRenamedPath(res.CanonicalPath)
 	if existing := a.TabByID(res.CanonicalPath); existing != nil {
 		a.SelectTab(existing.ID)
 		return
@@ -329,6 +349,7 @@ func (a *App) SelectTab(id string) {
 		return
 	}
 	a.ActiveTabID.Set(tab.ID)
+	a.FileTreeSelected.Set(tab.ID)
 	a.syncFileParentWorkspace(tab.Path)
 	if a.ViewMode.Peek() == ModePreview {
 		tab.PreviewText.Set(tab.Editor.Buffer.Snapshot().String())

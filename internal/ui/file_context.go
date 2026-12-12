@@ -41,8 +41,7 @@ func fileBlankContextMenu(a *app.App) func(*ui.Menu) {
 	return func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		root := a.WorkspaceRoot.Peek()
-		m.Item(createFile).Disabled(root == "").OnClick(func() { a.CreateUntitledItem(false) })
-		m.Item(createFolder).Disabled(root == "").OnClick(func() { a.CreateUntitledItem(true) })
+		fileCreateMenuItems(m, a, root)
 	}
 }
 
@@ -53,9 +52,7 @@ func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d 
 		target := fileActionTarget{Path: row.Path, Name: row.Name, IsDir: row.IsDir}
 		relative := relativeWorkspacePath(root, row.Path)
 
-		if row.IsDir {
-			m.Item(createFile).Disabled(root == "").OnClick(func() { a.CreateUntitledItem(false) })
-		}
+		fileCreateMenuItems(m, a, fileCreateBaseDir(row))
 		m.Item("重命名").OnClick(func() { a.StartRename(row.Path) })
 		m.Separator()
 		m.Item("复制路径").OnClick(func() { c.WriteClipboard(row.Path) })
@@ -79,6 +76,24 @@ func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d 
 		m.Separator()
 		m.Item("删除").Danger().OnClick(func() { d.deleting.Set(target) })
 	}
+}
+
+// fileCreateMenuItems keeps file and folder menus on the same create actions.
+func fileCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
+	disabled := a.WorkspaceRoot.Peek() == "" || baseDir == ""
+	m.Item(createFile).Disabled(disabled).OnClick(func() {
+		a.CreateUntitledItemIn(baseDir, false)
+	})
+	m.Item(createFolder).Disabled(disabled).OnClick(func() {
+		a.CreateUntitledItemIn(baseDir, true)
+	})
+}
+
+func fileCreateBaseDir(row workspace.FileTreeRow) string {
+	if row.IsDir {
+		return row.Path
+	}
+	return filepath.Dir(row.Path)
 }
 
 // fileInlineRenameInput 在文件树当前行内原地编辑文件或文件夹名称

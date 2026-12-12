@@ -111,7 +111,13 @@ func (idx *Index) ToggleDir(dirPath string) error {
 		return nil
 	}
 	if idx.expanded[node.path] {
-		delete(idx.expanded, node.path)
+		// 收起父目录时一并清除后代展开状态，下次展开从折叠层级重新开始
+		prefix := node.path + string(filepath.Separator)
+		for path := range idx.expanded {
+			if path == node.path || strings.HasPrefix(path, prefix) {
+				delete(idx.expanded, path)
+			}
+		}
 		return nil
 	}
 	if !node.loaded {
@@ -120,6 +126,53 @@ func (idx *Index) ToggleDir(dirPath string) error {
 		}
 	}
 	idx.expanded[node.path] = true
+	return nil
+}
+
+// EnsureDirExpanded expands dirPath and its ancestors without collapsing an already expanded branch.
+func (idx *Index) EnsureDirExpanded(dirPath string) error {
+	if idx.root == nil {
+		return nil
+	}
+	canon, err := fileio.CanonicalPath(dirPath)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(idx.rootPath, canon)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+
+	node := idx.root
+	if !node.loaded {
+		if err := idx.syncChildren(node, idx.filesOnly); err != nil {
+			return err
+		}
+	}
+	idx.expanded[node.path] = true
+	if rel == "." {
+		return nil
+	}
+
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if !node.loaded {
+			if err := idx.syncChildren(node, idx.filesOnly); err != nil {
+				return err
+			}
+		}
+		var next *fileNode
+		for _, child := range node.children {
+			if child.name == part {
+				next = child
+				break
+			}
+		}
+		if next == nil || !next.isDir {
+			return nil
+		}
+		node = next
+		idx.expanded[node.path] = true
+	}
 	return nil
 }
 

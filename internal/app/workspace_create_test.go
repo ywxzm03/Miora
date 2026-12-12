@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"mdx/internal/fileio"
 )
 
 func TestCreateFolderFromSingleFileWorkspace(t *testing.T) {
@@ -32,4 +34,36 @@ func TestCreateFolderFromSingleFileWorkspace(t *testing.T) {
 	if h.app.ActiveTab() != active {
 		t.Fatal("creating a folder changed the active document")
 	}
+}
+
+func TestCreateUntitledItemInSelectedDirectory(t *testing.T) {
+	h := newHarness(t, nil)
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "notes")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonNested, err := fileio.CanonicalPath(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.OpenFolderPath(dir)
+	h.waitUntil("open folder", func() bool {
+		for _, row := range h.app.FileRows.Peek() {
+			if row.Path == canonNested {
+				return true
+			}
+		}
+		return false
+	})
+
+	h.app.CreateUntitledItemIn(canonNested, false)
+	h.waitUntil("create nested file", func() bool {
+		for _, row := range h.app.FileRows.Peek() {
+			if row.Name == "Untitled.md" && filepath.Dir(row.Path) == canonNested {
+				return true
+			}
+		}
+		return false
+	})
 }
