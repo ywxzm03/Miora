@@ -31,7 +31,7 @@ func (a *App) OpenFolderPath(dir string) {
 	a.WorkspaceRoot.Set(a.workspace.RootPath())
 	a.RebuildFileRows()
 	a.focusFileTree("")
-	a.recordRecentDir(a.workspace.RootPath())
+	a.recordWorkspaceTopLevel(a.workspace.RootPath())
 	a.startBackgroundScan()
 }
 
@@ -231,6 +231,7 @@ func (a *App) DeleteWorkspaceItem(targetPath string, directory bool, done func(e
 
 func (a *App) clearWorkspace() {
 	a.workspace.Clear()
+	a.workspaceTopLevel = ""
 	a.WorkspaceRoot.Set("")
 	a.SearchQuery.Set("")
 	a.SearchOpen.Set(false)
@@ -390,4 +391,5 @@ func (a *App) syncFileParentWorkspace(filePath string) {
 	a.ScanTruncated.Set(false)
 	a.WorkspaceRoot.Set(a.workspace.RootPath())
 	a.RebuildFileRows()
+	a.recordWorkspaceTopLevel(a.workspace.RootPath())
 }

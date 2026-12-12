@@ -64,9 +64,11 @@ func readerTopFadeHeightFor(immersive, windowHeight float32) float32 {
 }
 
 func readerTopFadeOpacity(immersive, windowHeight, scrollY float32) float32 {
-	fadeHeight := readerTopFadeHeightFor(immersive, windowHeight)
-	scrollPastTop := max(0, scrollY-readerTopPaddingFor(immersive, windowHeight))
-	return immersive * min(1, scrollPastTop/fadeHeight)
+	return immersive * readerEdgeFadeOpacity(scrollY, readerTopPaddingFor(immersive, windowHeight), readerTopFadeHeightFor(immersive, windowHeight))
+}
+
+func readerEdgeFadeOpacity(distance, padding, fadeHeight float32) float32 {
+	return min(1, max(0, distance-padding)/fadeHeight)
 }
 
 func readerTextMaxWidth(readerWidth, immersive, horizontalPadding float32) float32 {
@@ -92,7 +94,14 @@ func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, imme
 			editScroll := ui.NewSignal(float32(tab.Editor.ScrollY()))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				conflictBannerView(a, tab)
-				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).DrawOver(func(p *ui.Painter, r ui.Rect) {
+					if a.ViewMode.Peek() == app.ModePreview {
+						drawReaderBottomEdge(p, r, tab.PreviewScroll.MaxY()-tab.PreviewScroll.Y())
+						return
+					}
+					m := editorReaderScroll(tab.Editor, r.H)
+					drawReaderBottomEdge(p, r, m.maxY-m.y)
+				}).Children(func() {
 					ui.Show(func() bool { return a.ViewMode.Get() == app.ModePreview }, func() {
 						previewTabView(a, tab, vb, readerWidth, immersive)
 					}, func() {
@@ -104,7 +113,6 @@ func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, imme
 						}
 						return editScroll.Get()
 					})
-					readerBottomEdge()
 				})
 			})
 		})
@@ -136,20 +144,19 @@ func readerTopEdgeFade(immersive *ui.Animated, scrollY func() float32) {
 
 const (
 	readerBottomFadeHeight = 56
-	previewBottomPadding   = 28
+	readerBottomPadding    = readerBottomFadeHeight
 )
 
-// readerBottomEdge 让靠近窗口底部的正文渐隐到阅读区背景
-func readerBottomEdge() {
-	c := ui.Current()
-	ui.Show(func() bool { return !c.Preferences().ReduceTransparency }, func() {
-		ui.Box().Style(
-			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(readerBottomFadeHeight),
-			ui.GradientFill(ui.LinearGradient{
-				From: lightPalette.EditorBg.Alpha(0), To: lightPalette.EditorBg, Angle: 180,
-			}),
-		).IgnoreInput(true)
-	})
+// drawReaderBottomEdge 越接近文末，底部渐隐越弱
+func drawReaderBottomEdge(p *ui.Painter, r ui.Rect, remaining float32) {
+	opacity := readerEdgeFadeOpacity(remaining, readerBottomPadding, readerBottomFadeHeight)
+	if opacity <= 0 || p.Preferences().ReduceTransparency {
+		return
+	}
+	height := min(r.H, readerBottomFadeHeight)
+	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - height, W: r.W, H: height}, ui.LinearGradient{
+		From: lightPalette.EditorBg.Alpha(0), To: lightPalette.EditorBg.Alpha(opacity), Angle: 180,
+	}, 0)
 }
 
 func conflictBannerView(a *app.App, tab *app.Tab) {
@@ -241,6 +248,15 @@ func editTabView(
 	c := ui.Current()
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
 
+	outlineMotion := ui.NewAnimated(1, outlineScrollMotion)
+	var scrollOutline func(progress float32)
+	stopOutlineScroll := func() {
+		if scrollOutline != nil {
+			scrollOutline = nil
+			outlineMotion.Stop()
+		}
+	}
+
 	var urlCtrl *markdownURLController
 	if isMarkdownEditor(tab.Editor) {
 		urlCtrl = newMarkdownURLController(tab.Editor, c.OpenURL)
@@ -249,8 +265,12 @@ func editTabView(
 	}
 	baseInput := tab.Editor.OnInput
 	tab.Editor.OnInput = func(ev editor.InputEvent) bool {
+		movesViewport := editorInputMayMoveViewport(ev.Kind)
+		if movesViewport {
+			stopOutlineScroll()
+		}
 		handled := baseInput != nil && baseInput(ev)
-		if editorInputMayMoveViewport(ev.Kind) {
+		if movesViewport {
 			c.Post(func() {
 				editScroll.Set(float32(tab.Editor.ScrollY()))
 			})
@@ -279,6 +299,9 @@ func editTabView(
 	}
 	pose, onScroll := readerElasticScroll(read, scrollTo)
 	viewport.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
+			stopOutlineScroll()
+		}
 		if onScroll(ev) {
 			return true
 		}
@@ -325,6 +348,58 @@ func editTabView(
 		wrap.Children(func() {
 			edEl = editor.View(tab.Editor).
 				Style(s.Width(s.Fill), s.Height(s.Fill))
+			// 将留白附在最后一行之后，使它随正文滚动
+			ui.Watch(tab.Editor.Version, func(_, _ uint64) {
+				last := tab.Editor.Buffer.LineCount() - 1
+				blocks := tab.Editor.Blocks()
+				if len(blocks) > 0 && blocks[0].Line == last {
+					return
+				}
+				tab.Editor.SetBlocks([]editor.Block{{
+					Line:   last,
+					Height: readerBottomPadding,
+					Content: func(el ui.Element, _ editor.Block) {
+						el.Children(func() { ui.Box().Style(s.Height(readerBottomPadding)) })
+					},
+				}})
+				edEl.Relayout()
+			})
+			advanceOutline := func(progress float32) {
+				if scrollOutline != nil {
+					scrollOutline(progress)
+					if progress == 1 {
+						scrollOutline = nil
+					}
+				}
+			}
+			ui.Watch(outlineMotion.Get, func(progress, _ float32) {
+				advanceOutline(progress)
+			})
+			vb.editOutline = func(line int) {
+				stopOutlineScroll()
+				ed := tab.Editor
+				start := ed.ScrollY()
+				ed.GoTo(editor.Pos{Line: line})
+				edEl.Relayout()
+				caret, ok := ed.Rect(ed.Cursor())
+				if !ok || (caret.Y >= 0 && float64(caret.Y+caret.H) <= ed.ViewportHeight()) {
+					return
+				}
+				// 取消编辑器自动定位，用同一条动画曲线滚动到光标
+				ed.SetScrollY(start)
+				scrollOutline = func(progress float32) {
+					height := ed.ViewportHeight()
+					end := ed.LineTop(line) - (height-float64(caret.H))/2
+					end = max(0, min(end, ed.LineTop(ed.Buffer.LineCount())-height))
+					scrollTo(float32(start + (end-start)*float64(progress)))
+				}
+				outlineMotion.Jump(0)
+				outlineMotion.Set(1)
+				if outlineMotion.Peek() == 1 {
+					advanceOutline(1)
+				}
+			}
+			ui.OnCleanup(func() { vb.editOutline = nil })
 			if a.RenamingPath.Peek() == "" && a.FileTreeFocus.Peek() == "" && !vb.fileTree.FocusWithin() {
 				edEl.Focus()
 			}
@@ -365,7 +440,7 @@ func previewTabView(
 			ui.Box().Style(
 				s.Width(s.Fill),
 				s.Align(s.Center),
-				s.Padding(readerTopPadding, previewHorizontalPadding, previewBottomPadding, previewHorizontalPadding),
+				s.Padding(readerTopPadding, previewHorizontalPadding, readerBottomPadding, previewHorizontalPadding),
 				s.PaddingTop(func() float32 {
 					return readerTopPaddingFor(immersive.Get(), c.Size().Get().Height)
 				}),
@@ -482,16 +557,21 @@ func previewTabView(
 
 						// Watch committed scroll offset & content height changes to sync active outline heading.
 						type scrollSample struct {
-							y    float32
-							maxY float32
+							y, maxY   float32
+							scrolling bool
 						}
 						ui.Watch(func() scrollSample {
 							return scrollSample{
-								y:    tab.PreviewScroll.Y(),
-								maxY: tab.PreviewScroll.MaxY(),
+								y:         state.Y(),
+								maxY:      state.MaxY(),
+								scrolling: state.Scrolling(),
 							}
-						}, func(_, _ scrollSample) {
-							updatePreviewActiveHeading(tab, mount)
+						}, func(next, prev scrollSample) {
+							// 大纲点击触发的滚动经过其他标题时，保留已点选的标题
+							if next.scrolling {
+								return
+							}
+							updatePreviewActiveHeading(tab, mount, prev.scrolling && next.y == next.maxY)
 						})
 					})
 				})
@@ -510,25 +590,43 @@ func nestedPreviewMarkdownView(src string, ctx *previewRenderCtx) {
 	v.Style(s.LetterSpacing(markdownLetterSpacing))
 }
 
-func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount) {
+func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount, landedAtBottom bool) {
 	if !mount.scrollEl.Valid() || len(mount.sentinels) == 0 {
 		return
 	}
-	topThreshold := mount.scrollEl.Bounds().Y + 20
-	bestOrd := -1
-	bestY := float32(-1e9)
+	viewport := mount.scrollEl.Bounds()
+	topThreshold := viewport.Y + 20
+	viewportBottom := viewport.Y + viewport.H
+	passedOrd, passedY := -1, float32(0)
+	visibleOrd, visibleY := -1, float32(0)
 	for ord, sent := range mount.sentinels {
 		if !sent.Valid() {
 			continue
 		}
 		y := sent.Bounds().Y
-		if y <= topThreshold && (bestOrd == -1 || y > bestY || (y == bestY && ord > bestOrd)) {
-			bestOrd = ord
-			bestY = y
+		// 到达文末时，目标标题可能仍在视口中间
+		if landedAtBottom && ord == tab.ActiveHeading.Peek() && y >= viewport.Y && y < viewportBottom {
+			return
+		}
+		if y <= topThreshold {
+			if passedOrd == -1 || y > passedY || (y == passedY && ord > passedOrd) {
+				passedOrd, passedY = ord, y
+			}
+			continue
+		}
+		if y < viewportBottom {
+			if visibleOrd == -1 || y < visibleY || (y == visibleY && ord < visibleOrd) {
+				visibleOrd, visibleY = ord, y
+			}
 		}
 	}
-	if bestOrd >= 0 {
-		tab.ActiveHeading.Set(bestOrd)
+	// 上一标题仍在视口内时保留高亮，离开后由首个可见标题接管
+	if passedOrd >= 0 && passedY >= viewport.Y {
+		tab.ActiveHeading.Set(passedOrd)
+	} else if visibleOrd >= 0 {
+		tab.ActiveHeading.Set(visibleOrd)
+	} else if passedOrd >= 0 {
+		tab.ActiveHeading.Set(passedOrd)
 	}
 }
 

@@ -10,17 +10,37 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"mdx/internal/app"
 )
 
 func TestEditorStopsAtLastLine(t *testing.T) {
 	a, tt := openReaderScrollFixture(t)
-	tt.Scroll(ui.Point{X: 540, Y: 400}, 0, 100000)
 	ed := a.ActiveTab().Editor
-	want := ed.LineTop(ed.Buffer.LineCount()) - ed.ViewportHeight()
-	if want <= 0 || ed.ScrollY() < want-1 || ed.ScrollY() > want+1 {
-		t.Fatalf("editor bottom scroll offset = %g, want %g", ed.ScrollY(), want)
+	for _, stage := range []string{"initial", "append", "same line count"} {
+		switch stage {
+		case "append":
+			end := ed.Buffer.Len()
+			ed.Select(end, end)
+			tt.Type("\n新增结尾")
+		case "same line count":
+			newline := strings.IndexByte(ed.Buffer.String(), '\n')
+			end := ed.Buffer.Len()
+			ed.Buffer.Edit(editor.Edit{Start: newline, End: newline + 1}, editor.Edit{Start: end, End: end, Text: "\n新的最后一行"})
+			tt.Frame()
+		}
+		tt.Scroll(ui.Point{X: 540, Y: 400}, 0, 100000)
+		tt.Advance(time.Second)
+		want := ed.LineTop(ed.Buffer.LineCount()) - ed.ViewportHeight()
+		if want <= 0 || math.Abs(ed.ScrollY()-want) > 1 {
+			t.Fatalf("%s: editor bottom scroll offset = %g, want %g", stage, ed.ScrollY(), want)
+		}
+		last, ok := ed.Rect(ed.Buffer.Len())
+		gap := ed.ViewportHeight() - float64(last.Y+last.H)
+		if !ok || math.Abs(gap-readerBottomPadding) > 1 {
+			t.Fatalf("%s: space below last line = %g, want %d", stage, gap, readerBottomPadding)
+		}
 	}
 }
 
@@ -105,28 +125,61 @@ func TestReaderBottomEdgeInBothModes(t *testing.T) {
 			if scrollY() <= before {
 				t.Errorf("immersive=%v mode=%v: wheel at the window bottom did not scroll", immersive, mode)
 			}
-			faded := tt.Image()
-			tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
-			sharp := tt.Image()
-			tt.SetPreferences(ui.Preferences{})
-			lightened := 0
-			darkened := 0
-			for y := 700 - readerBottomFadeHeight; y < 700; y++ {
-				for x := 0; x < 1080; x++ {
-					base, tint := sharp.RGBAAt(x, y), faded.RGBAAt(x, y)
-					if int(tint.R) > int(base.R)+2 {
-						lightened++
-					}
-					if int(tint.R)+2 < int(base.R) {
-						darkened++
-					}
-				}
-			}
+			lightened, darkened := readerBottomFadePixels(tt)
 			if lightened == 0 || darkened != 0 {
 				t.Errorf("immersive=%v mode=%v: bottom edge should fade in place, got %d lightened and %d darkened pixels", immersive, mode, lightened, darkened)
 			}
+
+			tt.Scroll(ui.Point{X: 620, Y: 690}, 0, 100000)
+			tt.Advance(time.Second)
+			var lastBottom float32
+			if mode == app.ModePreview {
+				last, ok := tt.Find("最后一行")
+				if !ok {
+					t.Fatal("missing last preview line")
+				}
+				lastBottom = last.Y + last.H
+			} else {
+				last, ok := tab.Editor.Rect(tab.Editor.Buffer.Len())
+				field, fieldOK := tt.AccessByRole(ui.RoleTextField, "")
+				if !ok || !fieldOK {
+					t.Fatal("missing last editor line")
+				}
+				lastBottom = field.Bounds.Y + last.Y + last.H
+			}
+			if want := 700 - readerBottomPadding; math.Abs(float64(lastBottom)-float64(want)) > 1 {
+				t.Errorf("immersive=%v mode=%v: last line ends at %g, want %d", immersive, mode, lastBottom, want)
+			}
+			end := scrollY()
+			tt.Scroll(ui.Point{X: 620, Y: 620}, 0, -readerBottomPadding/2)
+			tt.Advance(300 * time.Millisecond)
+			if distance := end - scrollY(); distance <= 0 || distance >= readerBottomPadding {
+				t.Fatalf("immersive=%v mode=%v: expected to scroll back within the end padding, distance=%g", immersive, mode, distance)
+			}
+			if lightened, darkened := readerBottomFadePixels(tt); lightened != 0 || darkened != 0 {
+				t.Errorf("immersive=%v mode=%v: text near the end should stay sharp, got %d lightened and %d darkened pixels", immersive, mode, lightened, darkened)
+			}
 		}
 	}
+}
+
+func readerBottomFadePixels(tt *ui.Tester) (lightened, darkened int) {
+	faded := tt.Image()
+	tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	sharp := tt.Image()
+	tt.SetPreferences(ui.Preferences{})
+	bounds := faded.Bounds()
+	for y := bounds.Max.Y - readerBottomFadeHeight; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			delta := int(faded.RGBAAt(x, y).R) - int(sharp.RGBAAt(x, y).R)
+			if delta > 2 {
+				lightened++
+			} else if delta < -2 {
+				darkened++
+			}
+		}
+	}
+	return
 }
 
 func TestImmersiveTopEdgeStaysSharpAtDocumentStart(t *testing.T) {

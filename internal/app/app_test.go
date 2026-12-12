@@ -595,6 +595,53 @@ func TestRecentDirsRecordsFolderAndFileParent(t *testing.T) {
 	}
 }
 
+func TestRecentDirsKeepsOriginalTopLevelFolderForNestedNavigation(t *testing.T) {
+	root := t.TempDir()
+	dirA := filepath.Join(root, "A")
+	dirB := filepath.Join(dirA, "B")
+	dirC := filepath.Join(root, "C")
+	for _, dir := range []string{dirB, dirC} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fileB := filepath.Join(dirB, "note.md")
+	if err := os.WriteFile(fileB, []byte("# Note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	canonA, _ := fileio.CanonicalPath(dirA)
+	canonB, _ := fileio.CanonicalPath(dirB)
+	canonC, _ := fileio.CanonicalPath(dirC)
+
+	h := newHarness(t, &memRecentStore{})
+	h.app.OpenFolderPath(dirA)
+	if got := h.app.RecentDirs.Peek(); len(got) != 1 || got[0] != canonA {
+		t.Fatalf("RecentDirs after opening A = %v, want [%s]", got, canonA)
+	}
+
+	// Entering a nested folder changes the workspace root, not the top-level recent entry.
+	h.app.OpenFolderPath(dirB)
+	if got := h.app.WorkspaceRoot.Peek(); got != canonB {
+		t.Fatalf("WorkspaceRoot after entering B = %q, want %q", got, canonB)
+	}
+	if got := h.app.RecentDirs.Peek(); len(got) != 1 || got[0] != canonA {
+		t.Fatalf("RecentDirs after entering B = %v, want [%s]", got, canonA)
+	}
+
+	// Opening a file inside the nested folder must also keep A.
+	h.app.OpenFile(fileB)
+	h.waitUntil("open nested file", func() bool { return len(h.app.Tabs.Peek()) == 1 })
+	if got := h.app.RecentDirs.Peek(); len(got) != 1 || got[0] != canonA {
+		t.Fatalf("RecentDirs after opening B/note.md = %v, want [%s]", got, canonA)
+	}
+
+	// A folder outside the original top-level root starts a new recent session.
+	h.app.OpenFolderPath(dirC)
+	if got := h.app.RecentDirs.Peek(); len(got) != 2 || got[0] != canonC || got[1] != canonA {
+		t.Fatalf("RecentDirs after opening C = %v, want [%s %s]", got, canonC, canonA)
+	}
+}
+
 func TestSetCodeBlockLanguageUpdatesBufferDirtyAndPreview(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "snippet.md")

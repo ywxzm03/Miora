@@ -10,6 +10,17 @@ import (
 	mdxmd "mdx/internal/markdown"
 )
 
+const (
+	outlineRowHeight  = 36
+	outlinePillHeight = 32
+)
+
+var outlinePillSlide = ui.Animate(&ui.Transition{
+	Position:  true,
+	Width:     true,
+	Animation: workspaceMotion,
+})
+
 func outlineTreeView(a *app.App, vb *viewBridge) {
 	ui.DynamicOn(a.ActiveTabID.Get, func(tabID string) {
 		tab := a.TabByID(tabID)
@@ -39,13 +50,44 @@ func outlineTreeView(a *app.App, vb *viewBridge) {
 				s.Height(s.Fill),
 				s.Padding(6, 10, 16, 12),
 			).Children(func() {
-				ui.For(rowsMemo, func(r mdxmd.OutlineRow) string {
-					return strconv.Itoa(r.Item.Ordinal) + ":" + r.Item.Text
-				}, func(row mdxmd.OutlineRow) {
-					outlineRowView(a, vb, row, isActive)
+				ui.Column().Style(s.Width(s.Fill)).Children(func() {
+					outlineSelectionPill(tab, rowsMemo.Get)
+					ui.For(rowsMemo, func(r mdxmd.OutlineRow) string {
+						return strconv.Itoa(r.Item.Ordinal) + ":" + r.Item.Text
+					}, func(row mdxmd.OutlineRow) {
+						outlineRowView(a, vb, row, isActive)
+					})
 				})
 			})
 		})
+	})
+}
+
+// outlineSelectionPill 在大纲行背后用同一个胶囊跟随选中项
+func outlineSelectionPill(tab *app.Tab, rows func() []mdxmd.OutlineRow) {
+	type position struct{ index, depth int }
+	selected := ui.NewMemoFunc(func() position {
+		ord := tab.ActiveHeading.Get()
+		for i, row := range rows() {
+			if row.Item.Ordinal == ord {
+				return position{index: i, depth: row.Depth}
+			}
+		}
+		return position{index: -1}
+	}, nil)
+	ui.Show(func() bool { return selected.Get().index >= 0 }, func() {
+		ui.Box().PassThrough(true).Style(
+			s.Position(s.Absolute),
+			s.Top(func() float32 {
+				return float32(selected.Get().index*outlineRowHeight + (outlineRowHeight-outlinePillHeight)/2)
+			}),
+			s.Left(func() float32 { return float32(selected.Get().depth) * outlineGuideSpec.indent }),
+			s.Right(0),
+			s.Height(outlinePillHeight),
+			s.Radius(lightPalette.PillRadius),
+			s.Background(lightPalette.PillBg),
+			outlinePillSlide,
+		)
 	})
 }
 
@@ -53,7 +95,7 @@ func outlineRowView(a *app.App, vb *viewBridge, row mdxmd.OutlineRow, isActive *
 	ord := row.Item.Ordinal
 	el := ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(36),
+		s.Height(outlineRowHeight),
 		s.Align(s.Center),
 	)
 	if draw := treeGuideDrawer(row.Depth, row.Guides, row.IsLast, row.HasChildren, outlineGuideSpec, lightPalette.GuideLine); draw != nil {
@@ -64,14 +106,19 @@ func outlineRowView(a *app.App, vb *viewBridge, row mdxmd.OutlineRow, isActive *
 		base := s.Of(
 			s.Grow(1),
 			s.MinWidth(0),
-			s.Height(32),
+			s.Height(outlinePillHeight),
 			s.Padding(0, 14, 0, 10),
 			s.Align(s.Center),
 			s.Radius(lightPalette.PillRadius),
 			s.Cursor(s.CursorPointer),
 		)
-		ui.Row().Role(ui.RoleButton).Label(row.Item.Text).Style(s.Dynamic(func() s.Attr {
-			return selectablePillStyle(isActive.Is(ord), base)
+		ui.Row().Role(ui.RoleButton).Label(row.Item.Text).AccessSelected(func() bool {
+			return isActive.Is(ord)
+		}).Style(s.Dynamic(func() s.Attr {
+			if isActive.Is(ord) {
+				return s.Of(base, s.TextColor(lightPalette.TextPrimary))
+			}
+			return selectablePillStyle(false, base)
 		})).OnClick(func() {
 			vb.jumpOutline(a, ord)
 		}).Children(func() {

@@ -3,11 +3,29 @@ package app
 import (
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"mdx/internal/fileio"
 )
 
 const maxRecentDirs = 5
+
+// recordWorkspaceTopLevel records the original top-level directory and treats descendant folders as navigation.
+func (a *App) recordWorkspaceTopLevel(dir string) {
+	if dir == "" {
+		return
+	}
+	if a.workspaceTopLevel != "" && isNestedWorkspacePath(a.workspaceTopLevel, dir) {
+		return
+	}
+	a.workspaceTopLevel = dir
+	a.recordRecentDir(dir)
+}
+
+func isNestedWorkspacePath(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
 
 func (a *App) recordRecentDir(canon string) {
 	prev := a.RecentDirs.Peek()

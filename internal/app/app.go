@@ -41,6 +41,7 @@ type App struct {
 	StatusSeq        *ui.Signal[uint64]
 
 	workspace              *workspace.Index
+	workspaceTopLevel      string // 当前工作区会话最初打开的顶级目录
 	dialogs                DialogService
 	watcher                WatchService
 	recent                 RecentStore
@@ -338,7 +339,6 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 	a.ActiveTabID.Set(tab.ID)
 	a.watchTabDir(tab.Path)
 	a.syncFileParentWorkspace(tab.Path)
-	a.recordRecentDir(filepath.Dir(tab.Path))
 	a.parseOutlineNow(tab)
 }
 
@@ -432,25 +432,18 @@ func (a *App) ToggleViewMode() {
 	a.NotifyStatus("已切换至编辑模式")
 }
 
-// JumpOutline activates heading ord on the active tab. In edit mode it moves the editor cursor;
-// in preview mode it returns the tab ID and anchor name for the UI preview view to scroll to.
-func (a *App) JumpOutline(ord int) (tabID, anchor string, needsPreviewScroll bool) {
+// SelectOutlineHeading selects a heading on the active tab and returns its location.
+func (a *App) SelectOutlineHeading(ord int) (*Tab, markdown.HeadingItem, bool) {
 	tab := a.ActiveTab()
 	if tab == nil {
-		return "", "", false
+		return nil, markdown.HeadingItem{}, false
 	}
 	items := tab.Outline.Peek().Items
 	if ord < 0 || ord >= len(items) {
-		return "", "", false
+		return nil, markdown.HeadingItem{}, false
 	}
 	tab.ActiveHeading.Set(ord)
-
-	if a.ViewMode.Peek() == ModeEdit {
-		line := max(items[ord].SourceLine-1, 0)
-		tab.Editor.GoTo(editor.Pos{Line: line, Col: 0})
-		return "", "", false
-	}
-	return tab.ID, markdown.OutlineAnchor(ord), true
+	return tab, items[ord], true
 }
 
 // SyncTabText reconciles dirty status, preview text, and debounced outline parsing after buffer changes.

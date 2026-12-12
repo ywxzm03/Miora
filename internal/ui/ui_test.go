@@ -303,6 +303,216 @@ func TestTabDirtyDotLifecycleAndOutlineSync(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestPreviewScrollTracksOutlineHeading(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "outline.md")
+	source := "# 第一节\n\n" +
+		strings.Repeat("第一节正文。\n\n", 45) +
+		"# 第二节\n\n" +
+		strings.Repeat("第二节正文。\n\n", 45) +
+		"# 第三节\n\n结束"
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 3
+	})
+	tab := a.ActiveTab()
+
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
+	if err := tt.Click("切换侧栏视图"); err != nil {
+		t.Fatal(err)
+	}
+	a.ToggleViewMode()
+	tt.Frame()
+
+	scroll, ok := tt.AccessByRole(ui.RoleScroll, "")
+	if !ok {
+		t.Fatal("missing preview scroll view")
+	}
+	for range 40 {
+		if heading, found := tt.AccessByRole(ui.RoleHeading, "第二节"); found && heading.Bounds.H > 0 {
+			break
+		}
+		tab.PreviewScroll.ScrollTo(0, tab.PreviewScroll.Y()+120)
+		tt.Frame()
+	}
+	heading, ok := tt.AccessByRole(ui.RoleHeading, "第二节")
+	if !ok || heading.Bounds.H == 0 {
+		t.Fatal("second heading did not become visible")
+	}
+	tab.PreviewScroll.ScrollTo(0, tab.PreviewScroll.Y()+heading.Bounds.Y-(scroll.Bounds.Y+20))
+	tt.Frame()
+	tt.Advance(32 * time.Millisecond)
+
+	if got := tab.ActiveHeading.Peek(); got != 1 {
+		t.Fatalf("ActiveHeading after scrolling to the second heading = %d, want 1", got)
+	}
+	selected, ok := tt.AccessByRole(ui.RoleButton, "第二节")
+	if !ok || !selected.Selected {
+		t.Fatalf("outline selection = %+v, found=%v, want 第二节 selected", selected, ok)
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestPreviewOutlineClickScrollsSmoothly(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "outline-smooth.md")
+	source := "# 第一节\n\n" +
+		strings.Repeat("第一节正文。\n\n", 45) +
+		"## 第二节\n\n" +
+		strings.Repeat("第二节正文。\n\n", 45) +
+		"# 第三节\n\n# 第四节\n\n结束"
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 4
+	})
+	tab := a.ActiveTab()
+
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
+	if err := tt.Click("切换侧栏视图"); err != nil {
+		t.Fatal(err)
+	}
+	a.ToggleViewMode()
+	tt.Frame()
+
+	scroll, ok := tt.AccessByRole(ui.RoleScroll, "")
+	if !ok {
+		t.Fatal("missing preview scroll view")
+	}
+	first, ok := tt.AccessByRole(ui.RoleButton, "第一节")
+	if !ok || !first.Selected {
+		t.Fatal("first outline heading should be selected before clicking the second")
+	}
+	second, ok := tt.AccessByRole(ui.RoleButton, "第二节")
+	if !ok {
+		t.Fatal("missing second outline heading")
+	}
+	if err := tt.Click("第二节"); err != nil {
+		t.Fatal(err)
+	}
+	if !tab.PreviewScroll.Scrolling() {
+		t.Fatal("outline click jumped without a scrolling animation")
+	}
+	gapX := int(first.Bounds.X + first.Bounds.W - 24)
+	gapY := int((first.Bounds.Y + first.Bounds.H + second.Bounds.Y) / 2)
+	fill := lightPalette.PillBg
+	pillColor := color.RGBA{R: fill.R, G: fill.G, B: fill.B, A: fill.A}
+	pillCrossedGap := false
+	for frame := range 30 {
+		if selected, ok := tt.AccessByRole(ui.RoleButton, "第二节"); !ok || !selected.Selected {
+			t.Fatalf("outline lost its selected destination at scroll offset %v", tab.PreviewScroll.Y())
+		}
+		if y := tab.PreviewScroll.Y(); frame == 4 && (y <= 0 || y >= tab.PreviewScroll.MaxY()) {
+			t.Fatalf("mid-scroll position = %v, want between start and end", y)
+		}
+		img := tt.Image()
+		pillPixels := 0
+		for y := int(first.Bounds.Y); y < int(second.Bounds.Y+second.Bounds.H); y++ {
+			if img.RGBAAt(gapX, y) == pillColor {
+				pillPixels++
+			}
+		}
+		if pillPixels < outlinePillHeight-2 || pillPixels > outlinePillHeight {
+			t.Fatalf("frame %d: painted capsule height = %d, want one capsule", frame, pillPixels)
+		}
+		pillCrossedGap = pillCrossedGap || img.RGBAAt(gapX, gapY) == pillColor
+		tt.Frame()
+	}
+	if !pillCrossedGap {
+		t.Fatal("outline selection did not slide across the gap between rows")
+	}
+	heading, ok := tt.AccessByRole(ui.RoleHeading, "第二节")
+	if !ok {
+		t.Fatal("second heading missing after outline jump")
+	}
+	if math.Abs(float64(heading.Bounds.Y-scroll.Bounds.Y)) > 60 {
+		t.Fatalf("second heading top = %v, scroll top = %v", heading.Bounds.Y, scroll.Bounds.Y)
+	}
+	if err := tt.Click("第四节"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if selected, ok := tt.AccessByRole(ui.RoleButton, "第四节"); !ok || !selected.Selected {
+		t.Fatal("outline lost its selection after scrolling to the last heading")
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestEditOutlineClickScrollsSmoothly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "outline-edit.md")
+	source := "# 第一节\n\n" + strings.Repeat("第一节正文。\n\n", 45) +
+		"# 第二节\n\n" + strings.Repeat("第二节正文。\n\n", 45)
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 2
+	})
+	tab := a.ActiveTab()
+	ed := tab.Editor
+	tt.MoveTo(ui.Point{X: 120, Y: 40})
+	if err := tt.Click("切换侧栏视图"); err != nil {
+		t.Fatal(err)
+	}
+	line := tab.Outline.Peek().Items[1].SourceLine - 1
+	if err := tt.Click("第二节"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ed.CursorPos(); got != (editor.Pos{Line: line}) {
+		t.Fatalf("editor cursor after outline click = %+v, want start of line %d", got, line)
+	}
+	start := ed.ScrollY()
+	tt.Advance(64 * time.Millisecond)
+	middle := ed.ScrollY()
+	tt.Advance(400 * time.Millisecond)
+	end := ed.ScrollY()
+	if start >= middle || middle >= end {
+		t.Fatalf("editor scroll positions = %v, %v, %v, want gradual movement", start, middle, end)
+	}
+	if r, ok := ed.Rect(ed.Cursor()); !ok || r.Y < 0 || float64(r.Y+r.H) > ed.ViewportHeight() {
+		t.Fatalf("target caret is outside the editor after scrolling: %+v, found=%t", r, ok)
+	}
+
+	if err := tt.Click("第一节"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(64 * time.Millisecond)
+	tt.Scroll(ui.Point{X: 540, Y: 400}, 0, 120)
+	tt.Advance(400 * time.Millisecond)
+	if ed.ScrollY() <= 0 {
+		t.Fatal("wheel input did not interrupt the outline scroll back to the top")
+	}
+
+	tt.SetReduceMotion(true)
+	if err := tt.Click("第一节"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ed.ScrollY(); got != 0 {
+		t.Fatalf("editor scrolled to %v with reduced motion, want 0 immediately", got)
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
 func TestTabWidthStableOnBoldToggle(t *testing.T) {
 	dir := t.TempDir()
 	p1 := filepath.Join(dir, "Chapter-01.md")

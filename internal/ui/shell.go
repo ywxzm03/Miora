@@ -7,18 +7,23 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	mdxmd "mdx/internal/markdown"
 	"mdx/internal/media"
 )
 
-var workspaceMotion = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
+var (
+	workspaceMotion     = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
+	outlineScrollMotion = ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.EaseOut}
+)
 
 // viewBridge coordinates preview anchor jumps, file tree focus, and shared document renderers.
 type viewBridge struct {
-	mounts   map[string]*previewMount
-	fileTree ui.Element
-	images   *media.Loader
-	math     *media.MathRenderer
-	mermaid  *media.MermaidRenderer
+	mounts      map[string]*previewMount
+	editOutline func(line int)
+	fileTree    ui.Element
+	images      *media.Loader
+	math        *media.MathRenderer
+	mermaid     *media.MermaidRenderer
 }
 
 func newViewBridge(loader *media.Loader) *viewBridge {
@@ -34,12 +39,25 @@ func newViewBridge(loader *media.Loader) *viewBridge {
 }
 
 func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
-	tabID, anchor, needsScroll := a.JumpOutline(ord)
-	if !needsScroll {
+	tab, heading, ok := a.SelectOutlineHeading(ord)
+	if !ok {
 		return
 	}
-	if m, ok := vb.mounts[tabID]; ok {
-		m.view.ScrollToAnchor(anchor)
+	if a.ViewMode.Peek() == app.ModeEdit {
+		if vb.editOutline != nil {
+			vb.editOutline(heading.SourceLine - 1)
+		}
+		return
+	}
+	if m, ok := vb.mounts[tab.ID]; ok {
+		if sentinel := m.sentinels[ord]; sentinel != nil && sentinel.Valid() {
+			sentinel.ScrollIntoView(ui.ScrollIntoViewOptions{
+				Align:     s.Start,
+				Animation: &outlineScrollMotion,
+			})
+			return
+		}
+		m.view.ScrollToAnchor(mdxmd.OutlineAnchor(ord))
 	}
 }
 
