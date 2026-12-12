@@ -84,3 +84,32 @@ func TestReaderWheelGlideAccumulatesAndReverses(t *testing.T) {
 		t.Fatalf("reversed wheel moved at once to %g from %g, active=%v", reversed, next, active)
 	}
 }
+
+func TestReaderEdgeRepaintsEveryAnimationFrame(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		bottom bool
+		dy     float32
+	}{
+		{name: "top", dy: -80},
+		{name: "bottom", bottom: true, dy: 80},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openReaderScrollFixture(t)
+			if tc.bottom {
+				tab := a.ActiveTab()
+				tab.Editor.ScrollTo(tab.Editor.Buffer.LineCount() - 1)
+				tt.Frame()
+			}
+			tt.Scroll(ui.Point{X: 540, Y: 400}, 0, tc.dy)
+
+			for frame := range 6 {
+				before := tt.Stats()
+				tt.Frame()
+				if painted := tt.Stats().Painted - before.Painted; painted == 0 {
+					t.Fatalf("edge rebound frame %d painted nothing", frame)
+				}
+			}
+		})
+	}
+}

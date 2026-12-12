@@ -188,13 +188,29 @@ func (e *readerEdge) visiblePull(now time.Time, height float32) float32 {
 }
 
 // readerElasticScroll 将同一套回弹应用于编辑器和预览视口
-func readerElasticScroll(read func() readerScrollMetrics, scrollTo func(float32)) (s.Attr, func(ui.ScrollEvent) bool) {
+func readerElasticScroll(
+	read func() readerScrollMetrics,
+	scrollTo func(float32),
+	relayout func(),
+) (s.Attr, func(ui.ScrollEvent) bool) {
 	c := ui.Current()
 	var edge readerEdge
 	var wheel readerWheelGlide
 	var pending bool
 	var position float32
 	shift := ui.NewSignal(float32(0))
+	var shown float32
+	// 位姿变化后显式重排，避免回弹动画只更新状态却漏掉绘制提交
+	setShift := func(offset float32) {
+		if offset == shown {
+			return
+		}
+		shown = offset
+		shift.Set(offset)
+		if relayout != nil {
+			relayout()
+		}
+	}
 	loop := ui.OnFrame(func(f ui.Frame) bool {
 		m := read()
 		// ScrollState 在布局提交后才报告新位置，首帧沿用已请求的位置
@@ -224,7 +240,7 @@ func readerElasticScroll(read func() readerScrollMetrics, scrollTo func(float32)
 				wheel.settle(m.y, active)
 			}
 		}
-		shift.Set(edge.offset(f.Now, m, c.Preferences().ReduceMotion))
+		setShift(edge.offset(f.Now, m, c.Preferences().ReduceMotion))
 		active := edge.pull != 0 || wheel.active
 		if !active {
 			pending = false
@@ -255,7 +271,7 @@ func readerElasticScroll(read func() readerScrollMetrics, scrollTo func(float32)
 			m.y = next
 			position, pending = next, true
 		}
-		shift.Set(edge.offset(now, m, c.Preferences().ReduceMotion))
+		setShift(edge.offset(now, m, c.Preferences().ReduceMotion))
 		if edge.pull != 0 || wheel.active {
 			loop.Start()
 		} else {

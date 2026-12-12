@@ -328,8 +328,13 @@ func editTabView(
 	scrollTo := func(y float32) {
 		scrollEditorTo(tab.Editor, editScroll, edEl.Relayout, viewport.Relayout, y)
 	}
+	var relayoutEdge func()
 	var pose s.Attr
-	pose, onScroll = readerElasticScroll(read, scrollTo)
+	pose, onScroll = readerElasticScroll(read, scrollTo, func() {
+		if relayoutEdge != nil {
+			relayoutEdge()
+		}
+	})
 	viewport.OnScroll(func(ev ui.ScrollEvent) bool {
 		if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
 			stopOutlineScroll()
@@ -370,6 +375,7 @@ func editTabView(
 			}),
 			pose,
 		)
+		relayoutEdge = wrap.Relayout
 		if urlCtrl != nil {
 			wrap.OnHover(func(in bool) {
 				if !in {
@@ -478,7 +484,7 @@ func previewTabView(
 				return readerScrollMetrics{y: state.Y(), maxY: state.MaxY(), height: scrollEl.LayoutBounds().H}
 			}, func(y float32) {
 				state.ScrollTo(0, y)
-			})
+			}, nil)
 			ui.ScrollView().
 				Ref(&scrollEl).
 				TrackScroll(state).
