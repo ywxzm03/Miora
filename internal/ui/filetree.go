@@ -257,9 +257,9 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 		).PopoverMenu(func(*ui.Menu) {
 			c.Post(func() { menuOpen.Set(true) })
 		}).OnPointer(onRowContextPointer)
-		if draw := treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, rowData.Expanded && rowData.HasChildren, fileGuideSpec, lightPalette.GuideLine); draw != nil {
-			el.Draw(draw)
-		}
+		ui.Watch(func() bool { return expanded.Get() && hasChildren.Get() }, func(showChildGuide, _ bool) {
+			el.Draw(treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, showChildGuide, fileGuideSpec, lightPalette.GuideLine))
+		})
 		el.Children(func() {
 			fileRowMenuAnchor(rowMenu, menuOpen, fileFolderRowHeight)
 			treeRowIndent(rowData.Depth, fileGuideSpec.indent)

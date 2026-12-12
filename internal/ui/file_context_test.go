@@ -356,6 +356,46 @@ func TestFolderKeyboardArrowsExpandCollapseAndResetNestedState(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestCollapsedFolderHidesChildGuide(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "child.md"), []byte("# Child"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("child.md") })
+
+	name := filepath.Base(dir)
+	folder, ok := tt.AccessByRole(ui.RoleButton, name)
+	if !ok {
+		t.Fatal("missing root folder row")
+	}
+	x := int(folder.Bounds.X + fileGuideSpec.railOffset)
+	y := int(folder.Bounds.Y + folder.Bounds.H + 1)
+	bg := lightPalette.SidebarBg
+	background := color.RGBA{R: bg.R, G: bg.G, B: bg.B, A: bg.A}
+	assertGuide := func(visible bool) {
+		t.Helper()
+		if pixel := tt.Image().RGBAAt(x, y); (pixel != background) != visible {
+			t.Fatalf("child guide pixel at (%d, %d) = %v, want visible=%t", x, y, pixel, visible)
+		}
+	}
+	assertGuide(true)
+	if err := tt.Click("收起 " + name); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(fileTreeFoldTransition.Animation.Duration)
+	assertGuide(false)
+	if err := tt.Click("展开 " + name); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(fileTreeFoldTransition.Animation.Duration)
+	assertGuide(true)
+	assertNoReactiveIssues(t, tt)
+}
+
 func advanceFolderMotion(t *testing.T, tt *ui.Tester, row string, startY float32, expanding bool) float32 {
 	t.Helper()
 	previous := startY
