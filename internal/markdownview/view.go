@@ -153,6 +153,8 @@ type Options struct {
 	// every block. It keeps the document's block tree parsed and builds
 	// each visible block as it comes into view.
 	VirtualizeAfter int
+	// VirtualizeInScrollView leaves scrolling to a surrounding ScrollView.
+	VirtualizeInScrollView bool
 	// VirtualizeListItems makes a long top-level list mount only the items
 	// near what shows when its item count reaches this number, 0 to mount
 	// every item with its list.
@@ -290,6 +292,9 @@ type viewState struct {
 	virtualItems *ui.Signal[[]virtualBlock]
 	virtualRows  map[blockKey]*blockRow
 	virtualTops  map[int]float32
+	virtualIndex map[int]int
+	keptRows     []int
+	virtualJump  *virtualJump
 	vlist        *ui.ListElement[virtualBlock, blockKey]
 	visibleSeq   *ui.Signal[int]
 	visibleDirty bool
@@ -354,7 +359,7 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 	st.footnotes = newRow(blockKey{kind: parser.Root})
 	th := &st.th
 	sv := style.Of(style.FontSize(th.FontSize), style.LineHeight(th.LineHeight), style.TextColor(th.Text), style.Font(th.Font))
-	if st.virtualized {
+	if st.virtualized && !o.VirtualizeInScrollView {
 		sv = style.Of(sv, style.Height(style.Fill))
 	}
 	root := ui.Column().BaseStyle(sv)
@@ -399,7 +404,7 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 				AccessHidden(true).
 				Style(style.Width(0), style.Height(0), style.Overflow(style.Clip), style.Opacity(0))
 			st.copySentinel = sentinel.ID()
-			st.virtualBlocks(c)
+			st.virtualBlocks(c, root)
 		} else {
 			st.blocks(c, st.root)
 			ui.Show(func() bool { return len(st.footnotes.kids.Get()) > 0 }, func() {
@@ -502,6 +507,12 @@ type virtualBlock struct {
 	footnotes bool
 }
 
+type virtualJump struct {
+	index int
+	key   blockKey
+	opts  ui.ScrollIntoViewOptions
+}
+
 // virtualKeyOf returns the key of top-level block i without parsing its
 // inlines: a paragraph of images becomes one once it shows.
 func (st *viewState) virtualKeyOf(i int) blockKey {
@@ -572,6 +583,12 @@ func (st *viewState) syncVirtualBlocks() {
 			footnotes: true,
 		})
 	}
+	if st.o.VirtualizeInScrollView {
+		st.virtualIndex = make(map[int]int, len(items))
+		for i, item := range items {
+			st.virtualIndex[item.i] = i
+		}
+	}
 	st.virtualItems.Set(items)
 }
 
@@ -591,7 +608,7 @@ func (st *viewState) blockTop(first bool, prevHeading int, b *parser.Block) floa
 
 // virtualBlocks makes the top-level blocks through a virtual list, so
 // that only those near the viewport build elements and parse inlines.
-func (st *viewState) virtualBlocks(c *ui.Context) {
+func (st *viewState) virtualBlocks(c *ui.Context, root ui.Element) {
 	st.vlist = ui.List(st.virtualItems, func(v virtualBlock) blockKey { return v.key }, func(v virtualBlock, _ ui.ListRow) {
 		row := st.virtualRows[v.key]
 		if row == nil {
@@ -622,6 +639,14 @@ func (st *viewState) virtualBlocks(c *ui.Context) {
 		} else {
 			st.block(c, row)
 		}
+		if jump := st.virtualJump; jump != nil && jump.key == v.key {
+			c.After(0, func() {
+				if st.virtualJump == jump {
+					st.virtualJump = nil
+					row.el.ScrollIntoView(jump.opts)
+				}
+			})
+		}
 		st.noteVisibleChange()
 		ui.OnCleanup(func() {
 			if st.virtualRows[v.key] == row {
@@ -635,6 +660,37 @@ func (st *viewState) virtualBlocks(c *ui.Context) {
 		Overscan(4).
 		Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Overflow(style.Visible)).
 		RowStyle(style.Padding(0))
+	if st.o.VirtualizeInScrollView {
+		st.vlist.Keep(func() []int {
+			parts := ui.Untrack(root.SelectedTexts)
+			st.keptRows = st.keptRows[:0]
+			if !st.copiesWholeDocument(parts) {
+				for _, part := range parts {
+					_, info, ok := st.owner(part.Element.ID())
+					if row, found := st.virtualRowIndex(info.block); ok && found {
+						if n := len(st.keptRows); n == 0 || st.keptRows[n-1] != row {
+							st.keptRows = append(st.keptRows, row)
+						}
+					}
+				}
+			}
+			if jump := st.virtualJump; jump != nil {
+				st.keptRows = append(st.keptRows, jump.index)
+			}
+			return st.keptRows
+		})
+	}
+}
+
+// virtualRowIndex finds the list row containing a source block.
+func (st *viewState) virtualRowIndex(block int) (int, bool) {
+	for block > 0 {
+		if index, ok := st.virtualIndex[block]; ok {
+			return index, true
+		}
+		block = st.doc.Block(block).Parent
+	}
+	return 0, false
 }
 
 func (st *viewState) virtualFootnotes(c *ui.Context, row *blockRow) {
@@ -1717,6 +1773,21 @@ func (st *viewState) scrollToBlock(i int, a ...ui.Animation) bool {
 			b := st.doc.Block(v.i)
 			if v.i == i || v.i < i && i < b.Next || v.list == i && v.ordinal == 0 ||
 				v.footnotes && st.doc.Block(i).Kind == parser.FootnoteDefinition {
+				if st.o.VirtualizeInScrollView {
+					opts := ui.ScrollIntoViewOptions{Align: style.Start}
+					if len(a) > 0 {
+						opts.Animation = &a[0]
+					}
+					if row := st.virtualRows[v.key]; row != nil {
+						st.virtualJump = nil
+						row.el.ScrollIntoView(opts)
+					} else {
+						// Mount the target for one layout so its real bounds can be used.
+						st.virtualJump = &virtualJump{index: k, key: v.key, opts: opts}
+						st.vlist.Relayout()
+					}
+					return true
+				}
 				if st.vlist != nil {
 					st.vlist.ScrollTo(k, style.Start, a...)
 					return true

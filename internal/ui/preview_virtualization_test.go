@@ -40,6 +40,87 @@ func TestPreviewMountsOnlyBlocksNearViewport(t *testing.T) {
 	}
 }
 
+func TestPreviewMountsOnlyNearbyBlocksInDenseSmallFile(t *testing.T) {
+	a, tt := openDensePreviewFixture(t)
+	a.ToggleViewMode()
+	tt.Frame()
+	if texts := len(tt.Texts()); texts >= 500 {
+		t.Errorf("preview mounted %d text elements for 2000 short paragraphs", texts)
+	}
+	if _, ok := tt.Find("Paragraph 0000."); !ok {
+		t.Fatal("first paragraph is missing")
+	}
+	tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 900)
+	if texts := len(tt.Texts()); texts >= 500 {
+		t.Errorf("preview retained %d text elements after scrolling", texts)
+	}
+}
+
+func BenchmarkDensePreviewScroll(b *testing.B) {
+	a, tt := openDensePreviewFixture(b)
+	a.ToggleViewMode()
+	tt.Frame()
+	point := ui.Point{X: 700, Y: 400}
+	first, ok := tt.Find("Paragraph 0000.")
+	if !ok {
+		b.Fatal("first paragraph is missing")
+	}
+	tt.Scroll(point, 0, 3200)
+	if item, ok := tt.Find("Paragraph 0000."); ok && item.Y >= first.Y {
+		b.Fatal("preview did not scroll")
+	}
+	var samples [512]time.Duration
+	var n int
+	for b.Loop() {
+		dy := float32(72)
+		if n/10%2 != 0 {
+			dy = -dy
+		}
+		start := time.Now()
+		tt.Scroll(point, 0, dy)
+		samples[n%len(samples)] = time.Since(start)
+		n++
+	}
+	b.ReportMetric(historyP95(samples[:min(n, len(samples))]), "scroll-p95-ns")
+}
+
+func BenchmarkDensePreviewMount(b *testing.B) {
+	a, tt := openDensePreviewFixture(b)
+	for b.Loop() {
+		a.ToggleViewMode()
+		tt.Frame()
+		b.StopTimer()
+		a.ToggleViewMode()
+		tt.Frame()
+		b.StartTimer()
+	}
+}
+
+func openDensePreviewFixture(t testing.TB) (*app.App, *ui.Tester) {
+	t.Helper()
+	var source strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&source, "Paragraph %04d.\n\n", i)
+	}
+	path := filepath.Join(t.TempDir(), "dense.md")
+	if err := os.WriteFile(path, []byte(source.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1160, 760)
+	t.Cleanup(tt.Close)
+	a.OpenFile(path)
+	for deadline := time.Now().Add(5 * time.Second); a.ActiveTab() == nil; {
+		if time.Now().After(deadline) {
+			t.Fatal("document did not open")
+		}
+		tt.Frame()
+		time.Sleep(time.Millisecond)
+	}
+	return a, tt
+}
+
 func TestPreviewSelectAllCopiesWholeDocument(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "copy.md")
 	var source strings.Builder
@@ -80,9 +161,19 @@ func TestPreviewSelectAllCopiesWholeDocument(t *testing.T) {
 }
 
 func TestVirtualPreviewOutlineTracksAndJumps(t *testing.T) {
+	for _, sections := range []int{1000, 3000} {
+		t.Run(fmt.Sprint(sections), func(t *testing.T) {
+			testVirtualPreviewOutlineTracksAndJumps(t, sections)
+		})
+	}
+}
+
+func testVirtualPreviewOutlineTracksAndJumps(t *testing.T, sections int) {
+	t.Helper()
+	last := fmt.Sprintf("Section %04d", sections-1)
 	path := filepath.Join(t.TempDir(), "outline.md")
 	var source strings.Builder
-	for i := range 3000 {
+	for i := range sections {
 		fmt.Fprintf(&source, "## Section %04d\n\nParagraph %04d stays readable.\n\n", i, i)
 	}
 	if err := os.WriteFile(path, []byte(source.String()), 0o644); err != nil {
@@ -96,7 +187,7 @@ func TestVirtualPreviewOutlineTracksAndJumps(t *testing.T) {
 	a.OpenFile(path)
 	waitApp(t, tt, func() bool {
 		tab := a.ActiveTab()
-		return tab != nil && len(tab.Outline.Peek().Items) == 3000
+		return tab != nil && len(tab.Outline.Peek().Items) == sections
 	})
 	a.ToggleSidebarMode()
 	tt.Frame()
@@ -106,20 +197,20 @@ func TestVirtualPreviewOutlineTracksAndJumps(t *testing.T) {
 		return ok && !heading.Offscreen
 	})
 
-	a.SetSearchQuery("Section 2999")
+	a.SetSearchQuery(last)
 	tt.Frame()
-	if err := tt.Click("Section 2999"); err != nil {
+	if err := tt.Click(last); err != nil {
 		t.Fatal(err)
 	}
 	for range 30 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		heading, found := tt.AccessByRole(ui.RoleHeading, "Section 2999")
-		if found && !heading.Offscreen && a.ActiveTab().ActiveHeading.Peek() == 2999 {
+		heading, found := tt.AccessByRole(ui.RoleHeading, last)
+		if found && !heading.Offscreen && a.ActiveTab().ActiveHeading.Peek() == sections-1 {
 			break
 		}
 	}
-	heading, ok := tt.AccessByRole(ui.RoleHeading, "Section 2999")
+	heading, ok := tt.AccessByRole(ui.RoleHeading, last)
 	if !ok || heading.Offscreen {
 		var headings []string
 		for _, info := range tt.AccessAll() {
@@ -129,8 +220,8 @@ func TestVirtualPreviewOutlineTracksAndJumps(t *testing.T) {
 		}
 		t.Fatalf("last heading is not visible after outline jump: %+v, found=%v, scroll=%v/%v, headings=%v", heading.Bounds, ok, a.ActiveTab().PreviewScroll.Y(), a.ActiveTab().PreviewScroll.MaxY(), headings)
 	}
-	if got := a.ActiveTab().ActiveHeading.Peek(); got != 2999 {
-		t.Fatalf("active heading after jump = %d, want 2999", got)
+	if got := a.ActiveTab().ActiveHeading.Peek(); got != sections-1 {
+		t.Fatalf("active heading after jump = %d, want %d", got, sections-1)
 	}
 
 	tt.Scroll(ui.Point{X: 700, Y: 400}, 0, -1_000_000)
@@ -142,7 +233,8 @@ func TestVirtualPreviewOutlineTracksAndJumps(t *testing.T) {
 		}
 	}
 	if got := a.ActiveTab().ActiveHeading.Peek(); got != 0 {
-		t.Fatalf("active heading at top = %d, want 0", got)
+		tab := a.ActiveTab()
+		t.Fatalf("active heading at top = %d, want 0 (scroll %v/%v, animated=%v)", got, tab.PreviewScroll.Y(), tab.PreviewScroll.MaxY(), tab.PreviewScroll.Scrolling())
 	}
 }
 
@@ -251,7 +343,7 @@ func TestVirtualPreviewDragSelectionScrollsPastMountedRows(t *testing.T) {
 	for i := range 2000 {
 		fmt.Fprintf(&source, "Paragraph %04d remains selectable while the virtual list moves.\n\n", i)
 	}
-	_, tt := openPreviewFixture(t, t.TempDir(), source.String(), 1160, 760)
+	a, tt := openPreviewFixture(t, t.TempDir(), source.String(), 1160, 760)
 	waitApp(t, tt, func() bool {
 		first, ok := tt.Find("Paragraph 0000 remains selectable while the virtual list moves.")
 		return ok && first.H > 0
@@ -259,13 +351,9 @@ func TestVirtualPreviewDragSelectionScrollsPastMountedRows(t *testing.T) {
 	first, _ := tt.Find("Paragraph 0000 remains selectable while the virtual list moves.")
 	tt.PressButton(ui.Point{X: first.X + 2, Y: first.Y + first.H/2}, 0, 1)
 	tt.MoveTo(ui.Point{X: 700, Y: 740})
-	for range 60 {
-		tt.MoveTo(ui.Point{X: 700, Y: 740})
-		tt.Advance(16 * time.Millisecond)
-		tt.Frame()
-	}
-	if _, ok := tt.Find("Paragraph 0060 remains selectable while the virtual list moves."); !ok {
-		t.Fatal("dragging near the bottom did not scroll the virtual preview")
+	tt.Advance(4 * time.Second)
+	if y := a.ActiveTab().PreviewScroll.Y(); y <= 760 {
+		t.Fatalf("drag selection scrolled %v DIPs, want more than one viewport", y)
 	}
 	tt.ReleaseButton(ui.Point{X: 700, Y: 740}, 0)
 	if !tt.Command("copy") {

@@ -63,6 +63,17 @@ const (
 	readerNormalTextMaxWidth       float32 = 820
 	readerImmersiveTextMaxWidth    float32 = 900
 	previewVirtualizeAfterBytes            = 128 << 10
+	previewVirtualizeAfterBlocks           = 400
+	previewVirtualizeListItems             = 200
+	previewMaxOuterListRows                = 4096
+)
+
+type previewLayout uint8
+
+const (
+	previewPlain previewLayout = iota
+	previewDense
+	previewLarge
 )
 
 func readerImmersiveTopPaddingForHeight(windowHeight float32) float32 {
@@ -440,32 +451,84 @@ func previewTabView(
 	immersive *ui.Animated,
 ) {
 	state := tab.PreviewScroll
-	virtual := len(mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Peek())) >= previewVirtualizeAfterBytes
+	source := ui.NewMemo(func() string { return mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Get()) })
+	layoutMode := ui.NewMemo(func() previewLayout {
+		tab.PreviewEpoch.Get()
+		return previewLayoutFor(source.Peek())
+	})
 
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(lightPalette.EditorBg)).Children(func() {
-		if virtual {
-			previewMarkdownContent(a, tab, vb, readerWidth, immersive, state, ui.Element{}, true, s.Of())
-			return
-		}
+		ui.DynamicOn(layoutMode.Get, func(layout previewLayout) {
+			if layout == previewLarge {
+				previewMarkdownContent(a, tab, vb, readerWidth, immersive, source.Get, state, ui.Element{}, layout, s.Of())
+				return
+			}
 
-		var scrollEl ui.Element
-		pose, onScroll := readerElasticScroll(func() readerScrollMetrics {
-			return readerScrollMetrics{y: state.Y(), maxY: state.MaxY(), height: scrollEl.LayoutBounds().H}
-		}, func(y float32) {
-			state.ScrollTo(0, y)
-		})
-		ui.ScrollView().
-			Ref(&scrollEl).
-			TrackScroll(state).
-			ScrollbarAxes(true, false).
-			OnScroll(onScroll).
-			Style(
-				s.Width(s.Fill),
-				s.Height(s.Fill),
-			).Children(func() {
-			previewMarkdownContent(a, tab, vb, readerWidth, immersive, state, scrollEl, false, pose)
+			var scrollEl ui.Element
+			pose, onScroll := readerElasticScroll(func() readerScrollMetrics {
+				return readerScrollMetrics{y: state.Y(), maxY: state.MaxY(), height: scrollEl.LayoutBounds().H}
+			}, func(y float32) {
+				state.ScrollTo(0, y)
+			})
+			ui.ScrollView().
+				Ref(&scrollEl).
+				TrackScroll(state).
+				ScrollbarAxes(true, false).
+				OnScroll(func(ev ui.ScrollEvent) bool {
+					if layout == previewDense && ev.DY != 0 && ev.Mods&ui.Shift == 0 {
+						if mount := vb.mounts[tab.ID]; mount != nil && mount.pinnedHeading >= 0 {
+							mount.jumping = false
+							mount.pinnedHeading = -1
+							mount.pinnedSeen = false
+							if mount.jumpCancel != nil {
+								mount.jumpCancel()
+								mount.jumpCancel = nil
+							}
+						}
+					}
+					return onScroll(ev)
+				}).
+				Style(
+					s.Width(s.Fill),
+					s.Height(s.Fill),
+				).Children(func() {
+				previewMarkdownContent(a, tab, vb, readerWidth, immersive, source.Get, state, scrollEl, layout, pose)
+			})
 		})
 	})
+}
+
+// previewLayoutFor 同时考虑正文字节数与可独立挂载的内容块数
+func previewLayoutFor(source string) previewLayout {
+	if len(source) >= previewVirtualizeAfterBytes {
+		return previewLarge
+	}
+	if strings.Count(source, "\n")+1 < min(previewVirtualizeAfterBlocks, previewVirtualizeListItems) {
+		return previewPlain
+	}
+	doc := parser.New(mdxmd.PreviewExtensions)
+	doc.Set(source)
+	rows := 0
+	for i := 1; i < doc.Len(); i = doc.Block(i).Next {
+		rows++
+		if block := doc.Block(i); block.Kind == parser.List {
+			items := 0
+			for j := i + 1; j < block.Next; j = doc.Block(j).Next {
+				items++
+			}
+			if items >= previewVirtualizeListItems {
+				rows += items - 1
+			}
+		}
+		// MyGo 的外层 ScrollView 一次最多容纳 4096 个列表行
+		if rows > previewMaxOuterListRows {
+			return previewPlain
+		}
+	}
+	if rows >= previewVirtualizeAfterBlocks {
+		return previewDense
+	}
+	return previewPlain
 }
 
 func previewMarkdownContent(
@@ -474,12 +537,14 @@ func previewMarkdownContent(
 	vb *viewBridge,
 	readerWidth func() float32,
 	immersive *ui.Animated,
+	source func() string,
 	state *ui.ScrollState,
 	viewportEl ui.Element,
-	virtual bool,
+	layout previewLayout,
 	pose s.Attr,
 ) {
 	c := ui.Current()
+	virtual := layout != previewPlain
 	contentStyle := []s.Attr{
 		s.Width(s.Fill),
 		s.Align(s.Center),
@@ -488,7 +553,7 @@ func previewMarkdownContent(
 			return readerTopPaddingFor(immersive.Get(), c.Size().Get().Height)
 		}),
 	}
-	if virtual {
+	if layout == previewLarge {
 		contentStyle = append(contentStyle, s.Height(s.Fill), s.MinHeight(0))
 	} else {
 		contentStyle = append(contentStyle, pose)
@@ -500,7 +565,7 @@ func previewMarkdownContent(
 				return readerTextMaxWidth(readerWidth(), immersive.Get(), previewHorizontalPadding)
 			}),
 		}
-		if virtual {
+		if layout == previewLarge {
 			textStyle = append(textStyle, s.Height(s.Fill), s.MinHeight(0))
 		}
 		ui.Box().Style(textStyle...).Children(func() {
@@ -597,6 +662,11 @@ func previewMarkdownContent(
 					anchorBlock:             anchorBlock,
 				}
 				opts := buildPreviewMarkdownOptions(ctx, false)
+				opts.VirtualizeAfter = 0
+				if virtual {
+					opts.VirtualizeAfter = 1
+				}
+				opts.VirtualizeInScrollView = layout == previewDense
 				baseBlock := opts.Block
 				opts.Block = func(d *parser.Document, i int) bool {
 					if activeDoc != d || activeSource != d.Source() {
@@ -607,12 +677,12 @@ func previewMarkdownContent(
 					return baseBlock(d, i)
 				}
 
-				mount.view = markdown.View(func() string {
-					return mdxmd.NormalizePreviewMarkdown(tab.PreviewText.Get())
-				}, opts)
+				mount.view = markdown.View(source, opts)
 				mount.view.Style(s.LetterSpacing(markdownLetterSpacing))
 				if virtual {
-					mount.scrollEl = mount.view.Element
+					if layout == previewLarge {
+						mount.scrollEl = mount.view.Element
+					}
 					if initialHeading >= 0 {
 						mount.jumping = true
 						mount.pinnedHeading = initialHeading
@@ -626,6 +696,8 @@ func previewMarkdownContent(
 							}
 						})
 					}
+				}
+				if layout == previewLarge {
 					ui.Watch(mount.view.VisibleSeq().Get, func(_, _ int) {
 						if mount.jumping {
 							return
@@ -637,16 +709,24 @@ func previewMarkdownContent(
 					type scrollSample struct {
 						y, maxY   float32
 						scrolling bool
+						visible   int
 					}
 					ui.Watch(func() scrollSample {
-						return scrollSample{
+						sample := scrollSample{
 							y:         state.Y(),
 							maxY:      state.MaxY(),
 							scrolling: state.Scrolling(),
 						}
+						if virtual {
+							sample.visible = mount.view.VisibleSeq().Get()
+						}
+						return sample
 					}, func(next, prev scrollSample) {
 						// 大纲点击触发的滚动经过其他标题时，保留已点选的标题
 						if next.scrolling {
+							if virtual && mount.headingInViewport(mount.pinnedHeading) {
+								mount.pinnedSeen = true
+							}
 							return
 						}
 						updatePreviewActiveHeading(tab, mount, prev.scrolling && next.y == next.maxY)
@@ -676,18 +756,25 @@ func nestedPreviewMarkdownView(src string, ctx *previewRenderCtx) {
 	v.Style(s.LetterSpacing(markdownLetterSpacing))
 }
 
+func (mount *previewMount) headingInViewport(ord int) bool {
+	if sent := mount.sentinels[ord]; sent != nil && sent.Valid() {
+		viewport := mount.scrollEl.LayoutBounds()
+		y := sent.LayoutBounds().Y
+		return y >= viewport.Y && y < viewport.Y+viewport.H
+	}
+	return false
+}
+
 func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount, landedAtBottom bool) {
 	if !mount.scrollEl.Valid() || len(mount.sentinelOrds) == 0 {
 		return
 	}
-	viewport := mount.scrollEl.Bounds()
+	viewport := mount.scrollEl.LayoutBounds()
 	if mount.virtual && mount.pinnedHeading >= 0 {
-		if sent := mount.sentinels[mount.pinnedHeading]; sent != nil && sent.Valid() {
+		if mount.headingInViewport(mount.pinnedHeading) {
 			mount.pinnedSeen = true
-			if y := sent.Bounds().Y; y >= viewport.Y && y < viewport.Y+viewport.H {
-				tab.ActiveHeading.Set(mount.pinnedHeading)
-				return
-			}
+			tab.ActiveHeading.Set(mount.pinnedHeading)
+			return
 		}
 		if mount.jumping || !mount.pinnedSeen {
 			return
@@ -697,18 +784,13 @@ func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount, landedAtBotto
 	}
 	topThreshold := viewport.Y + 20
 	viewportBottom := viewport.Y + viewport.H
-	if landedAtBottom {
-		if sent := mount.sentinels[tab.ActiveHeading.Peek()]; sent != nil && sent.Valid() {
-			y := sent.Bounds().Y
-			if y >= viewport.Y && y < viewportBottom {
-				return
-			}
-		}
+	if landedAtBottom && mount.headingInViewport(tab.ActiveHeading.Peek()) {
+		return
 	}
 
 	firstAfter := sort.Search(len(mount.sentinelOrds), func(i int) bool {
 		sent := mount.sentinels[mount.sentinelOrds[i]]
-		return sent != nil && sent.Valid() && sent.Bounds().Y > topThreshold
+		return sent != nil && sent.Valid() && sent.LayoutBounds().Y > topThreshold
 	})
 	passedOrd, passedY := -1, float32(0)
 	for i := firstAfter - 1; i >= 0; i-- {
@@ -717,7 +799,7 @@ func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount, landedAtBotto
 		if sent == nil || !sent.Valid() {
 			continue
 		}
-		passedOrd, passedY = ord, sent.Bounds().Y
+		passedOrd, passedY = ord, sent.LayoutBounds().Y
 		break
 	}
 	visibleOrd := -1
@@ -727,7 +809,7 @@ func updatePreviewActiveHeading(tab *app.Tab, mount *previewMount, landedAtBotto
 		if sent == nil || !sent.Valid() {
 			continue
 		}
-		y := sent.Bounds().Y
+		y := sent.LayoutBounds().Y
 		if y < viewportBottom {
 			visibleOrd = ord
 		}
@@ -749,7 +831,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 		Theme:               th,
 		Extensions:          mdxmd.PreviewExtensions,
 		VirtualizeAfter:     previewVirtualizeAfterBytes,
-		VirtualizeListItems: 200,
+		VirtualizeListItems: previewVirtualizeListItems,
 		LoadImage:           ctx.images.MarkdownLoader(ctx.baseDir),
 		AnchorBlock:         ctx.anchorBlock,
 		ShareSelection:      shareSelection,
