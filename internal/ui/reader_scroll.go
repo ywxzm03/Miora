@@ -10,13 +10,14 @@ import (
 )
 
 const (
-	edgeHold           = 20 * time.Millisecond
-	edgePullGain       = 0.55
-	edgeRestDistance   = 0.5
-	edgeSampleInterval = 4 * time.Millisecond
-	edgeDecay          = 20.0 / 1.6
-	edgeVelocityGain   = 0.31
-	edgeVelocityWindow = 100 * time.Millisecond
+	edgeHold            = 20 * time.Millisecond
+	edgePullGain        = 0.55
+	edgeRestDistance    = 0.5
+	edgeSampleInterval  = 4 * time.Millisecond
+	edgeDecay           = 20.0 / 1.6
+	edgeVelocityGain    = 0.31
+	edgeVelocityWindow  = 100 * time.Millisecond
+	readerWheelDuration = 150 * time.Millisecond
 )
 
 type readerScrollMetrics struct {
@@ -29,6 +30,86 @@ type readerEdge struct {
 	releaseSpeed float64
 	lastScrollAt time.Time
 	momentumHit  bool
+}
+
+// readerWheelGlide 将鼠标滚轮的一格分摊到多帧，连续滚轮会累加到同一落点
+type readerWheelGlide struct {
+	start    time.Time
+	target   float32
+	distance float32
+	last     float32
+	active   bool
+}
+
+// add 从当前缓动位置接上新的滚轮位移
+func (g *readerWheelGlide) add(now time.Time, y, dy float32) {
+	if dy == 0 {
+		return
+	}
+	if !g.active {
+		g.start = now
+		g.target = y + dy
+		g.distance = dy
+		g.last = y
+		g.active = true
+		return
+	}
+	g.shifted(y)
+	from := g.target - g.distance*(1-g.eased(now))
+	if (g.target-from)*dy < 0 {
+		from = y
+		g.target = y
+	}
+	g.start = now
+	g.target += dy
+	g.distance = g.target - from
+	g.last = y
+}
+
+// step 返回本帧应到的位置，以及缓动是否还要继续
+func (g *readerWheelGlide) step(now time.Time, y float32) (float32, bool) {
+	if !g.active {
+		return y, false
+	}
+	g.shifted(y)
+	eased := g.eased(now)
+	if eased >= 1 {
+		return g.target, false
+	}
+	return g.target - g.distance*(1-eased), true
+}
+
+// settle 记录实际落点，边界夹紧时不会被下一帧的缓动覆盖
+func (g *readerWheelGlide) settle(y float32, active bool) {
+	g.last = y
+	g.active = active
+}
+
+// finish 结束缓动并返回最终落点
+func (g *readerWheelGlide) finish(y float32) float32 {
+	if !g.active {
+		return y
+	}
+	g.shifted(y)
+	g.active = false
+	return g.target
+}
+
+func (g *readerWheelGlide) shifted(y float32) {
+	if !g.active {
+		return
+	}
+	g.target += y - g.last
+	g.last = y
+}
+
+func (g *readerWheelGlide) eased(now time.Time) float32 {
+	elapsed := now.Sub(g.start)
+	if elapsed >= readerWheelDuration {
+		return 1
+	}
+	fraction := float32(max(elapsed, 0)) / float32(readerWheelDuration)
+	return 1 - (1-fraction)*(1-fraction)*(1-fraction)
 }
 
 // accept 保持逻辑滚动范围，只将越界的位移交给回弹动画
@@ -48,7 +129,7 @@ func (e *readerEdge) accept(ev ui.ScrollEvent, now time.Time, m readerScrollMetr
 	if excess == 0 {
 		e.pull = 0
 		e.momentumHit = false
-		return position, held != 0
+		return position, held != 0 || position != m.y
 	}
 	if ev.Momentum && position == m.y {
 		if e.momentumHit {
@@ -110,6 +191,7 @@ func (e *readerEdge) visiblePull(now time.Time, height float32) float32 {
 func readerElasticScroll(read func() readerScrollMetrics, scrollTo func(float32)) (s.Attr, func(ui.ScrollEvent) bool) {
 	c := ui.Current()
 	var edge readerEdge
+	var wheel readerWheelGlide
 	var pending bool
 	var position float32
 	shift := ui.NewSignal(float32(0))
@@ -120,8 +202,34 @@ func readerElasticScroll(read func() readerScrollMetrics, scrollTo func(float32)
 			m.y = position
 			pending = false
 		}
+		if wheel.active {
+			if c.Preferences().ReduceMotion {
+				next := wheel.finish(m.y)
+				if next != m.y {
+					scrollTo(next)
+					m.y = next
+					position, pending = next, true
+				}
+				wheel.settle(m.y, false)
+			} else {
+				next, active := wheel.step(f.Now, m.y)
+				if next != m.y {
+					scrolled, handled := edge.accept(ui.ScrollEvent{DY: next - m.y}, f.Now, m)
+					if handled && scrolled != m.y {
+						scrollTo(scrolled)
+						m.y = scrolled
+						position, pending = scrolled, true
+					}
+				}
+				wheel.settle(m.y, active)
+			}
+		}
 		shift.Set(edge.offset(f.Now, m, c.Preferences().ReduceMotion))
-		return edge.pull != 0
+		active := edge.pull != 0 || wheel.active
+		if !active {
+			pending = false
+		}
+		return active
 	})
 	loop.Stop()
 
@@ -134,6 +242,13 @@ func readerElasticScroll(read func() readerScrollMetrics, scrollTo func(float32)
 			m.y = position
 		}
 		now := c.Now()
+		reduceMotion := c.Preferences().ReduceMotion
+		if ev.DY != 0 && ev.Mods&ui.Shift == 0 && !ev.Precise && !reduceMotion {
+			wheel.add(now, m.y, ev.DY)
+			loop.Start()
+			return true
+		}
+		wheel.finish(m.y)
 		next, handled := edge.accept(ev, now, m)
 		if handled && next != m.y {
 			scrollTo(next)
@@ -141,7 +256,7 @@ func readerElasticScroll(read func() readerScrollMetrics, scrollTo func(float32)
 			position, pending = next, true
 		}
 		shift.Set(edge.offset(now, m, c.Preferences().ReduceMotion))
-		if edge.pull != 0 {
+		if edge.pull != 0 || wheel.active {
 			loop.Start()
 		} else {
 			loop.Stop()
@@ -157,4 +272,18 @@ func editorReaderScroll(ed *editor.State, height float32) readerScrollMetrics {
 		maxY:   float32(max(0, ed.LineTop(ed.Buffer.LineCount())-ed.ViewportHeight())),
 		height: height,
 	}
+}
+
+// scrollEditorTo 更新编辑器滚动状态并同时重排编辑器和外层滚动容器
+func scrollEditorTo(
+	ed *editor.State,
+	scroll *ui.Signal[float32],
+	relayoutEditor func(),
+	relayoutContainer func(),
+	y float32,
+) {
+	ed.SetScrollY(float64(y))
+	scroll.Set(y)
+	relayoutEditor()
+	relayoutContainer()
 }

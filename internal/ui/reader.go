@@ -314,6 +314,7 @@ func editTabView(
 	})
 
 	var edEl ui.Element
+	var onScroll func(ui.ScrollEvent) bool
 	viewport := ui.Box().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
@@ -325,11 +326,10 @@ func editTabView(
 		return editorReaderScroll(tab.Editor, viewport.LayoutBounds().H)
 	}
 	scrollTo := func(y float32) {
-		tab.Editor.SetScrollY(float64(y))
-		editScroll.Set(y)
-		edEl.Relayout()
+		scrollEditorTo(tab.Editor, editScroll, edEl.Relayout, viewport.Relayout, y)
 	}
-	pose, onScroll := readerElasticScroll(read, scrollTo)
+	var pose s.Attr
+	pose, onScroll = readerElasticScroll(read, scrollTo)
 	viewport.OnScroll(func(ev ui.ScrollEvent) bool {
 		if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
 			stopOutlineScroll()
@@ -379,7 +379,16 @@ func editTabView(
 		}
 		wrap.Children(func() {
 			edEl = editor.View(tab.Editor).
-				Style(s.Width(s.Fill), s.Height(s.Fill))
+				Style(s.Width(s.Fill), s.Height(s.Fill)).
+				OnScroll(func(ev ui.ScrollEvent) bool {
+					if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
+						stopOutlineScroll()
+						if urlCtrl != nil {
+							urlCtrl.leave()
+						}
+					}
+					return onScroll(ev)
+				})
 			// 将留白附在最后一行之后，使它随正文滚动
 			ui.Watch(tab.Editor.Version, func(_, _ uint64) {
 				last := tab.Editor.Buffer.LineCount() - 1
