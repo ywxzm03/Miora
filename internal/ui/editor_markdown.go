@@ -40,10 +40,6 @@ type markdownURLController struct {
 	hovered     editorURLHover
 	lastPointer ui.Point
 	pointerIn   bool
-
-	// 缓存行首 lexer 状态，避免悬停切换时重复扫描
-	cachedVersion uint64
-	cachedStates  []uint64
 }
 
 func isMarkdownEditor(ed *editor.State) bool {
@@ -75,14 +71,15 @@ func (c *markdownURLController) language() *editor.Language {
 	lang := *c.baseLang
 	lang.Tokenizer = editor.HighlighterFunc(func(text editor.Snapshot, invalidate func()) editor.Highlighter {
 		h := &markdownEditorHighlighter{
-			ctrl: c,
-			base: c.baseLang.Tokenizer,
-			text: text,
+			ctrl:   c,
+			base:   c.baseLang.Tokenizer,
+			text:   text,
+			states: []uint64{0},
+			ready:  1,
 		}
-		if c.cachedVersion == text.Version() && len(c.cachedStates) > 0 {
-			h.states = c.cachedStates
-		} else {
-			h.states = []uint64{0}
+		if c.hl != nil && c.hl.text.Version() == text.Version() {
+			// 新身份刷新 MyGo 的颜色缓存，行首状态仍可复用
+			*h = *c.hl
 		}
 		c.invalidate = invalidate
 		c.hl = h
@@ -136,7 +133,7 @@ func (c *markdownURLController) updateHover(p ui.Point, mods ui.Modifiers) {
 	}
 	snap := c.ed.Buffer.Snapshot()
 	line := snap.LineOf(off)
-	if c.isLineFenced(line) {
+	if !c.allowsLineURL(snap, line) {
 		c.setHovered(editorURLHover{})
 		return
 	}
@@ -161,10 +158,6 @@ func (c *markdownURLController) setHovered(next editorURLHover) {
 		return
 	}
 	c.hovered = next
-	if c.hl != nil {
-		c.cachedVersion = c.hl.text.Version()
-		c.cachedStates = c.hl.states
-	}
 	c.ed.Buffer.SetLanguage(c.language())
 	if c.invalidate != nil {
 		c.invalidate()
@@ -175,11 +168,12 @@ func (c *markdownURLController) setHovered(next editorURLHover) {
 	}
 }
 
-func (c *markdownURLController) isLineFenced(line int) bool {
-	if c.hl == nil {
+func (c *markdownURLController) allowsLineURL(snap editor.Snapshot, line int) bool {
+	if c.hl == nil || c.hl.text.Version() != snap.Version() {
 		return false
 	}
-	return syntax.MarkdownFenced(c.hl.stateOf(line))
+	state, ready := c.hl.stateOf(line)
+	return ready && !syntax.MarkdownFenced(state)
 }
 
 func (c *markdownURLController) drawUnderlines(p *ui.Painter, bounds ui.Rect) {
@@ -209,7 +203,7 @@ func (c *markdownURLController) drawUnderlines(p *ui.Painter, bounds ui.Rect) {
 			if c.ed.LineTop(line) >= scrollY+viewH {
 				break
 			}
-			if c.isLineFenced(line) {
+			if !c.allowsLineURL(snap, line) {
 				continue
 			}
 			text := snap.Line(line)
@@ -278,79 +272,94 @@ func drawEditorRangeUnderline(p *ui.Painter, ed *editor.State, bounds ui.Rect, l
 }
 
 type markdownEditorHighlighter struct {
-	ctrl    *markdownURLController
-	base    editor.Tokenizer
-	text    editor.Snapshot
-	states  []uint64
-	scratch []editor.Token
+	ctrl       *markdownURLController
+	base       editor.Tokenizer
+	text       editor.Snapshot
+	states     []uint64 // 已确认的行首状态和可能复用的后缀
+	ready      int      // 已确认的前缀长度
+	dirtyUntil int      // 最后一个需要重新扫描的行
+	scratch    []editor.Token
 }
 
 func (h *markdownEditorHighlighter) Edit(old, next editor.Snapshot, changes []editor.Change) {
 	h.text = next
-	if len(changes) > 0 {
-		minLine := next.LineCount()
-		for _, ch := range changes {
-			if l := next.LineOf(ch.NewStart); l < minLine {
-				minLine = l
+	if len(changes) == 0 {
+		return
+	}
+	h.ctrl.hovered = editorURLHover{}
+	if h.ready == len(h.states) {
+		h.dirtyUntil = -1
+	} else {
+		// 部分状态已重新计算，收敛位置必须越过新旧状态的接缝
+		h.dirtyUntil = max(h.dirtyUntil, h.ready-1)
+	}
+	for _, change := range changes {
+		newLine := next.LineOf(change.NewStart)
+		newEnd := next.LineOf(change.NewEnd)
+		removed := old.LineOf(change.OldEnd) - old.LineOf(change.OldStart)
+		added := newEnd - newLine
+		from := newLine + 1
+		oldEnd := newLine + removed
+		// 调整旧后缀的行号。改动跨出缓存时，只有改动行之前的状态可保留
+		if from < len(h.states) {
+			switch {
+			case oldEnd >= len(h.states)-1:
+				h.states = h.states[:from]
+			case removed != added:
+				h.states = slices.Replace(h.states, from, oldEnd+1, make([]uint64, added)...)
 			}
 		}
-		if minLine+1 < len(h.states) {
-			h.states = h.states[:minLine+1]
+		h.ready = min(h.ready, from)
+		if h.dirtyUntil > oldEnd {
+			h.dirtyUntil += added - removed
+		} else {
+			h.dirtyUntil = newEnd
 		}
-		h.ctrl.hovered = editorURLHover{}
-	}
-	if len(h.states) == 0 {
-		h.states = append(h.states, 0)
 	}
 }
 
 func (h *markdownEditorHighlighter) Highlight(last int, budget time.Duration) bool {
-	n := h.text.LineCount()
-	if n == 0 {
-		return true
-	}
-	last = min(last, n-1)
-	if len(h.states) > n {
-		h.states = h.states[:n]
-	}
-	if len(h.states) == 0 {
-		h.states = append(h.states, 0)
-	}
+	last = min(last, h.text.LineCount()-1)
 	start := time.Now()
-	for len(h.states) <= last {
-		i := len(h.states) - 1
-		if i > 0 && i&63 == 0 && time.Since(start) > budget {
-			return false
-		}
+	count, bytes := 0, 0
+	for h.ready <= last {
+		line := h.text.Line(h.ready - 1)
 		var next uint64
-		h.scratch, next = h.base.Tokenize(h.text.Line(i), h.states[i], h.scratch[:0])
-		h.states = append(h.states, next)
+		h.scratch, next = h.base.Tokenize(line, h.states[h.ready-1], h.scratch[:0])
+		if h.ready < len(h.states) {
+			if h.ready > h.dirtyUntil && h.states[h.ready] == next {
+				h.ready = len(h.states)
+				continue
+			}
+			h.states[h.ready] = next
+		} else {
+			h.states = append(h.states, next)
+		}
+		h.ready++
+		count++
+		bytes += len(line)
+		if h.ready <= last && (count == 64 || bytes >= 16<<10) {
+			if time.Since(start) >= budget {
+				return false
+			}
+			count, bytes = 0, 0
+		}
 	}
 	return true
 }
 
-func (h *markdownEditorHighlighter) stateOf(line int) uint64 {
-	if line < 0 {
-		return 0
+func (h *markdownEditorHighlighter) stateOf(line int) (uint64, bool) {
+	if line < 0 || line >= h.ready {
+		return 0, false
 	}
-	n := h.text.LineCount()
-	if line >= n {
-		return 0
-	}
-	if len(h.states) == 0 {
-		h.states = append(h.states, 0)
-	}
-	for len(h.states) <= line {
-		i := len(h.states) - 1
-		var next uint64
-		h.scratch, next = h.base.Tokenize(h.text.Line(i), h.states[i], h.scratch[:0])
-		h.states = append(h.states, next)
-	}
-	return h.states[line]
+	return h.states[line], true
 }
 
 func (h *markdownEditorHighlighter) Tokens(line int, text string, dst []editor.Token) ([]editor.Token, bool) {
-	state := h.stateOf(line)
+	state, ready := h.stateOf(line)
+	if !ready {
+		return dst, false
+	}
 	h.scratch, _ = h.base.Tokenize(text, state, h.scratch[:0])
 	if syntax.MarkdownFenced(state) {
 		return append(dst, h.scratch...), true
