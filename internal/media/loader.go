@@ -54,20 +54,19 @@ type inflightCall struct {
 
 // Loader loads and caches local, data-URI, and remote HTTP(S) images for Markdown rendering.
 type Loader struct {
-	client     *http.Client
-	disk       *diskCache
-	maxMemory  int64
-	maxRemote  int64
-	maxSide    int
-	sem        chan struct{}
-	mu         sync.Mutex
-	mem        map[string]*memEntry
-	memBytes   int64
-	useSeq     uint64
-	inflight   map[string]*inflightCall
+	client    *http.Client
+	disk      *diskCache
+	maxMemory int64
+	maxRemote int64
+	maxSide   int
+	sem       chan struct{}
+	mu        sync.Mutex
+	mem       map[string]*memEntry
+	memBytes  int64
+	useSeq    uint64
+	inflight  map[string]*inflightCall
 }
 
-// NewLoader creates a shared concurrency-safe image loader.
 func NewLoader(opts Options) *Loader {
 	client := opts.HTTPClient
 	if client == nil {
@@ -117,15 +116,13 @@ func NewLoader(opts Options) *Loader {
 	}
 }
 
-// MarkdownLoader returns a callback matching mygo markdown.Options.LoadImage.
 func (l *Loader) MarkdownLoader(baseDir string) func(url string) (ui.ImageSource, error) {
 	return func(rawURL string) (ui.ImageSource, error) {
 		return l.Load(context.Background(), baseDir, rawURL)
 	}
 }
 
-// Peek returns a cached image synchronously without network or decoding work.
-// For local files it verifies mtime and size so disk replacements never show stale pixels.
+// Peek 同步返回缓存图片；本地文件会校验 mtime 与大小。
 func (l *Loader) Peek(baseDir, rawURL string) (ui.ImageSource, bool) {
 	kind, norm := Classify(rawURL)
 	switch kind {
@@ -150,8 +147,7 @@ func (l *Loader) Peek(baseDir, rawURL string) (ui.ImageSource, bool) {
 	}
 }
 
-// Load resolves, fetches/reads, and decodes the image at rawURL relative to baseDir.
-// On failure it always returns an untyped nil ui.ImageSource.
+// Load 解析、读取并解码图片；失败时返回无类型 nil。
 func (l *Loader) Load(ctx context.Context, baseDir, rawURL string) (ui.ImageSource, error) {
 	kind, norm := Classify(rawURL)
 	switch kind {

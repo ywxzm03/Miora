@@ -9,7 +9,6 @@ import (
 	"mdx/internal/fileio"
 )
 
-// SaveActiveTab saves the currently active tab if one is open.
 func (a *App) SaveActiveTab() {
 	if tab := a.ActiveTab(); tab != nil {
 		a.SaveTab(tab)

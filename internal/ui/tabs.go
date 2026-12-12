@@ -87,7 +87,6 @@ var headerControlsMotion = s.Of(
 func rightHeaderControls(a *app.App, controlsHovered func() bool) {
 	isActive := ui.NewSelector(a.ActiveTabID)
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center), headerControlsMotion).Children(func() {
-		// Scrollable horizontal tab strip with trailing drag space.
 		ui.Row().Role(ui.RoleTabList).Style(
 			s.Grow(1),
 			s.MinWidth(0),
@@ -99,11 +98,10 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool) {
 			ui.For(a.Tabs, func(tab *app.Tab) string { return tab.ID }, func(tab *app.Tab) {
 				tabItemView(a, tab, isActive)
 			})
-			// Dedicated draggable spacer after tabs.
 			ui.Box().DragWindow().Style(s.Grow(1), s.MinWidth(24), s.Height(s.Fill))
 		})
 
-		// Reserve the controls' width so hovering cannot shift the tab strip.
+		// 预留控件宽度，避免悬停时标签栏位移
 		ui.Show(func() bool { return a.ActiveTabID.Get() != "" }, func() {
 			const buttonGap = 6
 			ui.Row().Style(s.Width(3*iconButtonSize+2*buttonGap), s.Gap(buttonGap), s.Align(s.Center), s.NoShrink(true)).
@@ -115,7 +113,6 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool) {
 							ui.Icon(iconSidebarToggle).Style(s.Width(17), s.Height(17))
 						})
 
-						// Pure UI mode toggle icon (Edit <-> Preview).
 						ui.Box().Label("切换模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
 							a.ToggleViewMode()
 						}).Children(func() {
@@ -163,7 +160,6 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 	})).OnClick(func() {
 		a.SelectTab(tab.ID)
 	}).Children(func() {
-		// Document icon with top-left blue dirty dot when unsaved edits exist.
 		ui.Box().Style(
 			s.Width(16),
 			s.Height(16),
@@ -194,7 +190,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 			})
 		})
 
-		// Reserve exact Weight(500) text width so active bold never widens the tab capsule.
+		// 固定宽度占位，避免激活加粗后标签变宽
 		ui.Box().Style(s.NoShrink(true)).Children(func() {
 			ui.Text(tab.Title).Style(
 				s.FontSize(13),
@@ -224,7 +220,6 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 			})
 		})
 
-		// Tab close button.
 		ui.Box().Label("关闭 "+tab.Title).Role(ui.RoleButton).Style(
 			s.Width(18),
 			s.Height(18),

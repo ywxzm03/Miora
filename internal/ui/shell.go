@@ -73,12 +73,10 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 
 		vb := newViewBridge(loader)
 
-		// Position transient status/mode toasts slightly higher than the default bottom margin (16 -> 28 DIP).
 		ui.ToastViewport(func(v ui.Element) {
 			v.Style(s.AlignSelf(s.Center), s.Margin(s.AutoMargin, 16, 28, 16))
 		})
 
-		// Display transient status/mode reminders via a single replaced toast slot.
 		ui.Watch(a.StatusSeq.Get, func(seq, prev uint64) {
 			if seq == 0 || seq == prev {
 				return
@@ -174,8 +172,7 @@ func workspaceView(a *app.App, vb *viewBridge) {
 			immersiveExitControl(a, controlsHovered)
 		})
 
-		// The native divider handles resizing when open. Keeping both panes outside
-		// the split lets the sidebar reach zero without remounting the reader.
+		// 分栏只提供拖拽手柄；两侧面板留在外层，侧栏收窄时不会重挂载阅读区
 		ui.Show(func() bool { return open() && reveal.Settled() }, func() {
 			ui.Split(a.SidebarWidth, func() {}, func() {}).
 				Gap(0).
@@ -183,7 +180,7 @@ func workspaceView(a *app.App, vb *viewBridge) {
 				Limits(limits).
 				Style(s.Position(s.Absolute), s.Insets(0), s.Width(s.Fill), s.Height(s.Fill),
 					s.Dynamic(func() s.Attr {
-						// The overlay needs only the grip; its empty panes would intercept wheel events.
+						// 仅保留手柄区域，避免空面板拦截滚轮
 						const gripHalfWidth = 4
 						width := sidebarWidth()
 						return s.ClipInset(s.Inset{

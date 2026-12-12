@@ -10,7 +10,6 @@ import (
 )
 
 const (
-	// 与 Rill 阅读器使用相同的阻尼、停留时间和动量参数
 	edgeHold           = 20 * time.Millisecond
 	edgePullGain       = 0.55
 	edgeRestDistance   = 0.5

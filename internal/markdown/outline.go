@@ -41,7 +41,7 @@ func OutlineAnchor(ordinal int) string {
 	return anchorPrefix + strconv.Itoa(ordinal)
 }
 
-// headingSlug matches MyGo and GitHub heading slug generation.
+// headingSlug 生成与 MyGo、GitHub 一致的标题 slug。
 func headingSlug(text string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(text)) {

@@ -22,7 +22,6 @@ func DefaultRecentStorePath() string {
 	return filepath.Join(dir, "MDX", "recent.json")
 }
 
-// NewRecentFileStore constructs a JSON-backed recent folder store at path.
 func NewRecentFileStore(path string) *RecentFileStore {
 	return &RecentFileStore{path: path}
 }

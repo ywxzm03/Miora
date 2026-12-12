@@ -16,8 +16,7 @@ import (
 	"mdx/internal/media"
 )
 
-// previewRenderCtx carries shared per-tab preview callbacks and renderers
-// across top-level markdown.View, custom list views, and <details> bodies.
+// previewRenderCtx 在顶层视图、列表和 details 内容之间共享预览渲染依赖。
 type previewRenderCtx struct {
 	th                      *markdown.Theme
 	images                  *media.Loader
@@ -86,7 +85,7 @@ func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, imme
 				return
 			}
 
-			// Watch editor state version to reconcile text changes (dirty/outline) and cursor heading.
+			// 监听编辑器版本，同步脏状态、大纲与光标标题
 			ui.Watch(tab.Editor.Version, func(_, _ uint64) {
 				a.SyncTabText(tab)
 			})
@@ -205,7 +204,7 @@ func bannerButton(label string, onClick func()) {
 	})
 }
 
-// editorBindings unbinds Cmd/Ctrl+Shift+Enter from the code editor so the immersive mode shortcut bubbles cleanly.
+// editorBindings 解绑编辑器内的 Cmd/Ctrl+Shift+Enter，让沉浸模式快捷键冒泡。
 var editorBindings = []editor.Binding{
 	{Mods: ui.Cmd | ui.Shift, Key: ui.KeyEnter, Command: editor.NoCommand},
 }
@@ -557,7 +556,7 @@ func previewTabView(
 							}
 						})
 
-						// Watch committed scroll offset & content height changes to sync active outline heading.
+						// 监听滚动位置与内容高度，同步当前大纲标题
 						type scrollSample struct {
 							y, maxY   float32
 							scrolling bool

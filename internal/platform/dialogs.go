@@ -11,8 +11,7 @@ import (
 	"mdx/internal/app"
 )
 
-// Dialogs adapts MyGo native file and message dialogs to app.DialogService.
-// On macOS (darwin && !ios), dialogs_darwin.go also adds OpenAny to satisfy app.UnifiedOpenDialog.
+// Dialogs 将 MyGo 原生对话框适配为 app.DialogService。
 type Dialogs struct {
 	win atomic.Pointer[mygo.Window]
 }
@@ -22,7 +21,6 @@ func NewDialogs() *Dialogs {
 	return &Dialogs{}
 }
 
-// SetWindow binds the parent window for modal sheets/dialogs.
 func (d *Dialogs) SetWindow(w *mygo.Window) {
 	d.win.Store(w)
 }

@@ -58,7 +58,6 @@ type App struct {
 	cancel                 context.CancelFunc
 }
 
-// New constructs an App controller with initial reactive signals.
 func New(cfg Config) *App {
 	debounce := cfg.OutlineDebounce
 	if debounce <= 0 {
@@ -147,12 +146,10 @@ func (a *App) Shutdown() {
 	clear(a.dirWatchRef)
 }
 
-// ActiveTab returns the currently active tab, or nil when no tab is open.
 func (a *App) ActiveTab() *Tab {
 	return a.TabByID(a.ActiveTabID.Peek())
 }
 
-// TabByID looks up an open tab by its canonical path ID.
 func (a *App) TabByID(id string) *Tab {
 	if id == "" {
 		return nil
@@ -165,7 +162,6 @@ func (a *App) TabByID(id string) *Tab {
 	return nil
 }
 
-// NotifyStatus publishes a transient toast message for the UI layer.
 func (a *App) NotifyStatus(msg string) {
 	a.StatusMessage.Set(msg)
 	a.StatusSeq.Update(func(n uint64) uint64 { return n + 1 })
@@ -206,7 +202,6 @@ func (a *App) OpenAnyDialog() {
 	}()
 }
 
-// OpenFilesDialog prompts for one or more Markdown files and opens them.
 func (a *App) OpenFilesDialog() {
 	if a.dialogs == nil {
 		return
@@ -229,7 +224,6 @@ func (a *App) OpenFilesDialog() {
 	}()
 }
 
-// OpenFolderDialog prompts for a folder and opens it as the workspace root.
 func (a *App) OpenFolderDialog() {
 	if a.dialogs == nil {
 		return
@@ -391,7 +385,6 @@ func (a *App) ToggleSidebarOpen() {
 	a.SidebarOpen.Set(!a.SidebarOpen.Peek())
 }
 
-// ToggleImmersiveMode toggles distraction-free immersive reading/editing for the active document.
 func (a *App) ToggleImmersiveMode() {
 	if a.ImmersiveMode.Peek() {
 		a.setImmersiveMode(false)
@@ -495,8 +488,8 @@ func (a *App) SyncTabText(tab *Tab) {
 	a.syncCursorHeading(tab)
 }
 
-// SetCodeBlockLanguage updates the opening fence language of the code block at 1-based sourceLine,
-// marking the tab dirty and syncing preview text immediately. Returns false for unfenced indented blocks.
+// SetCodeBlockLanguage 修改指定行围栏语言，标记标签为脏并同步预览。
+// 缩进代码块没有围栏行，返回 false。
 func (a *App) SetCodeBlockLanguage(tab *Tab, sourceLine int, newLang string) bool {
 	if tab == nil {
 		return false

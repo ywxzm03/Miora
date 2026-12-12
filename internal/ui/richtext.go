@@ -321,7 +321,6 @@ func (rb *richBuilder) handleHTML(raw string, cur richStyle, activeLink *richLin
 		}
 		return
 	}
-	// Unknown inline HTML tag falls back to literal text.
 	rb.emitText(raw, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
 }
 

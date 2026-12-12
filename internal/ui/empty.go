@@ -9,13 +9,12 @@ import (
 	"mdx/internal/app"
 )
 
-// isWelcomeState reports whether the app is in its initial startup welcome state
-// before any file or folder has been opened.
+// isWelcomeState 判断应用是否仍处于启动欢迎页。
 func isWelcomeState(a *app.App) bool {
 	return a.ActiveTabID.Get() == "" && a.WorkspaceRoot.Get() == ""
 }
 
-// workspaceEmptyView renders a calm, uncluttered canvas when a workspace is open but all tabs are closed.
+// workspaceEmptyView 在工作区已打开但所有标签关闭时显示空画布。
 func workspaceEmptyView() {
 	ui.Box().Style(
 		s.Width(s.Fill),
@@ -33,8 +32,7 @@ func workspaceEmptyView() {
 	})
 }
 
-// welcomeScreenView renders the full-window pure-white welcome page with a draggable title bar
-// and centered MDX action + recent folders layout.
+// welcomeScreenView 渲染欢迎页与最近打开的文件夹。
 func welcomeScreenView(a *app.App) {
 	bar := ui.Current().TitleBar()
 
@@ -66,7 +64,6 @@ func welcomeScreenView(a *app.App) {
 					s.Gap(18),
 				)
 			})).Children(func() {
-				// Single aligned header row: clean MDX wordmark on left, open action(s) flush-right.
 				ui.Row().Style(
 					s.Width(s.Fill),
 					s.Align(s.Center),
@@ -84,13 +81,11 @@ func welcomeScreenView(a *app.App) {
 					welcomeOpenActions(a)
 				})
 
-				// Recent folders section (always directory paths; single files record their parent directory).
 				ui.Show(func() bool { return len(a.RecentDirs.Get()) > 0 }, func() {
 					ui.Column().Style(
 						s.Width(s.Fill),
 						s.Gap(8),
 					).Children(func() {
-						// Subtle hairline separator between header row and recent list.
 						ui.Box().Style(
 							s.Width(s.Fill),
 							s.Height(1),
@@ -148,7 +143,7 @@ func welcomeActionButton(label string, onClick func()) {
 }
 
 func welcomeOpenActions(a *app.App) {
-	// On platforms supporting unified file+folder picker (macOS): single clean "打开" button.
+	// macOS 支持文件与文件夹混选
 	if a.SupportsUnifiedOpen() {
 		welcomeActionButton("打开", func() {
 			a.OpenAnyDialog()
@@ -156,7 +151,7 @@ func welcomeOpenActions(a *app.App) {
 		return
 	}
 
-	// On platforms whose OS dialog splits files vs folders (Windows): two independent buttons.
+	// Windows 的文件与文件夹选择器相互独立
 	ui.Row().Style(
 		s.Align(s.Center),
 		s.Gap(8),

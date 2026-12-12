@@ -79,7 +79,6 @@ func (shellTokenizer) Tokenize(line string, state uint64, tokens []syntax.Token)
 			break
 		}
 
-		// Strings.
 		if c == '\'' {
 			emit(i+1, syntax.TokenString)
 			i, state = tokenizeShellSingleQuote(line, i, emit)
@@ -124,7 +123,6 @@ func (shellTokenizer) Tokenize(line string, state uint64, tokens []syntax.Token)
 			}
 		}
 
-		// Operators and command separators.
 		switch c {
 		case ';':
 			emit(i+1, syntax.TokenOperator)
@@ -157,7 +155,6 @@ func (shellTokenizer) Tokenize(line string, state uint64, tokens []syntax.Token)
 			continue
 		}
 
-		// Read a single shell word up to whitespace or metacharacters.
 		j := i
 		for j < n && !isShellBreak(line[j]) {
 			if line[j] == '\\' && j+1 < n {
@@ -178,21 +175,20 @@ func (shellTokenizer) Tokenize(line string, state uint64, tokens []syntax.Token)
 			if eq := strings.IndexByte(word, '='); eq > 1 {
 				emit(i+eq, syntax.TokenProperty)
 				emit(i+1, syntax.TokenOperator)
-				// Value right after '=' stays in the loop so numbers/strings/paths tokenize naturally.
+				// '=' 后的值继续参与数字、字符串、路径分词
 				continue
 			}
 			emit(j, syntax.TokenProperty)
 			continue
 		}
 
-		// Assignment in command position: FOO=bar (or after export/local/declare/readonly).
+		// 命令位置的变量赋值
 		if eq := strings.IndexByte(word, '='); eq > 0 && isShellIdent(word[:eq]) {
 			emit(i+eq, syntax.TokenType)
 			emit(i+1, syntax.TokenOperator)
 			continue
 		}
 
-		// Pure numeric argument.
 		if !expectCmd && isShellNumber(word) {
 			emit(j, syntax.TokenNumber)
 			continue
@@ -201,8 +197,7 @@ func (shellTokenizer) Tokenize(line string, state uint64, tokens []syntax.Token)
 		if expectCmd {
 			if shellKeywords[word] {
 				emit(j, syntax.TokenKeyword)
-				// Keywords like "then", "do", "else", "elif", "if", "while", "until", "time", "exec", "export", "local"
-				// are followed by a command or assignment.
+				// 这些关键字后面仍是命令或赋值
 				switch word {
 				case "if", "then", "else", "elif", "do", "while", "until", "time", "coproc", "exec":
 					expectCmd = true

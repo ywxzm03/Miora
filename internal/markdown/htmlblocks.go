@@ -29,7 +29,6 @@ func RestoreBlankLines(raw string) string {
 	return strings.Join(lines, "\n")
 }
 
-// DetailsBlock holds a parsed <details>...</details> collapsible block.
 type DetailsBlock struct {
 	Open           bool
 	Summary        string
@@ -37,7 +36,6 @@ type DetailsBlock struct {
 	BodyLineOffset int // 0-based line offset of BodyMarkdown relative to the <details> block start
 }
 
-// ParseDetailsBlock parses a standalone HTMLBlock representing <details>...</details>.
 func ParseDetailsBlock(raw string) (DetailsBlock, bool) {
 	src := RestoreBlankLines(raw)
 	trimmed := strings.TrimSpace(src)
@@ -85,7 +83,7 @@ func ParseDetailsBlock(raw string) (DetailsBlock, bool) {
 	}
 
 	bodyRaw := src[innerStart:closeStart]
-	// Advance past leading blank/newline lines while tracking BodyLineOffset accurately.
+	// 跳过开头空行并累计行偏移
 	offsetLines := strings.Count(src[:innerStart], "\n")
 	for len(bodyRaw) > 0 {
 		nl := strings.IndexByte(bodyRaw, '\n')
@@ -114,7 +112,6 @@ func ParseDetailsBlock(raw string) (DetailsBlock, bool) {
 	}, true
 }
 
-// HTMLTableAlign specifies horizontal text alignment inside an HTML table cell.
 type HTMLTableAlign uint8
 
 const (
@@ -124,7 +121,6 @@ const (
 	HTMLAlignRight
 )
 
-// HTMLTableCell represents one <th> or <td> cell in an HTML <table>.
 type HTMLTableCell struct {
 	Header  bool
 	Align   HTMLTableAlign
@@ -133,12 +129,10 @@ type HTMLTableCell struct {
 	Content string
 }
 
-// HTMLTableRow represents one <tr> row in an HTML <table>.
 type HTMLTableRow struct {
 	Cells []HTMLTableCell
 }
 
-// HTMLTable represents a parsed HTML <table>...</table> block.
 type HTMLTable struct {
 	Rows []HTMLTableRow
 }
@@ -152,7 +146,6 @@ type GridCell struct {
 	Cell    HTMLTableCell
 }
 
-// ParseHTMLTable parses a standalone HTML <table>...</table> block.
 func ParseHTMLTable(raw string) (HTMLTable, bool) {
 	src := RestoreBlankLines(raw)
 	trimmed := strings.TrimSpace(src)
@@ -317,8 +310,7 @@ func ParseHTMLTable(raw string) (HTMLTable, bool) {
 	}
 }
 
-// ResolveTableGrid computes non-overlapping (row, col, rowSpan, colSpan) coordinates
-// for every cell in tbl, returning the placed cells and total (numRows, numCols).
+// ResolveTableGrid 计算不重叠的表格单元格网格坐标。
 func ResolveTableGrid(tbl HTMLTable) ([]GridCell, int, int) {
 	numRows := len(tbl.Rows)
 	if numRows == 0 {
@@ -401,13 +393,11 @@ func HasRichInlineHTML(d *parser.Document, blockIdx int) bool {
 	return false
 }
 
-// IsHTMLComment reports whether raw is an HTML comment (<!-- ... -->).
 func IsHTMLComment(raw string) bool {
 	s := strings.TrimSpace(raw)
 	return strings.HasPrefix(s, "<!--") && strings.HasSuffix(s, "-->")
 }
 
-// IsClosingTag reports whether raw is a closing tag </name>.
 func IsClosingTag(raw, name string) bool {
 	s := strings.TrimSpace(raw)
 	if !strings.HasPrefix(s, "</") || !strings.HasSuffix(s, ">") {
@@ -451,7 +441,6 @@ func ParseSpanOpenTag(raw string) (InlineSpanStyle, bool) {
 	return out, out.HasColor || out.HasBg
 }
 
-// ParseAnchorOpenTag parses an inline <a href="..." title="..."> opening tag.
 func ParseAnchorOpenTag(raw string) (InlineAnchor, bool) {
 	attrs, ok := parseStartTagAttrs(raw, "a")
 	if !ok {
@@ -691,8 +680,7 @@ func findTagClose(s string, start int) int {
 	return -1
 }
 
-// findMatchingCloseTag finds the closing </tag> matching an opening tag whose end
-// offset is afterOpen, respecting nested <tag>...</tag> and fenced code blocks.
+// findMatchingCloseTag 查找匹配的闭合标签，跳过嵌套标签与围栏代码。
 func findMatchingCloseTag(s string, afterOpen int, tag string, quoteDepth int) (closeStart, closeEnd int) {
 	depth := 1
 	var fenceChar byte
@@ -700,7 +688,7 @@ func findMatchingCloseTag(s string, afterOpen int, tag string, quoteDepth int) (
 
 	i := afterOpen
 	for i < len(s) {
-		// Track fenced code blocks at line starts so </details> inside ```html does not match.
+		// 跟踪围栏代码，避免匹配 ```html 内的 </details>
 		if i == afterOpen || s[i-1] == '\n' {
 			lineEnd := strings.IndexByte(s[i:], '\n')
 			var line string

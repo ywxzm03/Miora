@@ -38,8 +38,7 @@ type ImageBlock struct {
 	Inline bool // true when multiple images appear on the same line (e.g. badge rows)
 }
 
-// ExtractImageBlock extracts an ImageBlock when blockIdx is a Paragraph or HTMLBlock
-// consisting exclusively of images (and optional link wrappers / whitespace).
+// ExtractImageBlock 提取仅由图片组成的段落或 HTML 块。
 func ExtractImageBlock(d *parser.Document, blockIdx int) (ImageBlock, bool) {
 	b := d.Block(blockIdx)
 	switch b.Kind {
@@ -58,7 +57,7 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 		return ImageBlock{}, false
 	}
 
-	// Fast-check if paragraph contains only inline HTML + whitespace/breaks (e.g. standalone <img ... />).
+	// 快速判断段落是否只含内联 HTML 与空白
 	hasHTML := false
 	onlyHTML := true
 	for k := 0; k < len(in); k = in[k].Next {

@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui/syntax"
 )
 
-// palette 定义贴合设计图的极简圆润配色与尺寸常量。
+// palette 定义应用配色与尺寸常量。
 type palette struct {
 	SidebarBg         s.Color
 	EditorBg          s.Color
@@ -95,7 +95,7 @@ var (
 )
 
 func markdownCodeColors() *markdown.CodeColors {
-	// Explicit light-surface palette so code remains crisp regardless of OS dark/light mode.
+	// 固定浅色语法配色，不随系统深浅外观变化
 	cc := &markdown.CodeColors{Text: lightPalette.TextPrimary}
 	set := func(k syntax.TokenKind, hex string) {
 		cc.Tokens[k].Color = s.Hex(hex)
@@ -181,8 +181,7 @@ func markdownTheme() *markdown.Theme {
 
 func editorTheme(base *ui.Theme) *editor.Theme {
 	th := editor.DefaultTheme(base)
-	// Explicit light-surface palette so editor syntax stays crisp regardless of OS dark/light mode,
-	// with all Markdown blue highlights rendered in dark blue and URLs rendered in black (light blue on Cmd+hover).
+	// 固定浅色编辑器配色，URL 高亮由 Markdown 控制器接管
 	th.Background = lightPalette.EditorBg
 	th.Text = lightPalette.TextPrimary
 	th.LineNumber = lightPalette.TextMuted
@@ -227,8 +226,7 @@ func editorTheme(base *ui.Theme) *editor.Theme {
 	set(editor.TokenCode, editorDarkBlue)
 	set(editor.TokenInserted, s.Hex("#116329"))
 	set(editor.TokenDeleted, s.Hex("#A40E26"))
-	// TokenVariable colors Markdown hyperlink/remote-image URLs in black;
-	// TokenInvalid (unused by mygo syntax lexers) colors the active Cmd+hovered URL in light blue.
+	// URL 常态为黑色，悬停时为浅蓝
 	set(editor.TokenVariable, editorURLColor)
 	set(editor.TokenInvalid, editorURLHoverColor)
 	th.Tokens[editor.TokenComment].Italic = true
@@ -266,7 +264,7 @@ func iconButtonStyle() s.Attr {
 
 var popoverMenuAccentBlue = s.Hex("#007AFF")
 
-// popoverMenuTheme 统一应用内白底弹出菜单的配色与蓝色高亮态，不受系统深浅外观影响。
+// popoverMenuTheme 统一白底弹出菜单的配色，不随系统深浅外观变化。
 func popoverMenuTheme() *ui.Theme {
 	t := ui.LightTheme()
 	t.Background = s.Hex("#FFFFFF")

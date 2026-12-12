@@ -348,10 +348,10 @@ func TestReaderElasticEdges(t *testing.T) {
 			pull := contentY() - top
 			want := 55 / (1 + 55/(700-float64(lightPalette.TopBarMinHeight)))
 			if math.Abs(float64(pull)-want) > 1 || scrollY() != 0 {
-				t.Fatalf("top pull = %.2f, Rill curve %.2f, scroll offset = %g", pull, want, scrollY())
+				t.Fatalf("top pull = %.2f, want %.2f, scroll offset = %g", pull, want, scrollY())
 			}
 			tt.Advance(110 * time.Millisecond)
-			// 两次呈现共增加 32 ms，Rill 曲线在 20 ms 停留后开始衰减
+			// 两次呈现共增加 32 ms，阻尼曲线在 20 ms 停留后开始衰减
 			if remaining := float64((contentY() - top) / pull); math.Abs(remaining-math.Exp(-12.5*0.122)) > 0.03 {
 				t.Fatalf("unexpected rebound at 110 ms: remaining=%g", remaining)
 			}

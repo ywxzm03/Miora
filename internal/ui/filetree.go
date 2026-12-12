@@ -129,7 +129,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			s.Direction(s.Vertical), s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
 			s.Background(s.Transparent),
 		).Children(func() {
-			// Truncation notice when bounded workspace scan hit the 20k entry cap during search.
+			// 搜索命中扫描上限时提示
 			ui.Show(func() bool { return a.ScanTruncated.Get() && searching() }, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(4, 14)).Children(func() {
 					ui.Text("文件过多，仅索引前 20,000 项").Style(
@@ -275,7 +275,6 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			}).OnKey(fileTreeSelectionKey(a, rowPath)).OnPointer(onRowPointer(&pill)).OnClick(func() {
 				toggleFolder()
 			}).Children(func() {
-				// 16px chevron container centers the chevron directly at railOffset=8 above child guide rails.
 				ui.Box().Label(func() string {
 					if expanded.Get() {
 						return "收起 " + rowData.Name
@@ -389,7 +388,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 	})
 }
 
-// fileRowMenuAnchor places the shared row menu below its row.
+// fileRowMenuAnchor 将行菜单放在对应行下方。
 func fileRowMenuAnchor(build func(*ui.Menu), open *ui.Signal[bool], rowHeight float32) {
 	ui.Box().Style(
 		s.Position(s.Absolute),
@@ -408,7 +407,7 @@ func fileRowMenuAnchor(build func(*ui.Menu), open *ui.Signal[bool], rowHeight fl
 	})
 }
 
-// fileTreeSelectionKey moves the tree selection between visible rows.
+// fileTreeSelectionKey 在可见行之间移动选择。
 func fileTreeSelectionKey(a *app.App, current string) func(ui.KeyEvent) bool {
 	return func(event ui.KeyEvent) bool {
 		if event.Mods != 0 || a.RenamingPath.Peek() != "" {

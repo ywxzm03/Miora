@@ -26,7 +26,6 @@ func (s FileStamp) Same(other FileStamp) bool {
 	return s.Size == other.Size && s.ModTime.Equal(other.ModTime)
 }
 
-// ReadResult 表示一次完整读取磁盘文件的结果。
 type ReadResult struct {
 	CanonicalPath string
 	Content       []byte
@@ -34,7 +33,6 @@ type ReadResult struct {
 	ReadOnly      bool
 }
 
-// DirEntry 表示单层目录读取或扫描得到的文件系统条目。
 type DirEntry struct {
 	Path  string
 	Name  string
@@ -49,14 +47,12 @@ type ScanOptions struct {
 	SkipHidden   bool
 }
 
-// ScanResult 表示一次后台有界扫描的产出。
 type ScanResult struct {
 	RootPath  string
 	Entries   []DirEntry
 	Truncated bool
 }
 
-// DefaultScanOptions returns the default bounded scan configuration for MDX workspaces.
 func DefaultScanOptions() ScanOptions {
 	return ScanOptions{
 		MaxEntries:   20000,
@@ -82,7 +78,6 @@ func CanonicalPath(path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-// StatFile returns the disk stamp for path.
 func StatFile(path string) (FileStamp, error) {
 	info, err := os.Stat(path)
 	if err != nil {

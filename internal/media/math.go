@@ -15,16 +15,13 @@ import (
 //go:embed assets/STIXTwoMath.otf
 var stixTwoMathOTF []byte
 
-// MathRenderer renders TeX math expressions into pure-Go vector display lists
-// backed by an embedded cross-platform OpenType MATH font (STIX Two Math) and
-// an optional OS CJK fallback font for \text{...} runs.
+// MathRenderer 用内嵌 STIX 字体渲染 TeX 公式。
 type MathRenderer struct {
 	once     sync.Once
 	renderer *untie.Renderer
 	initErr  error
 }
 
-// NewMathRenderer creates a lazy-initialized TeX math renderer.
 func NewMathRenderer() *MathRenderer {
 	return &MathRenderer{}
 }

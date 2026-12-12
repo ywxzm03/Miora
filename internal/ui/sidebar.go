@@ -36,9 +36,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 	sidebar.OnHover(pointerInSidebar.Set).OnPointerMove(func(_, y float32) {
 		pointerY.Set(y)
 	}).Children(func() {
-		// On macOS with TitleBarHiddenInset, reserve a clean draggable clearance strip above
-		// the sidebar header so traffic lights never collide with the left switcher icon
-		// or push the centered "文件" / "大纲" title off-center. On Windows/fullscreen b.Left == 0.
+		// macOS 隐藏标题栏时为红绿灯预留拖拽区；Windows 无需此区域
 		ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
 			ui.Box().DragWindow().Style(s.Dynamic(func() s.Attr {
 				b := bar.Get()
@@ -47,7 +45,6 @@ func sidebarView(a *app.App, vb *viewBridge) {
 			}))
 		})
 
-		// Keep the title centered while either header control is hidden.
 		ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
 			h := float32(40)
@@ -173,7 +170,7 @@ func sidebarHeaderButton(edge s.Attr, label string, click, icon func()) {
 	})
 }
 
-// sidebarEmptyNotice renders centered empty-state text at an identical position in both Files and Outline panels.
+// sidebarEmptyNotice 在两个面板中保持相同位置的空状态提示。
 func sidebarEmptyNotice(text func() string) {
 	ui.Box().Style(
 		s.Width(s.Fill),

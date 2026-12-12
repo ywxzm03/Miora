@@ -26,8 +26,7 @@ func (h editorURLHover) matches(line int, u mdxmd.EditorURLSpan) bool {
 	return h.active && h.line == line && h.start == u.Start && h.end == u.End
 }
 
-// markdownURLController coordinates Edit-mode Markdown URL black/light-blue
-// token highlighting, underline painting, and Cmd/Ctrl+hover/click interactions.
+// markdownURLController 管理编辑模式的 URL 高亮与悬停/点击。
 type markdownURLController struct {
 	ed       *editor.State
 	baseLang *editor.Language
@@ -41,7 +40,7 @@ type markdownURLController struct {
 	lastPointer ui.Point
 	pointerIn   bool
 
-	// Cached start-of-line lexer states reused across hover language swaps.
+	// 缓存行首 lexer 状态，避免悬停切换时重复扫描
 	cachedVersion uint64
 	cachedStates  []uint64
 }
@@ -383,7 +382,7 @@ func overlayEditorURLTokens(dst, base []editor.Token, lineLen int, urls []mdxmd.
 		dst = append(dst, editor.Token{End: end, Kind: kind})
 	}
 
-	// Ensure base covers the entire line so byte ranges stay contiguous.
+	// 补齐整行，保证字节区间连续
 	if len(base) == 0 || base[len(base)-1].End < lineLen {
 		base = append(slices.Clone(base), editor.Token{End: lineLen, Kind: editor.TokenText})
 	}
@@ -404,7 +403,6 @@ func overlayEditorURLTokens(dst, base []editor.Token, lineLen int, urls []mdxmd.
 			u := urls[uIdx]
 			if pos < u.Start {
 				emit(u.Start, tok.Kind)
-				pos = u.Start
 			}
 			segEnd := min(u.End, tokEnd)
 			kind := editor.TokenVariable

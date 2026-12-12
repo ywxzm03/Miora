@@ -53,12 +53,10 @@ var codeLanguageOptions = []CodeLanguageOption{
 	{ID: "svelte", Label: "svelte", Aliases: ""},
 }
 
-// CodeLanguages returns the ordered list of selectable code block languages.
 func CodeLanguages() []CodeLanguageOption {
 	return codeLanguageOptions
 }
 
-// MatchesFilter reports whether opt matches a case-insensitive search query.
 func (opt CodeLanguageOption) MatchesFilter(query string) bool {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -69,9 +67,7 @@ func (opt CodeLanguageOption) MatchesFilter(query string) bool {
 		strings.Contains(opt.Aliases, q)
 }
 
-// NormalizeCodeLanguage cleans a fenced code block's raw language token and returns:
-//   - display: clean label for the code block header (empty for unlabeled blocks)
-//   - syntaxName: canonical name suitable for syntax.LanguageNamed (empty for plain text)
+// NormalizeCodeLanguage 清理围栏语言标记，返回展示名与语法名。
 func NormalizeCodeLanguage(raw string) (display, syntaxName string) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -126,10 +122,8 @@ func PreviewCodeTokenizer(language string) syntax.Tokenizer {
 	}
 }
 
-// ReplaceCodeFenceLanguage computes the minimal byte-range edit in src to replace the opening fence
-// language on 1-based sourceLine with newLang (empty removes the language).
-// It preserves indentation, blockquote/list prefixes, fence characters (` or ~), trailing fence info,
-// and line endings. Returns ok=false if sourceLine does not start a fenced code block (e.g. indented code).
+// ReplaceCodeFenceLanguage 计算替换指定行围栏语言的最小编辑区间。
+// 保留缩进、引用/列表前缀、围栏字符、尾部信息与换行；非围栏代码块返回 false。
 func ReplaceCodeFenceLanguage(src string, sourceLine int, newLang string) (start, end int, replacement string, ok bool) {
 	if sourceLine < 1 {
 		return 0, 0, "", false
@@ -168,7 +162,7 @@ func ReplaceCodeFenceLanguage(src string, sourceLine int, newLang string) (start
 		return lineStart + restStart, lineStart + len(line), newLang, true
 	}
 
-	// Clearing language when there is no trailing info removes any whitespace after the fence too.
+	// 无尾部信息时清空语言，并移除围栏后的空白
 	if newLang == "" && strings.TrimSpace(line[tokenEnd:]) == "" {
 		return lineStart + restStart, lineStart + len(line), "", true
 	}

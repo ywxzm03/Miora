@@ -15,8 +15,7 @@ type guideSpec struct {
 }
 
 var (
-	// fileGuideSpec aligns each vertical rail directly beneath the parent folder's chevron
-	// and extends the curved horizontal tail right up to the left edge of the file pill.
+	// 文件树引导线
 	fileGuideSpec = guideSpec{
 		indent:      22,
 		railOffset:  8,
@@ -26,8 +25,7 @@ var (
 		stubStartY:  10.5,
 	}
 
-	// outlineGuideSpec aligns each vertical rail directly beneath the first character of
-	// its parent heading (pillPadL=10 + 2pt) and extends the tail just before the child pill.
+	// 大纲引导线
 	outlineGuideSpec = guideSpec{
 		indent:      24,
 		railOffset:  12,
@@ -38,9 +36,8 @@ var (
 	}
 )
 
-// treeGuideDrawer returns a Draw callback for a tree row container that renders ancestor rails,
-// the rounded quarter-circle branch elbow, and an optional downward stub for expanded parents.
-// At depth d, guides holds continuation flags for ancestor columns 0..d-2.
+// treeGuideDrawer 绘制祖先竖线、圆角分支和展开节点的下延线。
+// guides 表示各祖先列是否继续。
 func treeGuideDrawer(depth int, guides []bool, isLast, drawStub bool, spec guideSpec, lineColor s.Color) func(*ui.Painter, ui.Rect) {
 	if depth == 0 && !drawStub {
 		return nil
@@ -55,7 +52,7 @@ func treeGuideDrawer(depth int, guides []bool, isLast, drawStub bool, spec guide
 		midY := r.Y + r.H*0.5
 		rad := min(spec.curveRadius, r.H*0.42)
 
-		// Continuous vertical rails for ancestor levels that still have following siblings.
+		// 仍有后续兄弟节点的祖先竖线
 		for d := 0; d < depth-1 && d < len(g); d++ {
 			if !g[d] {
 				continue
@@ -65,7 +62,7 @@ func treeGuideDrawer(depth int, guides []bool, isLast, drawStub bool, spec guide
 			path.LineTo(x, r.Y+r.H)
 		}
 
-		// Immediate parent rail with rounded quarter-circle elbow into the current row.
+		// 父级竖线与进入当前行的圆角分支
 		if depth > 0 {
 			x := r.X + float32(depth-1)*spec.indent + spec.railOffset
 			endX := r.X + float32(depth-1)*spec.indent + spec.tailEnd
@@ -83,7 +80,7 @@ func treeGuideDrawer(depth int, guides []bool, isLast, drawStub bool, spec guide
 			}
 		}
 
-		// Downward rounded-cap stub beneath an expanded parent so it connects to its first child.
+		// 展开节点的下延线，连接到首个子节点
 		if drawStub {
 			startY := midY + spec.stubStartY
 			if startY < r.Y+r.H {

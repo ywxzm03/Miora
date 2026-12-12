@@ -48,8 +48,7 @@ func Classify(rawURL string) (SourceKind, string) {
 	}
 }
 
-// ResolveLocalPaths resolves a local image reference relative to baseDir across macOS and Windows.
-// It returns candidate filesystem paths in preference order (percent-unescaped first, then raw).
+// ResolveLocalPaths 返回本地图片的候选路径，优先百分号解码后的路径。
 func ResolveLocalPaths(baseDir, rawURL string) []string {
 	raw := strings.TrimSpace(rawURL)
 	if raw == "" {

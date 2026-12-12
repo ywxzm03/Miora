@@ -22,7 +22,7 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 		}
 	}
 
-	// localLang supports live preview switching for unfenced indented code blocks whose source has no fence line.
+	// 缩进代码块没有围栏行，只能在预览中本地切换语言
 	localLang := ui.NewSignal(initialLang)
 	selectLang := func(newLang string) {
 		if onChangeLang(b.SourceLine(), newLang) {
@@ -109,7 +109,6 @@ func codeBlockHeaderView(b *markdown.CodeBlockView, currentLang *ui.Signal[strin
 		s.BorderStyle(s.Solid),
 		s.BorderColor(lightPalette.BorderSubtle),
 	).Children(func() {
-		// Top-left clickable language selector.
 		trigger := ui.Row().
 			Role(ui.RoleButton).
 			Label("切换代码块语言").
@@ -155,7 +154,6 @@ func codeBlockHeaderView(b *markdown.CodeBlockView, currentLang *ui.Signal[strin
 
 		ui.Spacer()
 
-		// Top-right hover hotzone: copy icon appears only when pointer hovers the top-right corner.
 		ui.Row().
 			Label("代码块右上角").
 			Style(
@@ -321,8 +319,7 @@ func canonicalPickerLangID(raw string) string {
 	return syn
 }
 
-// fallbackCodeBodyView renders code when the language was normalized via alias or switched live
-// for an unfenced indented block, using the same syntax tokenizer and CodeColors as mygo's default body.
+// fallbackCodeBodyView 用同一套 tokenizer 渲染别名或本地切换后的代码。
 func fallbackCodeBodyView(b *markdown.CodeBlockView, th *markdown.Theme, tok syntax.Tokenizer, tabSize float32) {
 	pad := th.FontSize * th.CodeBlockPadding
 	if tabSize <= 0 {

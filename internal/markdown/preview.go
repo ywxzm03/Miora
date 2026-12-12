@@ -14,15 +14,8 @@ type byteReplacement struct {
 	text  string
 }
 
-// NormalizePreviewMarkdown prepares Markdown source for preview rendering while
-// strictly preserving line counts so source-line mappings (e.g. code block fence
-// editing) remain exact:
-//  1. Marks blank lines inside matched <details>...</details> and <table>...</table>
-//     blocks so CommonMark keeps each as one HTMLBlock for collapsible/table rendering.
-//  2. Strips HTML comments outside code/math/frontmatter so they stay hidden without
-//     leaving blank layout gaps.
-//  3. Rewrites non-flanking **...** pairs wrapping inline code spans into
-//     <strong>...</strong> so CommonMark delimiter rules do not leave literal asterisks.
+// NormalizePreviewMarkdown 预处理预览源码，严格保持行数以确保源码行映射不变。
+// 处理 details/table 内空行、隐藏 HTML 注释，并修正包裹行内代码的 ** 配对。
 func NormalizePreviewMarkdown(src string) string {
 	out := src
 	if hasCaseInsensitiveSubstr(out, "<details") || hasCaseInsensitiveSubstr(out, "<table") {
@@ -148,7 +141,7 @@ func preserveHTMLContainerBlankLines(src string) string {
 	d := parser.New(PreviewExtensions)
 	d.Set(src)
 
-	// Only actual HTML blocks can start a container. Keep literal tags in code and math.
+	// 仅真实 HTML 块可作为容器，代码与数学中的标签不算
 	modified := false
 	line, cursor, firstFreeLine := 0, 0, 0
 	for i := 1; i < d.Len(); i++ {
@@ -357,8 +350,7 @@ func countRun(s string, i int, ch byte) int {
 	return j - i
 }
 
-// scanCodeSpanEnd returns the byte index right after the closing backtick run
-// matching the opening run at start, or -1 if unmatched.
+// scanCodeSpanEnd 返回匹配闭合反引号之后的位置，未匹配时返回 -1。
 func scanCodeSpanEnd(s string, start int) int {
 	n := countRun(s, start, '`')
 	for i := start + n; i < len(s); {
@@ -415,7 +407,7 @@ func nextRuneOrNewline(s string, i int) rune {
 	return r
 }
 
-// canStarOpen and canStarClose mirror mygo/ui/markdown/parser's '*' flanking rules.
+// canStarOpen/canStarClose 与 mygo 解析器的 '*' 侧翼规则保持一致。
 func canStarOpen(before, after rune) bool {
 	if isPreviewSpace(after) {
 		return false

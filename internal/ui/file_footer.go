@@ -114,7 +114,7 @@ func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool]) {
 	})
 }
 
-// fileFooterCreateBaseDir uses the selected tree item's parent, or the folder itself, as the create target.
+// fileFooterCreateBaseDir 返回新建操作的目标目录。
 func fileFooterCreateBaseDir(a *app.App, root string) string {
 	if target, ok := selectedFileTreeTarget(a, a.FileTreeSelected.Peek()); ok {
 		if target.IsDir {

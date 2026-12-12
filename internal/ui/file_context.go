@@ -78,7 +78,6 @@ func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d 
 	}
 }
 
-// fileCreateMenuItems keeps file and folder menus on the same create actions.
 func fileCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
 	disabled := a.WorkspaceRoot.Peek() == "" || baseDir == ""
 	m.Item(createFile).Disabled(disabled).OnClick(func() {

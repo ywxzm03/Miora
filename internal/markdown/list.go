@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-// ListDepth returns the 0-based nesting depth of a parser.List block.
 func ListDepth(d *parser.Document, listIdx int) int {
 	depth := 0
 	for p := d.Block(listIdx).Parent; p > 0; p = d.Block(p).Parent {

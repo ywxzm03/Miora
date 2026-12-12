@@ -40,7 +40,6 @@ type Index struct {
 	options   fileio.ScanOptions
 }
 
-// NewIndex creates an empty workspace index.
 func NewIndex() *Index {
 	return &Index{
 		expanded: make(map[string]bool),
@@ -176,7 +175,6 @@ func (idx *Index) EnsureDirExpanded(dirPath string) error {
 	return nil
 }
 
-// Clear resets the workspace index to an empty state.
 func (idx *Index) Clear() {
 	idx.scanGen++
 	idx.rootPath = ""

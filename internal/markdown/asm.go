@@ -35,8 +35,7 @@ func (assemblyTokenizer) Tokenize(line string, state uint64, tokens []syntax.Tok
 		}
 	}
 
-	// Track whether we have seen an opcode/directive on this line so the first bare instruction
-	// word is highlighted as an opcode even for less-common mnemonics (e.g. movzbl, cmovge, vfmadd213pd).
+	// 首个裸标识符按操作码高亮，兼容 movzbl、vfmadd213pd 等冷门指令
 	seenOpcode := false
 
 	for i < n {
@@ -50,7 +49,7 @@ func (assemblyTokenizer) Tokenize(line string, state uint64, tokens []syntax.Tok
 			continue
 		}
 
-		// Line comments: ';' (Intel/NASM/ARM), '//' (GAS/C-preprocessed), and '#' unless ARM immediate (#4, #-16, #0x10).
+		// 行注释：';'、'//'，以及非 ARM 立即数场景的 '#'
 		if c == ';' || (c == '/' && i+1 < n && line[i+1] == '/') {
 			emit(n, syntax.TokenComment)
 			break
@@ -64,7 +63,6 @@ func (assemblyTokenizer) Tokenize(line string, state uint64, tokens []syntax.Tok
 			break
 		}
 
-		// Block comment: /* ... */
 		if c == '/' && i+1 < n && line[i+1] == '*' {
 			if end := strings.Index(line[i+2:], "*/"); end >= 0 {
 				emit(i+2+end+2, syntax.TokenComment)
@@ -74,7 +72,6 @@ func (assemblyTokenizer) Tokenize(line string, state uint64, tokens []syntax.Tok
 			return tokens, asmStateBlockComment
 		}
 
-		// String / char literals.
 		if c == '"' || c == '\'' {
 			q := c
 			j := i + 1
@@ -125,14 +122,13 @@ func (assemblyTokenizer) Tokenize(line string, state uint64, tokens []syntax.Tok
 			}
 		}
 
-		// Numeric literal (decimal, 0x..., 0b..., 0ffh).
 		if c >= '0' && c <= '9' {
 			j := asmNumberEnd(line, i)
 			emit(j, syntax.TokenNumber)
 			continue
 		}
 
-		// Identifier, label (foo:, .L2:), directive (.globl, .text, section, db, ...), register, or opcode.
+		// 标识符、标签、伪指令、寄存器或操作码
 		if c == '.' || isAsmIdentStart(c) {
 			j := i + 1
 			for j < n && (isAsmIdentPart(line[j]) || line[j] == '.') {
@@ -148,10 +144,10 @@ func (assemblyTokenizer) Tokenize(line string, state uint64, tokens []syntax.Tok
 				continue
 			}
 
-			// Assembler directive starting with '.' (e.g. .text, .globl, .cfi_startproc) or NASM keyword.
+			// 以 '.' 开头的伪指令
 			if c == '.' {
 				if len(word) > 1 {
-					// Local label reference like .L2 inside operands (after opcode) vs directive at statement start.
+					// 操作数中的 .L2 是标签引用，语句开头才是伪指令
 					if seenOpcode {
 						emit(j, syntax.TokenFunction)
 					} else {
@@ -187,7 +183,6 @@ func (assemblyTokenizer) Tokenize(line string, state uint64, tokens []syntax.Tok
 			continue
 		}
 
-		// Punctuation and operators.
 		switch c {
 		case '(', ')', '[', ']', '{', '}', ',', ':':
 			emit(i+1, syntax.TokenPunctuation)
@@ -271,7 +266,7 @@ func isAsmRegister(w string) bool {
 	if asmRegisters[w] {
 		return true
 	}
-	// x86-64 r8..r15 (+ b/w/d suffix), xmm/ymm/zmm/mm/cr/dr, ARM x0..x30/w0..w30/v0..v31/d0..d31/s0..s31/q0..q31, RISC-V t0..t6/a0..a7/s0..s11.
+	// 覆盖 x86-64 r8..r15、xmm/ymm/zmm、ARM x/w/v/d/s/q、RISC-V t/a/s 等编号寄存器
 	switch {
 	case strings.HasPrefix(w, "xmm") || strings.HasPrefix(w, "ymm") || strings.HasPrefix(w, "zmm"):
 		return isSmallRegIndex(w[3:], 31)

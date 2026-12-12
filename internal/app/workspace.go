@@ -50,7 +50,6 @@ func (a *App) RefreshWorkspace() {
 	}
 }
 
-// ToggleDir expands or collapses a workspace folder in the file tree.
 func (a *App) ToggleDir(dirPath string) {
 	if err := a.workspace.ToggleDir(dirPath); err != nil {
 		slog.Warn("toggle dir failed", "dir", dirPath, "err", err)
@@ -60,25 +59,17 @@ func (a *App) ToggleDir(dirPath string) {
 	a.RebuildFileRows()
 }
 
-// StartRename activates inline renaming for the given file tree path.
 func (a *App) StartRename(path string) {
 	a.RenamingPath.Set(path)
 }
 
-// CancelRename clears inline renaming when it still targets path.
 func (a *App) CancelRename(path string) {
 	if a.RenamingPath.Peek() == path {
 		a.RenamingPath.Set("")
 	}
 }
 
-// CreateUntitledItem creates an Untitled file or folder in the workspace root.
-func (a *App) CreateUntitledItem(directory bool) {
-	a.CreateUntitledItemIn(a.workspace.RootPath(), directory)
-}
-
-// CreateUntitledItemIn creates an Untitled file or folder in baseDir,
-// refreshes the tree, and activates inline renaming on the newly created entry.
+// CreateUntitledItemIn 在 baseDir 新建条目，刷新文件树并进入重命名状态。
 func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 	root := a.workspace.RootPath()
 	if root == "" {
@@ -153,8 +144,7 @@ func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 	}()
 }
 
-// RenameWorkspaceItem renames a file or directory on disk, updates matching open tabs,
-// and refreshes the workspace tree.
+// RenameWorkspaceItem 重命名磁盘条目，同步已打开标签并刷新文件树。
 func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 	oldCanon, err := fileio.CanonicalPath(oldPath)
 	if err != nil {
@@ -204,8 +194,7 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 	}()
 }
 
-// DeleteWorkspaceItem deletes a file or directory on disk, closes matching open tabs,
-// and refreshes or clears the workspace tree.
+// DeleteWorkspaceItem 删除磁盘条目，关闭对应标签并刷新或清空工作区。
 func (a *App) DeleteWorkspaceItem(targetPath string, directory bool, done func(error)) {
 	targetCanon, err := fileio.CanonicalPath(targetPath)
 	if err != nil {
@@ -301,7 +290,6 @@ func remapPath(p, oldPath, newPath string, directory bool) (string, bool) {
 	return p, false
 }
 
-// RebuildFileRows recomputes visible file tree rows for the current SearchQuery.
 func (a *App) RebuildFileRows() {
 	a.FileRows.Set(a.workspace.VisibleRows(a.SearchQuery.Peek()))
 }

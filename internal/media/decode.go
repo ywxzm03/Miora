@@ -23,8 +23,7 @@ const (
 	maxImagePixels = 64 << 20
 )
 
-// Decode decodes raster (PNG, JPEG, GIF, WebP, BMP) or SVG image bytes into a mygo ui.ImageSource.
-// On failure it always returns an untyped nil ui.ImageSource to avoid typed-nil interface pitfalls.
+// Decode 解码常见位图或 SVG；失败时返回无类型 nil，避免 typed-nil。
 func Decode(data []byte, contentType, hintExt string, maxSide int) (ui.ImageSource, int64, error) {
 	if len(data) == 0 {
 		return nil, 0, errors.New("empty image data")

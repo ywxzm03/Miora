@@ -22,7 +22,7 @@ func TestCreateFolderFromSingleFileWorkspace(t *testing.T) {
 		t.Fatal("expected shallow workspace from opening one file")
 	}
 
-	h.app.CreateUntitledItem(true)
+	h.app.CreateUntitledItemIn("", true)
 	h.waitUntil("create child directory", func() bool {
 		for _, row := range h.app.FileRows.Peek() {
 			if row.Name == "Untitled" && row.IsDir {
