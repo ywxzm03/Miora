@@ -7,9 +7,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/syntax"
 
 	mdxmd "mdx/internal/markdown"
@@ -273,13 +273,14 @@ func drawEditorRangeUnderline(p *ui.Painter, ed *editor.State, bounds ui.Rect, l
 }
 
 type markdownEditorHighlighter struct {
-	ctrl       *markdownURLController
-	base       editor.Tokenizer
-	text       editor.Snapshot
-	states     []uint64 // 已确认的行首状态和可能复用的后缀
-	ready      int      // 已确认的前缀长度
-	dirtyUntil int      // 最后一个需要重新扫描的行
-	scratch    []editor.Token
+	ctrl           *markdownURLController
+	base           editor.Tokenizer
+	text           editor.Snapshot
+	states         []uint64 // 已确认的行首状态和可能复用的后缀
+	ready          int      // 已确认的前缀长度
+	dirtyUntil     int      // 最后一个需要重新扫描的行
+	scratch        []editor.Token
+	bracketScratch []editor.Token
 }
 
 const markdownBracketWindow = 8 << 10
@@ -297,20 +298,19 @@ func (h *markdownEditorHighlighter) EnclosingBrackets(start, end int) (editor.Ra
 	if opens == "" || closes == "" {
 		return editor.Range{}, editor.Range{}, false
 	}
-	line := snap.LineOf(start)
-	near := []string{
-		snap.Line(line),
-		snap.Line(max(0, line-1)),
-		snap.Line(min(snap.LineCount()-1, line+1)),
-	}
-	if !hasMarkdownBrackets(near, opens, closes) {
+	brackets := opens + closes
+	windowStart := max(0, start-markdownBracketWindow)
+	windowEnd := min(n, end+markdownBracketWindow)
+	if h.base == nil ||
+		!markdownChunkContainsAny(snap, windowStart, min(start+1, n), opens) ||
+		!markdownChunkContainsAny(snap, max(0, end-1), windowEnd, closes) {
 		return editor.Range{}, editor.Range{}, false
 	}
 
-	windowStart := max(0, start-markdownBracketWindow)
-	windowEnd := min(n, end+markdownBracketWindow)
-	from := snap.LineOf(windowStart)
-	to := snap.LineOf(windowEnd)
+	caretLine := snap.LineOf(start)
+	current := snap.Line(caretLine)
+	from := max(snap.LineOf(windowStart), caretLine-1)
+	to := min(snap.LineOf(windowEnd), caretLine+1)
 	type openBracket struct {
 		at   int
 		pair int
@@ -318,18 +318,18 @@ func (h *markdownEditorHighlighter) EnclosingBrackets(start, end int) (editor.Ra
 	var stack []openBracket
 	var bestOpen, bestClose = -1, -1
 	for line := from; line <= to; line++ {
-		text := snap.Line(line)
-		if !strings.ContainsAny(text, opens+closes) {
+		text := current
+		if line != caretLine {
+			text = snap.Line(line)
+		}
+		if !strings.ContainsAny(text, brackets) {
 			continue
 		}
 		state, ready := h.stateOf(line)
 		if !ready || syntax.MarkdownFenced(state) {
 			continue
 		}
-		tokens, ready := h.Tokens(line, text, nil)
-		if !ready {
-			continue
-		}
+		h.bracketScratch, _ = h.base.Tokenize(text, state, h.bracketScratch[:0])
 		lineStart := snap.LineStart(line)
 		for col := 0; col < len(text); col++ {
 			c := text[col]
@@ -338,7 +338,7 @@ func (h *markdownEditorHighlighter) EnclosingBrackets(start, end int) (editor.Ra
 			if open < 0 && close < 0 {
 				continue
 			}
-			if !markdownBracketToken(tokens, col) {
+			if !markdownBracketToken(h.bracketScratch, col) {
 				continue
 			}
 			at := lineStart + col
@@ -365,6 +365,15 @@ func (h *markdownEditorHighlighter) EnclosingBrackets(start, end int) (editor.Ra
 	return editor.Range{Start: bestOpen, End: bestOpen + 1}, editor.Range{Start: bestClose - 1, End: bestClose}, true
 }
 
+func markdownChunkContainsAny(snap editor.Snapshot, from, to int, chars string) bool {
+	found := false
+	snap.Chunks(from, to, func(text string) bool {
+		found = strings.ContainsAny(text, chars)
+		return !found
+	})
+	return found
+}
+
 func markdownBracketPairs(ctrl *markdownURLController) (string, string) {
 	if ctrl == nil || ctrl.baseLang == nil {
 		return "([{", ")]}"
@@ -377,15 +386,6 @@ func markdownBracketPairs(ctrl *markdownURLController) (string, string) {
 		}
 	}
 	return opens, closes
-}
-
-func hasMarkdownBrackets(lines []string, opens, closes string) bool {
-	for _, line := range lines {
-		if strings.ContainsAny(line, opens+closes) {
-			return true
-		}
-	}
-	return false
 }
 
 func markdownBracketToken(tokens []editor.Token, col int) bool {

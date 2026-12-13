@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"errors"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/mdxeditor"
 )
 
 var errDifferentText = errors.New("document differs from saved text")

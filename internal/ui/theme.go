@@ -3,7 +3,7 @@ package ui
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui/syntax"
 	"mdx/internal/markdownview"
 )

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/mdxeditor"
 )
 
 func TestMarkdownHighlighterDoesNotScanToUnreadyLine(t *testing.T) {
@@ -169,6 +169,12 @@ func TestMarkdownBracketMatchingHonorsMarkdownSyntax(t *testing.T) {
 		{
 			name:      "ordinary parentheses",
 			text:      "before (value) after",
+			caretText: "value",
+			want:      true,
+		},
+		{
+			name:      "adjacent multiline parentheses",
+			text:      "before (\nvalue\n) after",
 			caretText: "value",
 			want:      true,
 		},

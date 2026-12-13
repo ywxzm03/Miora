@@ -8,6 +8,7 @@ require (
 	github.com/caelyreth/untie v0.5.1
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v1.0.0-beta.11
+	github.com/egoist/mygo/mdxeditor v0.0.0
 	github.com/zkrebbekx/go-mermaid v0.1.6
 	golang.org/x/image v0.47.0
 	golang.org/x/net v0.59.0
@@ -25,3 +26,5 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
+
+replace github.com/egoist/mygo/mdxeditor => ./third_party/mygo-editor

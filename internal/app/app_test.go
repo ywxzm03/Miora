@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/mdxeditor"
 
 	"mdx/internal/fileio"
 )
