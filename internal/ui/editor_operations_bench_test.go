@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/mdxeditor"
+	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
 )
@@ -104,6 +104,9 @@ func textOperationCases() []textOperationCase {
 			},
 			run: func(tt *ui.Tester) {
 				tt.Key(0, ui.KeyBackspace)
+			},
+			restore: func(tt *ui.Tester) {
+				tt.Type("字")
 			},
 		},
 		{
