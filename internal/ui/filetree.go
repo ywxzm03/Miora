@@ -70,6 +70,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 
 	ui.OnCleanup(func() {
 		vb.fileTree = ui.Element{}
+		vb.openFileMenu = nil
 		clear(menuOpeners)
 	})
 
@@ -101,7 +102,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 	ui.Shortcut(ui.Cmd, ui.KeyDelete, requestDeleteSelected)
 
 	openSelectedMenu := func() {
-		if c.FocusTakesText() || a.RenamingPath.Peek() != "" {
+		if !a.SidebarOpen.Peek() || a.ImmersiveMode.Peek() || a.SidebarMode.Peek() != app.SidebarFiles || a.RenamingPath.Peek() != "" {
 			return
 		}
 		path := a.FileTreeSelected.Peek()
@@ -124,7 +125,12 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 		}
 	}
 
-	ui.Column().Ref(&vb.fileTree).OnShortcut(ui.Cmd, ui.KeyN, openSelectedMenu).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+	vb.openFileMenu = openSelectedMenu
+	ui.Column().Ref(&vb.fileTree).OnShortcut(ui.Cmd, ui.KeyN, func() {
+		if !c.FocusTakesText() {
+			openSelectedMenu()
+		}
+	}).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Themed(popoverMenuTheme()).Style(
 			s.Direction(s.Vertical), s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
 			s.Background(s.Transparent),

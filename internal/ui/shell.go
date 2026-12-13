@@ -16,14 +16,15 @@ var (
 	outlineScrollMotion = ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.EaseOut}
 )
 
-// viewBridge coordinates preview anchor jumps, file tree focus, and shared document renderers.
+// viewBridge coordinates reader and sidebar actions and shared document renderers.
 type viewBridge struct {
-	mounts      map[string]*previewMount
-	editOutline func(line int)
-	fileTree    ui.Element
-	images      *media.Loader
-	math        *media.MathRenderer
-	mermaid     *media.MermaidRenderer
+	mounts       map[string]*previewMount
+	editOutline  func(line int)
+	openFileMenu func()
+	fileTree     ui.Element
+	images       *media.Loader
+	math         *media.MathRenderer
+	mermaid      *media.MermaidRenderer
 }
 
 func newViewBridge(loader *media.Loader) *viewBridge {

@@ -674,6 +674,50 @@ func TestFileTreeFocusSurvivesOpenFileAndSupportsArrowNavigation(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestCmdNOpensSelectedFileMenuFromEditor(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.md", "b.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# Note\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	t.Cleanup(tt.Close)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("b.md") })
+	if err := tt.Click("a.md"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "a.md" })
+	tt.Key(0, ui.KeyDown)
+	if !fileTreeRowFocused(tt, "b.md") {
+		t.Fatal("expected b.md selected while a.md is open")
+	}
+	if err := tt.Click("Code editor"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.Focused("Code editor") {
+		t.Fatal("expected focus in the document editor")
+	}
+
+	tt.Key(ui.Cmd, ui.KeyN)
+	assertDrawnMenu(t, tt, []string{createFile, createFolder, "重命名", "复制路径", "复制相对路径", platform.FileManagerActionLabel(), "删除"})
+	assertRowMenuPosition(t, tt, "b.md")
+	tt.Key(0, ui.KeyEscape)
+	if !tt.Focused("Code editor") {
+		t.Fatal("closing the menu did not return focus to the editor")
+	}
+	a.ToggleSidebarMode()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyN)
+	if _, ok := tt.AccessByRole(ui.RoleMenu, ""); ok {
+		t.Fatal("Cmd+N opened a file menu while the sidebar shows the outline")
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
 func TestFileTreeFocusAfterCreateRenameAndOpenFolder(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "seed.md"), []byte("# Seed\n"), 0o644); err != nil {

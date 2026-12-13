@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"mdx/internal/markdownview"
 
@@ -386,6 +386,11 @@ func editTabView(
 		wrap.Children(func() {
 			edEl = editor.View(tab.Editor).
 				Style(s.Width(s.Fill), s.Height(s.Fill)).
+				OnShortcut(ui.Cmd, ui.KeyN, func() {
+					if vb.openFileMenu != nil {
+						vb.openFileMenu()
+					}
+				}).
 				OnScroll(func(ev ui.ScrollEvent) bool {
 					if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
 						stopOutlineScroll()
