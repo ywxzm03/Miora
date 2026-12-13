@@ -239,6 +239,7 @@ func (ed *editor) pointerDown(ev InputEvent) bool {
 	ed.endGroup()
 	ed.wholeWord = false
 	ed.gesture = gesture{active: true, origin: ed.newSel(off, off)}
+	ed.blinkAgain = true
 	mc := ed.multiCursorMod()
 	switch {
 	case mods&mc != 0 && mods&ui.Shift != 0 && ev.Clicks == 1:
@@ -381,7 +382,6 @@ func (ed *editor) extendGesture(off int) {
 		sels = append(slices.Clone(g.others), s)
 	}
 	ed.sels = mergeSels(sels)
-	ed.blinkStart = ed.frameNow
 }
 
 // columnSelect selects the columns from where the press began to x, y on

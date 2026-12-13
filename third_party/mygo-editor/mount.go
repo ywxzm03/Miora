@@ -70,7 +70,6 @@ func (ed *editor) mount(c *ui.Context, st *State, buf *Buffer, opts func() optio
 	ed.sync()
 	ed.rows = map[int]*rowNode{}
 	ed.frameNow = c.Now()
-	ed.blinkStart = ed.frameNow
 	label := ed.o.label
 	switch {
 	case label != "":
@@ -258,7 +257,7 @@ func (ed *editor) Place(w, h float32) {
 		ed.find.update(ed)
 	}
 	if ed.blinkAgain {
-		ed.blinkStart, ed.blinkAgain = ed.frameNow, false
+		ed.blinkAgain = false
 		ed.caretsOn = true
 		ed.startBlink()
 	}
@@ -956,7 +955,6 @@ func (ed *editor) onFocus(on bool) {
 	if ed.focusHook != nil {
 		ed.focusHook(on)
 	}
-	ed.blinkStart = ed.now()
 	if on {
 		ed.caretsOn = true
 		ed.startBlink()

@@ -61,6 +61,40 @@ func TestNavigationShowsCaretAfterBlink(t *testing.T) {
 	}
 }
 
+func TestPointerShowsCaretAfterBlink(t *testing.T) {
+	for _, action := range []struct {
+		name string
+		run  func(*ui.Tester, ui.Point)
+	}{
+		{"click", (*ui.Tester).ClickAt},
+		{"press", func(tt *ui.Tester, p ui.Point) { tt.PressButton(p, 0, 1) }},
+	} {
+		t.Run(action.name, func(t *testing.T) {
+			st, tt := inputFrameEditor(t, CursorBar)
+			const offset = 6
+			caret, ok := st.Rect(offset)
+			if !ok {
+				t.Fatal("target caret is outside the editor")
+			}
+			p := ui.Point{X: caret.X, Y: caret.Y + caret.H/2}
+			tt.MoveTo(p)
+			tt.Advance(blinkInterval)
+			if st.ed.caretsOn {
+				t.Fatal("caret must be in the hidden phase before input")
+			}
+			x, y := int(p.X), int(p.Y)
+			before := tt.Image().RGBAAt(x, y)
+			action.run(tt, p)
+			if got := st.Cursor(); got != offset {
+				t.Fatalf("pointer placed cursor at %d, want %d", got, offset)
+			}
+			if tt.Image().RGBAAt(x, y) == before {
+				t.Fatal("pointer moved the caret but the next frame did not draw it")
+			}
+		})
+	}
+}
+
 func inputFrameEditor(t *testing.T, cursor CursorShape) (*State, *ui.Tester) {
 	t.Helper()
 	st := &State{Buffer: NewBuffer("plain text"), CursorShape: cursor,

@@ -259,7 +259,6 @@ type editor struct {
 	changes    *reactive.Signal[uint64]
 	changedKey uint64
 	focused    bool // the editor and its window have the keyboard
-	blinkStart time.Time
 	// The retained view (mount.go): the window's context, the State, the
 	// editor's element, its overlay of carets and scroll bars, the rows of
 	// the lines in view and the layout that placed them last, what the
@@ -470,7 +469,6 @@ func (ed *editor) init(buf *Buffer, o options, t *ui.Theme) {
 	if ed.sels == nil {
 		ed.sels = []sel{{goal: -1, id: 0}}
 		ed.nextID = 1
-		ed.blinkStart = ed.frameNow
 		ed.hover.asked, ed.hover.restOff = -1, -1
 		ed.hoverLine = -1
 		// No text has come into view yet: -1, not the text's start.
