@@ -119,3 +119,131 @@ func TestMarkdownHighlighterRealignsPartialCacheAfterMultilineEdit(t *testing.T)
 		_, want = tokenizer.Tokenize(next.Line(line), want, nil)
 	}
 }
+
+func TestMarkdownBracketMatchingDoesNotScanPlainLines(t *testing.T) {
+	buf := editor.NewBuffer(strings.Repeat("plain paragraph\n", 4000))
+	tokenizer := editor.LanguageNamed("markdown").Tokenizer
+	calls := 0
+	h := markdownEditorHighlighter{
+		ctrl: &markdownURLController{baseLang: editor.LanguageNamed("markdown")},
+		base: editor.TokenizerFunc(func(line string, state uint64, dst []editor.Token) ([]editor.Token, uint64) {
+			calls++
+			return tokenizer.Tokenize(line, state, dst)
+		}),
+		text:   buf.Snapshot(),
+		states: []uint64{0},
+		ready:  1,
+	}
+	if !h.Highlight(buf.LineCount()-1, time.Second) {
+		t.Fatal("initial highlight did not finish")
+	}
+	matcher, ok := any(&h).(editor.BracketMatcher)
+	if !ok {
+		t.Fatal("Markdown highlighter should provide bounded bracket matching")
+	}
+	offset := buf.Snapshot().LineStart(2000) + 2
+	if _, _, found := matcher.EnclosingBrackets(offset, offset); found {
+		t.Fatal("plain text should not have enclosing brackets")
+	}
+	if calls != 0 {
+		t.Fatalf("plain lines tokenized %d times while matching brackets", calls)
+	}
+	if tokens, ready := h.Tokens(2000, "plain paragraph", nil); !ready || len(tokens) != 0 || calls != 0 {
+		t.Fatalf("plain line tokens=%v ready=%v lexer calls=%d", tokens, ready, calls)
+	}
+}
+
+func TestMarkdownBracketMatchingHonorsMarkdownSyntax(t *testing.T) {
+	tests := []struct {
+		name      string
+		text      string
+		caretText string
+		want      bool
+	}{
+		{
+			name:      "link text",
+			text:      "[label](https://example.com)",
+			caretText: "label",
+			want:      true,
+		},
+		{
+			name:      "ordinary parentheses",
+			text:      "before (value) after",
+			caretText: "value",
+			want:      true,
+		},
+		{
+			name:      "inline code",
+			text:      "before `(literal)` after",
+			caretText: "literal",
+			want:      false,
+		},
+		{
+			name:      "fenced code",
+			text:      "```\n(value)\n```",
+			caretText: "value",
+			want:      false,
+		},
+		{
+			name:      "outside bounded window",
+			text:      "(" + strings.Repeat("x", markdownBracketWindow+1) + ")",
+			caretText: "x",
+			want:      false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := editor.NewBuffer(tc.text)
+			h := markdownEditorHighlighter{
+				ctrl:   &markdownURLController{baseLang: editor.LanguageNamed("markdown")},
+				base:   editor.LanguageNamed("markdown").Tokenizer,
+				text:   buf.Snapshot(),
+				states: []uint64{0},
+				ready:  1,
+			}
+			if !h.Highlight(buf.LineCount()-1, time.Second) {
+				t.Fatal("highlight did not finish")
+			}
+			offset := strings.Index(tc.text, tc.caretText)
+			if offset < 0 {
+				t.Fatalf("caret text %q not found", tc.caretText)
+			}
+			_, _, got := h.EnclosingBrackets(offset, offset)
+			if got != tc.want {
+				t.Fatalf("matched brackets=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMarkdownPlainLineShortcutPreservesBlockSyntax(t *testing.T) {
+	tokenizer := editor.LanguageNamed("markdown").Tokenizer
+	for _, line := range []string{
+		"# heading",
+		"> quote",
+		"- item",
+		"+ item",
+		"1. item",
+		"---",
+		"===",
+	} {
+		t.Run(line, func(t *testing.T) {
+			buf := editor.NewBuffer(line)
+			calls := 0
+			h := markdownEditorHighlighter{
+				ctrl: &markdownURLController{},
+				base: editor.TokenizerFunc(func(text string, state uint64, dst []editor.Token) ([]editor.Token, uint64) {
+					calls++
+					return tokenizer.Tokenize(text, state, dst)
+				}),
+				text:   buf.Snapshot(),
+				states: []uint64{0},
+				ready:  1,
+			}
+			tokens, ready := h.Tokens(0, line, nil)
+			if !ready || calls != 1 || len(tokens) == 0 {
+				t.Fatalf("tokens=%v ready=%v lexer calls=%d", tokens, ready, calls)
+			}
+		})
+	}
+}

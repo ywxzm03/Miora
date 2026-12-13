@@ -282,6 +282,128 @@ type markdownEditorHighlighter struct {
 	scratch    []editor.Token
 }
 
+const markdownBracketWindow = 8 << 10
+
+// EnclosingBrackets bounds Markdown bracket matching to the caret's nearby lines.
+func (h *markdownEditorHighlighter) EnclosingBrackets(start, end int) (editor.Range, editor.Range, bool) {
+	snap := h.text
+	n := snap.Len()
+	if n == 0 {
+		return editor.Range{}, editor.Range{}, false
+	}
+	start = max(0, min(start, n))
+	end = max(start, min(end, n))
+	opens, closes := markdownBracketPairs(h.ctrl)
+	if opens == "" || closes == "" {
+		return editor.Range{}, editor.Range{}, false
+	}
+	line := snap.LineOf(start)
+	near := []string{
+		snap.Line(line),
+		snap.Line(max(0, line-1)),
+		snap.Line(min(snap.LineCount()-1, line+1)),
+	}
+	if !hasMarkdownBrackets(near, opens, closes) {
+		return editor.Range{}, editor.Range{}, false
+	}
+
+	windowStart := max(0, start-markdownBracketWindow)
+	windowEnd := min(n, end+markdownBracketWindow)
+	from := snap.LineOf(windowStart)
+	to := snap.LineOf(windowEnd)
+	type openBracket struct {
+		at   int
+		pair int
+	}
+	var stack []openBracket
+	var bestOpen, bestClose = -1, -1
+	for line := from; line <= to; line++ {
+		text := snap.Line(line)
+		if !strings.ContainsAny(text, opens+closes) {
+			continue
+		}
+		state, ready := h.stateOf(line)
+		if !ready || syntax.MarkdownFenced(state) {
+			continue
+		}
+		tokens, ready := h.Tokens(line, text, nil)
+		if !ready {
+			continue
+		}
+		lineStart := snap.LineStart(line)
+		for col := 0; col < len(text); col++ {
+			c := text[col]
+			open := strings.IndexByte(opens, c)
+			close := strings.IndexByte(closes, c)
+			if open < 0 && close < 0 {
+				continue
+			}
+			if !markdownBracketToken(tokens, col) {
+				continue
+			}
+			at := lineStart + col
+			if at < windowStart || at >= windowEnd {
+				continue
+			}
+			if open >= 0 {
+				stack = append(stack, openBracket{at: at, pair: open})
+				continue
+			}
+			if len(stack) == 0 || closes[stack[len(stack)-1].pair] != c {
+				continue
+			}
+			openAt := stack[len(stack)-1].at
+			stack = stack[:len(stack)-1]
+			if openAt <= start && at+1 >= end && openAt > bestOpen {
+				bestOpen, bestClose = openAt, at+1
+			}
+		}
+	}
+	if bestOpen < 0 {
+		return editor.Range{}, editor.Range{}, false
+	}
+	return editor.Range{Start: bestOpen, End: bestOpen + 1}, editor.Range{Start: bestClose - 1, End: bestClose}, true
+}
+
+func markdownBracketPairs(ctrl *markdownURLController) (string, string) {
+	if ctrl == nil || ctrl.baseLang == nil {
+		return "([{", ")]}"
+	}
+	var opens, closes string
+	for _, pair := range ctrl.baseLang.Brackets {
+		if len(pair.Open) == 1 && len(pair.Close) == 1 && pair.Open != "<" {
+			opens += pair.Open
+			closes += pair.Close
+		}
+	}
+	return opens, closes
+}
+
+func hasMarkdownBrackets(lines []string, opens, closes string) bool {
+	for _, line := range lines {
+		if strings.ContainsAny(line, opens+closes) {
+			return true
+		}
+	}
+	return false
+}
+
+func markdownBracketToken(tokens []editor.Token, col int) bool {
+	start := 0
+	for _, token := range tokens {
+		if col < token.End {
+			switch token.Kind {
+			case editor.TokenString, editor.TokenComment, editor.TokenRegexp, editor.TokenEscape, editor.TokenCode:
+				return false
+			default:
+				return col >= start
+			}
+		}
+		start = token.End
+	}
+	return true
+}
+
 func (h *markdownEditorHighlighter) Edit(old, next editor.Snapshot, changes []editor.Change) {
 	h.text = next
 	if len(changes) == 0 {
@@ -364,37 +486,47 @@ func (h *markdownEditorHighlighter) Tokens(line int, text string, dst []editor.T
 	if !ready {
 		return dst, false
 	}
-	h.scratch, _ = h.base.Tokenize(text, state, h.scratch[:0])
 	if syntax.MarkdownFenced(state) {
+		h.scratch, _ = h.base.Tokenize(text, state, h.scratch[:0])
 		return append(dst, h.scratch...), true
 	}
 	urls := mdxmd.FindMarkdownLineURLs(text)
+	if state == 0 && !markdownNeedsTokens(text) {
+		if len(urls) == 0 {
+			return dst, true
+		}
+		base := []editor.Token{{End: len(text), Kind: editor.TokenText}}
+		return overlayEditorURLTokens(dst, base, len(text), urls, line, h.ctrl.hovered), true
+	}
+	h.scratch, _ = h.base.Tokenize(text, state, h.scratch[:0])
 	if len(urls) == 0 {
 		return append(dst, h.scratch...), true
 	}
 	return overlayEditorURLTokens(dst, h.scratch, len(text), urls, line, h.ctrl.hovered), true
 }
 
-func overlayEditorURLTokens(dst, base []editor.Token, lineLen int, urls []mdxmd.EditorURLSpan, line int, hovered editorURLHover) []editor.Token {
-	emit := func(end int, kind editor.TokenKind) {
-		if end <= 0 {
-			return
-		}
-		if n := len(dst); n > 0 {
-			if end <= dst[n-1].End {
-				return
-			}
-			if dst[n-1].Kind == kind {
-				dst[n-1].End = end
-				return
-			}
-		}
-		dst = append(dst, editor.Token{End: end, Kind: kind})
+func markdownNeedsTokens(text string) bool {
+	if strings.ContainsAny(text, "#*_~`[]()!<>\\|^>") {
+		return true
 	}
+	trimmed := strings.TrimLeft(text, " \t")
+	if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "+ ") ||
+		strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, "=") {
+		return true
+	}
+	digits := 0
+	for digits < len(trimmed) && digits < 9 && trimmed[digits] >= '0' && trimmed[digits] <= '9' {
+		digits++
+	}
+	return digits > 0 && digits+1 < len(trimmed) &&
+		(trimmed[digits] == '.' || trimmed[digits] == ')') &&
+		(trimmed[digits+1] == ' ' || trimmed[digits+1] == '\t')
+}
 
+func overlayEditorURLTokens(dst, base []editor.Token, lineLen int, urls []mdxmd.EditorURLSpan, line int, hovered editorURLHover) []editor.Token {
 	// 补齐整行，保证字节区间连续
 	if len(base) == 0 || base[len(base)-1].End < lineLen {
-		base = append(slices.Clone(base), editor.Token{End: lineLen, Kind: editor.TokenText})
+		base = append(base, editor.Token{End: lineLen, Kind: editor.TokenText})
 	}
 
 	uIdx := 0
@@ -406,22 +538,38 @@ func overlayEditorURLTokens(dst, base []editor.Token, lineLen int, urls []mdxmd.
 				uIdx++
 			}
 			if uIdx >= len(urls) || urls[uIdx].Start >= tokEnd {
-				emit(tokEnd, tok.Kind)
+				dst = appendEditorURLToken(dst, tokEnd, tok.Kind)
 				pos = tokEnd
 				break
 			}
 			u := urls[uIdx]
 			if pos < u.Start {
-				emit(u.Start, tok.Kind)
+				dst = appendEditorURLToken(dst, u.Start, tok.Kind)
 			}
 			segEnd := min(u.End, tokEnd)
 			kind := editor.TokenVariable
 			if hovered.matches(line, u) {
 				kind = editor.TokenInvalid
 			}
-			emit(segEnd, kind)
+			dst = appendEditorURLToken(dst, segEnd, kind)
 			pos = segEnd
 		}
 	}
 	return dst
+}
+
+func appendEditorURLToken(dst []editor.Token, end int, kind editor.TokenKind) []editor.Token {
+	if end <= 0 {
+		return dst
+	}
+	if n := len(dst); n > 0 {
+		if end <= dst[n-1].End {
+			return dst
+		}
+		if dst[n-1].Kind == kind {
+			dst[n-1].End = end
+			return dst
+		}
+	}
+	return append(dst, editor.Token{End: end, Kind: kind})
 }
