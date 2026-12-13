@@ -31,13 +31,16 @@ type FileTreeRow struct {
 
 // Index 表示工作区目录树与后台搜索索引的内存状态。
 type Index struct {
-	rootPath  string
-	root      *fileNode
-	expanded  map[string]bool
-	filesOnly bool
-	flatFiles []fileio.DirEntry
-	scanGen   uint64
-	options   fileio.ScanOptions
+	rootPath      string
+	root          *fileNode
+	expanded      map[string]bool
+	filesOnly     bool
+	flatFiles     []fileio.DirEntry
+	mdParents     map[string]struct{} // 包含 Markdown 后代的目录
+	scanReady     bool                // 扫描结果是否可用
+	scanTruncated bool                // 扫描是否未覆盖全部目录
+	scanGen       uint64
+	options       fileio.ScanOptions
 }
 
 func NewIndex() *Index {
@@ -82,6 +85,9 @@ func (idx *Index) openRoot(rootDir string, filesOnly bool) error {
 	idx.root = root
 	idx.expanded = map[string]bool{canon: true}
 	idx.flatFiles = nil
+	idx.mdParents = nil
+	idx.scanReady = false
+	idx.scanTruncated = false
 	return nil
 }
 
@@ -97,6 +103,9 @@ func (idx *Index) ApplyScan(gen uint64, res fileio.ScanResult) bool {
 		return false
 	}
 	idx.flatFiles = res.Entries
+	idx.mdParents = collectMarkdownParents(idx.rootPath, res.Entries)
+	idx.scanReady = true
+	idx.scanTruncated = res.Truncated
 	return true
 }
 
@@ -182,6 +191,9 @@ func (idx *Index) Clear() {
 	idx.expanded = make(map[string]bool)
 	idx.filesOnly = false
 	idx.flatFiles = nil
+	idx.mdParents = nil
+	idx.scanReady = false
+	idx.scanTruncated = false
 }
 
 // RenameExpanded remaps expanded directory entries when oldDir is renamed to newDir.
@@ -253,7 +265,7 @@ func (idx *Index) VisibleRows(query string) []FileTreeRow {
 		for i, n := range list {
 			isLast := i == len(list)-1
 			expanded := n.isDir && idx.expanded[n.path]
-			hasChildren := n.isDir && (!n.loaded || len(n.children) > 0)
+			hasChildren := idx.hasVisibleChildren(n)
 			var rowGuides []bool
 			if len(guides) > 0 {
 				rowGuides = append([]bool(nil), guides...)
@@ -279,6 +291,17 @@ func (idx *Index) VisibleRows(query string) []FileTreeRow {
 	}
 	walk([]*fileNode{idx.root}, 0, nil)
 	return rows
+}
+
+func (idx *Index) hasVisibleChildren(n *fileNode) bool {
+	if !n.isDir {
+		return false
+	}
+	if idx.scanReady && !idx.scanTruncated {
+		_, ok := idx.mdParents[n.path]
+		return ok
+	}
+	return !n.loaded || len(n.children) > 0
 }
 
 // searchRows 匹配文件名中的所有关键词，索引涵盖尚未展开的子目录
@@ -372,4 +395,17 @@ func collectLoadedFiles(root *fileNode) []fileio.DirEntry {
 	}
 	walk(root)
 	return out
+}
+
+func collectMarkdownParents(root string, entries []fileio.DirEntry) map[string]struct{} {
+	parents := make(map[string]struct{})
+	for _, entry := range entries {
+		for dir := filepath.Dir(entry.Path); dir != ""; dir = filepath.Dir(dir) {
+			parents[dir] = struct{}{}
+			if dir == root {
+				break
+			}
+		}
+	}
+	return parents
 }

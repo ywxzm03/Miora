@@ -373,9 +373,7 @@ func (a *App) startBackgroundScan() {
 			if res.Truncated {
 				slog.Info("workspace scan reached cap", "dir", rootPath, "max", opts.MaxEntries)
 			}
-			if a.SearchQuery.Peek() != "" {
-				a.RebuildFileRows()
-			}
+			a.RebuildFileRows()
 		})
 	}()
 }

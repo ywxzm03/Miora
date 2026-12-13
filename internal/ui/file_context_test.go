@@ -15,6 +15,52 @@ import (
 	"mdx/internal/platform"
 )
 
+func TestFileTreeHidesExpansionForFoldersWithoutMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	emptyFolder := filepath.Join(dir, "empty")
+	docsFolder := filepath.Join(dir, "docs")
+	for _, path := range []string{filepath.Join(emptyFolder, "nested"), docsFolder} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(emptyFolder, "notes.txt"), []byte("plain text"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docsFolder, "chapter.md"), []byte("# Chapter\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	emptyCanon, err := fileio.CanonicalPath(emptyFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docsCanon, err := fileio.CanonicalPath(docsFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1160, 760)
+	t.Cleanup(tt.Close)
+	a.OpenFolderPath(dir)
+
+	waitApp(t, tt, func() bool {
+		rows := a.FileRows.Peek()
+		emptyReady := false
+		docsReady := false
+		for _, row := range rows {
+			switch row.Path {
+			case emptyCanon:
+				emptyReady = !row.HasChildren
+			case docsCanon:
+				docsReady = row.HasChildren
+			}
+		}
+		return emptyReady && docsReady
+	})
+}
+
 func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	dir := t.TempDir()
 	subDir := filepath.Join(dir, "guides")
