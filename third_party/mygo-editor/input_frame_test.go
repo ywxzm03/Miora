@@ -3,6 +3,7 @@ package editor
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -23,6 +24,38 @@ func TestEditMenuCommandPaintsOnNextFrame(t *testing.T) {
 			tt.Frame()
 			if bytes.Equal(before.Pix, tt.Image().Pix) {
 				t.Fatalf("%s left the previous frame on screen", command)
+			}
+		})
+	}
+}
+
+func TestNavigationShowsCaretAfterBlink(t *testing.T) {
+	for _, action := range []struct {
+		name string
+		run  func(*State, *ui.Tester)
+	}{
+		{"arrow", func(_ *State, tt *ui.Tester) { tt.Key(0, ui.KeyLeft) }},
+		{"undo", func(_ *State, tt *ui.Tester) { tt.Key(ui.Cmd, ui.KeyZ) }},
+		{"redo", func(_ *State, tt *ui.Tester) { tt.Key(ui.Cmd, ui.KeyY) }},
+		{"text-selection", func(st *State, tt *ui.Tester) {
+			st.ed.SetTextSelection(ui.TextInputRange{Start: 1, End: 1})
+			tt.Frame()
+		}},
+	} {
+		t.Run(action.name, func(t *testing.T) {
+			st, tt := inputFrameEditor(t, CursorBar)
+			tt.Type("edit")
+			if action.name == "redo" {
+				tt.Key(ui.Cmd, ui.KeyZ)
+			}
+			tt.Advance(500 * time.Millisecond)
+			if st.ed.caretsOn {
+				t.Fatal("caret must be in the hidden phase before input")
+			}
+			before := tt.Image()
+			action.run(st, tt)
+			if !st.ed.caretsOn || bytes.Equal(before.Pix, tt.Image().Pix) {
+				t.Fatal("the next frame did not show the caret")
 			}
 		})
 	}

@@ -441,6 +441,7 @@ func (ed *editor) undo(redo bool) bool {
 		ed.sels = mergeSels(ed.clampSels(s))
 	}
 	ed.reveal, ed.keepScrollX = revealFit, false
+	ed.blinkAgain = true
 	ed.needsBuild = true
 	ed.complete.close()
 	return true
