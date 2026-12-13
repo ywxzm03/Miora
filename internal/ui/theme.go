@@ -1,74 +1,78 @@
 package ui
 
 import (
+	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui/syntax"
 	"mdx/internal/markdownview"
 )
 
 // palette 定义应用配色与尺寸常量。
 type palette struct {
-	SidebarBg         s.Color
-	EditorBg          s.Color
-	PillBg            s.Color
-	SelectionBg       s.Color
-	HoverBg           s.Color
-	TextPrimary       s.Color
-	TextSecondary     s.Color
-	TextMuted         s.Color
-	HeaderIcon        s.Color
-	OutlineToggleIcon s.Color
-	Chevron           s.Color
-	FolderIcon        s.Color
-	GuideLine         s.Color
-	DirtyDot          s.Color
-	BorderSubtle      s.Color
-	ButtonBorder      s.Color
-	ButtonBorderHover s.Color
-	RecentIcon        s.Color
-	RecentIconHover   s.Color
-	RecentTitle       s.Color
-	RecentTitleHover  s.Color
-	RecentPath        s.Color
-	CodeBlockHeaderBg s.Color
-	ConflictBg        s.Color
-	ConflictBorder    s.Color
-	PillRadius        float32
-	CardRadius        float32
-	TopBarMinHeight   float32
+	SidebarBg          s.Color
+	EditorBg           s.Color
+	PillBg             s.Color
+	SelectionBg        s.Color
+	HoverBg            s.Color
+	TextPrimary        s.Color
+	TextSecondary      s.Color
+	TextMuted          s.Color
+	HeaderIcon         s.Color
+	OutlineToggleIcon  s.Color
+	Chevron            s.Color
+	FolderIcon         s.Color
+	GuideLine          s.Color
+	DirtyDot           s.Color
+	BorderSubtle       s.Color
+	ButtonBorder       s.Color
+	ButtonBorderHover  s.Color
+	BrandTileBg        s.Color
+	PrimaryButtonHover s.Color
+	RecentIcon         s.Color
+	RecentIconHover    s.Color
+	RecentTitle        s.Color
+	RecentTitleHover   s.Color
+	RecentPath         s.Color
+	CodeBlockHeaderBg  s.Color
+	ConflictBg         s.Color
+	ConflictBorder     s.Color
+	PillRadius         float32
+	CardRadius         float32
+	TopBarMinHeight    float32
 }
 
 var lightPalette = palette{
-	SidebarBg:         s.Hex("#F8F8FA"),
-	EditorBg:          s.Hex("#FFFFFF"),
-	PillBg:            s.Hex("#EAEAEF"),
-	SelectionBg:       s.Hex("#E4E4E9"),
-	HoverBg:           s.Hex("#F1F1F4"),
-	TextPrimary:       s.Hex("#2C2C31"),
-	TextSecondary:     s.Hex("#55555B"),
-	TextMuted:         s.Hex("#84848A"),
-	HeaderIcon:        s.Hex("#3C3C40"),
-	OutlineToggleIcon: s.Hex("#828288"),
-	Chevron:           s.Hex("#3A3A3E"),
-	FolderIcon:        s.Hex("#9CA1AF"),
-	GuideLine:         s.Hex("#C8C7CC"),
-	DirtyDot:          s.Hex("#3B82F6"),
-	BorderSubtle:      s.Hex("#EAEAEF"),
-	ButtonBorder:      s.Hex("#E2E2E8"),
-	ButtonBorderHover: s.Hex("#D4D4DC"),
-	RecentIcon:        s.Hex("#B3B3B3"),
-	RecentIconHover:   s.Hex("#6B6B6B"),
-	RecentTitle:       s.Hex("#6B6B6B"),
-	RecentTitleHover:  s.Hex("#2E2E2E"),
-	RecentPath:        s.Hex("#9E9E9E"),
-	CodeBlockHeaderBg: s.Hex("#F2F2F5"),
-	ConflictBg:        s.Hex("#FEF9E7"),
-	ConflictBorder:    s.Hex("#F3DF99"),
-	PillRadius:        999,
-	CardRadius:        8,
-	TopBarMinHeight:   44,
+	SidebarBg:          s.Hex("#F8F8FA"),
+	EditorBg:           s.Hex("#FFFFFF"),
+	PillBg:             s.Hex("#EAEAEF"),
+	SelectionBg:        s.Hex("#E4E4E9"),
+	HoverBg:            s.Hex("#F1F1F4"),
+	TextPrimary:        s.Hex("#2C2C31"),
+	TextSecondary:      s.Hex("#55555B"),
+	TextMuted:          s.Hex("#84848A"),
+	HeaderIcon:         s.Hex("#3C3C40"),
+	OutlineToggleIcon:  s.Hex("#828288"),
+	Chevron:            s.Hex("#3A3A3E"),
+	FolderIcon:         s.Hex("#9CA1AF"),
+	GuideLine:          s.Hex("#C8C7CC"),
+	DirtyDot:           s.Hex("#3B82F6"),
+	BorderSubtle:       s.Hex("#EAEAEF"),
+	ButtonBorder:       s.Hex("#E2E2E8"),
+	ButtonBorderHover:  s.Hex("#D4D4DC"),
+	BrandTileBg:        s.Hex("#2C2C31"),
+	PrimaryButtonHover: s.Hex("#45454B"),
+	RecentIcon:         s.Hex("#B3B3B3"),
+	RecentIconHover:    s.Hex("#6B6B6B"),
+	RecentTitle:        s.Hex("#6B6B6B"),
+	RecentTitleHover:   s.Hex("#2E2E2E"),
+	RecentPath:         s.Hex("#9E9E9E"),
+	CodeBlockHeaderBg:  s.Hex("#F2F2F5"),
+	ConflictBg:         s.Hex("#FEF9E7"),
+	ConflictBorder:     s.Hex("#F3DF99"),
+	PillRadius:         999,
+	CardRadius:         8,
+	TopBarMinHeight:    44,
 }
 
 var selectionHoverBackground = s.Hover(s.Background(lightPalette.HoverBg))

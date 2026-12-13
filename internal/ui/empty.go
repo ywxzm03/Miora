@@ -51,119 +51,125 @@ func welcomeScreenView(a *app.App) {
 			s.MinHeight(0),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.Padding(0, 36, 48, 36),
+			s.Padding(0, 36, 64, 36),
 		).Children(func() {
-			ui.Column().Style(s.Dynamic(func() s.Attr {
-				w := float32(440)
-				if len(a.RecentDirs.Get()) == 0 {
-					w = 320
-				}
-				return s.Of(
-					s.Width(w),
-					s.MaxWidth(s.Fill),
-					s.Gap(18),
-				)
-			})).Children(func() {
-				ui.Row().Style(
-					s.Width(s.Fill),
-					s.Align(s.Center),
-					s.Justify(s.SpaceBetween),
-					s.Gap(16),
-				).Children(func() {
-					ui.Text("MDX").Style(
-						s.FontSize(22),
-						s.FontWeight(s.Weight(600)),
-						s.TextColor(lightPalette.TextPrimary),
-						s.NoWrap(true),
-						s.NoShrink(true),
-					)
-
-					welcomeOpenActions(a)
-				})
-
+			ui.Column().Style(
+				s.Width(460),
+				s.MaxWidth(s.Fill),
+				s.Align(s.Center),
+				s.Gap(44),
+			).Children(func() {
+				welcomeHero(a)
 				ui.Show(func() bool { return len(a.RecentDirs.Get()) > 0 }, func() {
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Gap(8),
-					).Children(func() {
-						ui.Box().Style(
-							s.Width(s.Fill),
-							s.Height(1),
-							s.Background(lightPalette.BorderSubtle),
-						)
-
-						ui.Box().Style(s.Padding(10, 4, 0, 4)).Children(func() {
-							ui.Text("最近打开").Style(
-								s.FontSize(12),
-								s.FontWeight(s.Weight(500)),
-								s.TextColor(lightPalette.TextMuted),
-							)
-						})
-
-						ui.Column().Style(
-							s.Width(s.Fill),
-							s.Gap(4),
-						).Children(func() {
-							ui.For(a.RecentDirs, func(dir string) string { return dir }, func(dir string) {
-								newRecentRemoval(a, dir, recentRemoveMotion).Render(func(removing func() bool, remove func()) {
-									recentDirRow(a, dir, removing, remove)
-								})
-							})
-						})
-					})
+					welcomeRecentSection(a)
 				})
 			})
 		})
 	})
 }
 
-func welcomeActionButton(label string, onClick func()) {
-	ui.Row().Label(label).Role(ui.RoleButton).Style(
-		s.Height(32),
-		s.Padding(0, 14),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.Radius(lightPalette.CardRadius),
-		s.Background(lightPalette.SidebarBg),
-		s.BorderWidth(1),
-		s.BorderStyle(s.Solid),
-		s.BorderColor(lightPalette.ButtonBorder),
-		s.Cursor(s.CursorPointer),
-		s.NoShrink(true),
-		s.Hover(
-			s.Background(lightPalette.PillBg),
-			s.BorderColor(lightPalette.ButtonBorderHover),
-		),
-	).OnClick(onClick).Children(func() {
-		ui.Text(label).Style(
-			s.FontSize(13),
-			s.FontWeight(s.Weight(500)),
+func welcomeHero(a *app.App) {
+	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(
+			s.Width(56),
+			s.Height(56),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Radius(15),
+			s.Background(lightPalette.BrandTileBg),
+			s.Shadow(
+				s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.08)},
+				s.BoxShadow{Y: 8, Blur: 22, Color: s.RGBA(0, 0, 0, 0.12)},
+			),
+		).Children(func() {
+			ui.Icon(iconBrandHash).Style(s.Width(30), s.Height(30), s.TextColor(lightPalette.EditorBg))
+		})
+		ui.Text("MDX").Style(
+			s.MarginTop(20),
+			s.FontSize(26),
+			s.FontWeight(s.Weight(650)),
+			s.LetterSpacing(0.6),
 			s.TextColor(lightPalette.TextPrimary),
 			s.NoWrap(true),
 		)
+		ui.Text("一款轻量级 Markdown 编辑器").Style(
+			s.MarginTop(6),
+			s.FontSize(13),
+			s.TextColor(lightPalette.TextMuted),
+			s.NoWrap(true),
+		)
+		ui.Box().Style(s.MarginTop(28)).Children(func() {
+			welcomeOpenActions(a)
+		})
 	})
 }
 
 func welcomeOpenActions(a *app.App) {
 	// macOS 支持文件与文件夹混选
 	if a.SupportsUnifiedOpen() {
-		welcomeActionButton("打开", func() {
-			a.OpenAnyDialog()
-		})
+		welcomeActionButton("打开", ui.ShortcutText(ui.Cmd, ui.KeyO), true, a.OpenAnyDialog)
 		return
 	}
 
 	// Windows 的文件与文件夹选择器相互独立
-	ui.Row().Style(
+	ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+		welcomeActionButton("打开文件", ui.ShortcutText(ui.Cmd, ui.KeyO), true, a.OpenFilesDialog)
+		welcomeActionButton("打开文件夹", ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyO), false, a.OpenFolderDialog)
+	})
+}
+
+func welcomeActionButton(label, shortcut string, primary bool, onClick func()) {
+	bg, bgHover, border, borderHover := lightPalette.EditorBg, lightPalette.HoverBg, lightPalette.ButtonBorder, lightPalette.ButtonBorderHover
+	text, hint := lightPalette.TextPrimary, lightPalette.TextMuted
+	if primary {
+		bg, bgHover = lightPalette.BrandTileBg, lightPalette.PrimaryButtonHover
+		border, borderHover = bg, bgHover
+		text, hint = lightPalette.EditorBg, s.RGBA(255, 255, 255, 0.5)
+	}
+	ui.Row().Label(label).Role(ui.RoleButton).Style(
+		s.Height(36),
+		s.Padding(0, 16),
+		s.Gap(10),
 		s.Align(s.Center),
-		s.Gap(8),
+		s.Justify(s.Center),
+		s.Radius(10),
+		s.Background(bg),
+		s.BorderWidth(1),
+		s.BorderStyle(s.Solid),
+		s.BorderColor(border),
+		s.Cursor(s.CursorPointer),
 		s.NoShrink(true),
-	).Children(func() {
-		welcomeActionButton("打开文件", func() {
-			a.OpenFilesDialog()
+		s.Hover(s.Background(bgHover), s.BorderColor(borderHover)),
+	).OnClick(onClick).Children(func() {
+		ui.Text(label).Style(
+			s.FontSize(13),
+			s.FontWeight(s.Weight(500)),
+			s.TextColor(text),
+			s.NoWrap(true),
+		)
+		ui.Text(shortcut).Style(
+			s.FontSize(12),
+			s.TextColor(hint),
+			s.NoWrap(true),
+		)
+	})
+}
+
+func welcomeRecentSection(a *app.App) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Box().Style(s.Padding(0, 4)).Children(func() {
+			ui.Text("最近打开").Style(
+				s.FontSize(12),
+				s.FontWeight(s.Weight(500)),
+				s.TextColor(lightPalette.TextMuted),
+			)
 		})
-		welcomeActionButton("打开文件夹", func() {
-			a.OpenFolderDialog()
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.For(a.RecentDirs, func(dir string) string { return dir }, func(dir string) {
+				newRecentRemoval(a, dir, recentRemoveMotion).Render(func(removing func() bool, remove func()) {
+					recentDirRow(a, dir, removing, remove)
+				})
+			})
 		})
 	})
 }
@@ -174,79 +180,60 @@ func recentDirRow(a *app.App, dir string, removing func() bool, remove func()) {
 		name = dir
 	}
 	hovered := ui.NewSignal(false)
-	ui.Row().Role(ui.RoleButton).Label(dir).Style(s.Dynamic(func() s.Attr {
-		bg := s.Transparent
-		if hovered.Get() {
-			bg = lightPalette.SelectionBg
+	pick := func(normal, hover s.Color) func() s.Color {
+		return func() s.Color {
+			if hovered.Get() {
+				return hover
+			}
+			return normal
 		}
-		return s.Of(
-			s.Width(s.Fill),
-			s.Padding(11, 14),
-			s.Gap(12),
-			s.Align(s.Center),
-			s.Radius(12),
-			s.Background(bg),
-			s.Cursor(s.CursorPointer),
-		)
-	})).OnHover(func(in bool) {
+	}
+	ui.Row().Role(ui.RoleButton).Label(dir).Style(
+		s.Width(s.Fill),
+		s.Padding(11, 14),
+		s.Gap(12),
+		s.Align(s.Center),
+		s.Radius(12),
+		s.Background(pick(s.Transparent, lightPalette.SelectionBg)),
+		s.Cursor(s.CursorPointer),
+	).OnHover(func(in bool) {
 		hovered.Set(in)
 	}).OnClick(func() {
 		if !removing() {
 			a.OpenFolderPath(dir)
 		}
 	}).Children(func() {
-		ui.Icon(iconFolder).Style(s.Dynamic(func() s.Attr {
-			c := lightPalette.RecentIcon
-			if hovered.Get() {
-				c = lightPalette.RecentIconHover
-			}
-			return s.Of(
-				s.Width(17),
-				s.Height(17),
-				s.TextColor(c),
-				s.NoShrink(true),
-			)
-		}))
+		ui.Icon(iconFolder).Style(
+			s.Width(17),
+			s.Height(17),
+			s.TextColor(pick(lightPalette.RecentIcon, lightPalette.RecentIconHover)),
+			s.NoShrink(true),
+		)
 		ui.Column().Style(
 			s.Grow(1),
 			s.MinWidth(0),
 			s.Gap(2),
 		).Children(func() {
-			ui.Text(name).Style(s.Dynamic(func() s.Attr {
-				c := lightPalette.RecentTitle
-				if hovered.Get() {
-					c = lightPalette.RecentTitleHover
-				}
-				return s.Of(
-					s.FontSize(13),
-					s.FontWeight(s.Weight(500)),
-					s.TextColor(c),
-					s.SingleLine(true),
-					s.Ellipsis("..."),
-				)
-			}))
-			ui.Text(dir).Style(s.Dynamic(func() s.Attr {
-				c := lightPalette.RecentPath
-				if hovered.Get() {
-					c = lightPalette.RecentIconHover
-				}
-				return s.Of(
-					s.FontSize(11.5),
-					s.TextColor(c),
-					s.SingleLine(true),
-					s.Ellipsis("..."),
-				)
-			}))
+			ui.Text(name).Style(
+				s.FontSize(13),
+				s.FontWeight(s.Weight(500)),
+				s.TextColor(pick(lightPalette.RecentTitle, lightPalette.RecentTitleHover)),
+				s.SingleLine(true),
+				s.Ellipsis("..."),
+			)
+			ui.Text(dir).Style(
+				s.FontSize(11.5),
+				s.TextColor(pick(lightPalette.RecentPath, lightPalette.RecentIconHover)),
+				s.SingleLine(true),
+				s.Ellipsis("..."),
+			)
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
 			recentRemoveButton(dir, removing, func() s.Color { return lightPalette.RecentIconHover }, remove)
 			ui.Icon(iconChevronRight).Label("打开最近文件夹 "+dir).Style(
-				s.Width(13), s.Height(13), s.TextColor(func() s.Color {
-					if hovered.Get() {
-						return lightPalette.RecentIconHover
-					}
-					return lightPalette.RecentIcon
-				}),
+				s.Width(13),
+				s.Height(13),
+				s.TextColor(pick(lightPalette.RecentIcon, lightPalette.RecentIconHover)),
 			)
 		})
 	})
