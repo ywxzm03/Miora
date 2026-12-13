@@ -217,8 +217,8 @@ func recentDirRow(a *app.App, dir string) {
 					s.FontSize(13),
 					s.FontWeight(s.Weight(500)),
 					s.TextColor(c),
-					s.NoWrap(true),
-					s.MaxLines(1),
+					s.SingleLine(true),
+					s.Ellipsis("..."),
 				)
 			}))
 			ui.Text(dir).Style(s.Dynamic(func() s.Attr {
@@ -229,8 +229,8 @@ func recentDirRow(a *app.App, dir string) {
 				return s.Of(
 					s.FontSize(11.5),
 					s.TextColor(c),
-					s.NoWrap(true),
-					s.MaxLines(1),
+					s.SingleLine(true),
+					s.Ellipsis("..."),
 				)
 			}))
 		})

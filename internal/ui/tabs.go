@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"path/filepath"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -9,6 +11,21 @@ import (
 	"mdx/internal/app"
 )
 
+const (
+	headerGap          = 8
+	headerControlGap   = 6
+	headerControlWidth = 3*iconButtonSize + 2*headerControlGap
+	tabCapsuleMaxShare = 0.78
+	tabPaddingLeft     = 10
+	tabPaddingRight    = 8
+	tabItemGap         = 6
+	tabIconWidth       = 16
+	tabCloseWidth      = 18
+	tabChromeWidth     = tabPaddingLeft + tabPaddingRight + 2*tabItemGap + tabIconWidth + tabCloseWidth
+)
+
+var tabTitleStyle = s.Of(s.FontSize(13), s.FontWeight(s.Weight(500)))
+
 func rightHeaderView(
 	a *app.App,
 	sidebarReveal *ui.Animated,
@@ -16,20 +33,28 @@ func rightHeaderView(
 	controlsHovered func() bool,
 	immersive *ui.Animated,
 ) {
-	bar := ui.Current().TitleBar()
+	c := ui.Current()
+	bar, window := c.TitleBar(), c.Size()
+	leftPadding := func() float32 {
+		pad := 12 + 4*sidebarReveal.Get()
+		if left := bar.Get().Left; left > 0 {
+			pad = max(pad, left+14-sidebarWidth())
+		}
+		return pad
+	}
+	rightPadding := func() float32 { return max(bar.Get().Right, 8) + 8 }
+	tabWidth := func() float32 {
+		width := window.Get().Width
+		available := width - sidebarWidth() - leftPadding() - rightPadding() - headerGap - headerControlWidth
+		return min(width*tabCapsuleMaxShare, available)
+	}
 
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
-		b := bar.Get()
-		leftPad := 12 + 4*sidebarReveal.Get()
-		if b.Left > 0 {
-			leftPad = max(leftPad, b.Left+14-sidebarWidth())
-		}
-		rightPad := max(b.Right, 8) + 8
-		normalHeight := readerHeaderHeight(b)
+		normalHeight := readerHeaderHeight(bar.Get())
 		return s.Of(
 			s.Width(s.Fill),
 			s.Height(normalHeight*(1-immersive.Get())),
-			s.Padding(0, rightPad, 0, leftPad),
+			s.Padding(0, rightPadding(), 0, leftPadding()),
 			s.Align(s.Center),
 			s.NoShrink(true),
 			s.Background(lightPalette.EditorBg),
@@ -37,7 +62,7 @@ func rightHeaderView(
 		)
 	})).Children(func() {
 		ui.Show(func() bool { return !a.ImmersiveMode.Get() }, func() {
-			rightHeaderControls(a, controlsHovered)
+			rightHeaderControls(a, controlsHovered, tabWidth)
 		})
 	})
 }
@@ -84,9 +109,9 @@ var headerControlsMotion = s.Of(
 	s.Exit(s.Translate(0, -8), s.Opacity(0)),
 )
 
-func rightHeaderControls(a *app.App, controlsHovered func() bool) {
+func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func() float32) {
 	isActive := ui.NewSelector(a.ActiveTabID)
-	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center), headerControlsMotion).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(headerGap), s.Align(s.Center), headerControlsMotion).Children(func() {
 		ui.Row().Role(ui.RoleTabList).Style(
 			s.Grow(1),
 			s.MinWidth(0),
@@ -96,15 +121,14 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool) {
 			s.Overflow(s.ScrollX),
 		).Children(func() {
 			ui.For(a.Tabs, func(tab *app.Tab) string { return tab.ID }, func(tab *app.Tab) {
-				tabItemView(a, tab, isActive)
+				tabItemView(a, tab, isActive, tabWidth)
 			})
 			ui.Box().DragWindow().Style(s.Grow(1), s.MinWidth(24), s.Height(s.Fill))
 		})
 
 		// 预留控件宽度，避免悬停时标签栏位移
 		ui.Show(func() bool { return a.ActiveTabID.Get() != "" }, func() {
-			const buttonGap = 6
-			ui.Row().Style(s.Width(3*iconButtonSize+2*buttonGap), s.Gap(buttonGap), s.Align(s.Center), s.NoShrink(true)).
+			ui.Row().Style(s.Width(headerControlWidth), s.Gap(headerControlGap), s.Align(s.Center), s.NoShrink(true)).
 				Children(func() {
 					ui.Show(controlsHovered, func() {
 						ui.Box().Label("切换侧边栏").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
@@ -145,12 +169,16 @@ var tabSlide = ui.Animate(&ui.Transition{
 	Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
 })
 
-func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
+func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWidth func() float32) {
+	c := ui.Current()
+	displayTitle := ui.NewMemo(func() string {
+		return fitTabTitle(c, tab.Title, max(1, tabWidth()-tabChromeWidth))
+	})
 	ui.Row().Role(ui.RoleTab).Label("标签 "+tab.Title).Style(tabSlide, s.Dynamic(func() s.Attr {
 		base := s.Of(
 			s.Height(30),
-			s.Padding(0, 8, 0, 10),
-			s.Gap(6),
+			s.Padding(0, tabPaddingRight, 0, tabPaddingLeft),
+			s.Gap(tabItemGap),
 			s.Align(s.Center),
 			s.Radius(lightPalette.CardRadius),
 			s.NoShrink(true),
@@ -161,7 +189,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 		a.SelectTab(tab.ID)
 	}).Children(func() {
 		ui.Box().Style(
-			s.Width(16),
+			s.Width(tabIconWidth),
 			s.Height(16),
 			s.Align(s.Center),
 			s.Justify(s.Center),
@@ -192,9 +220,8 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 
 		// 固定宽度占位，避免激活加粗后标签变宽
 		ui.Box().Style(s.NoShrink(true)).Children(func() {
-			ui.Text(tab.Title).Style(
-				s.FontSize(13),
-				s.FontWeight(s.Weight(500)),
+			ui.Text(displayTitle.Get).Style(
+				tabTitleStyle,
 				s.NoWrap(true),
 				s.Opacity(0),
 			)
@@ -206,7 +233,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 				s.Left(0),
 				s.Align(s.Center),
 			).Children(func() {
-				ui.Text(tab.Title).Style(s.Dynamic(func() s.Attr {
+				ui.Text(displayTitle.Get).Style(s.Dynamic(func() s.Attr {
 					w := s.Weight(400)
 					if isActive.Is(tab.ID) {
 						w = s.Weight(500)
@@ -221,7 +248,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 		})
 
 		ui.Box().Label("关闭 "+tab.Title).Role(ui.RoleButton).Style(
-			s.Width(18),
+			s.Width(tabCloseWidth),
 			s.Height(18),
 			s.Radius(4),
 			s.Align(s.Center),
@@ -234,4 +261,21 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string]) {
 			ui.Icon(iconClose).Style(s.Width(11), s.Height(11))
 		})
 	})
+}
+
+// fitTabTitle 按加粗后的字宽省略标题，保留末尾三个字形和扩展名
+func fitTabTitle(c *ui.Context, title string, width float32) string {
+	full := c.ShapeText(title, tabTitleStyle, 0)
+	if full.Width <= width && len(full.Lines) == 1 {
+		return title
+	}
+	ext := filepath.Ext(title)
+	stemEnd := len([]rune(strings.TrimSuffix(title, ext)))
+	suffix := stemEnd
+	for range 3 {
+		suffix = full.PreviousBoundary(suffix)
+	}
+	mark := "..." + string(full.Runes[suffix:])
+	cut := c.ShapeText(title, s.Of(tabTitleStyle, s.SingleLine(true), s.Ellipsis(mark)), width)
+	return string(full.Runes[:min(cut.Lines[0].End, suffix)]) + mark
 }

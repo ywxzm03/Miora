@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	fileFooterHeight = 40
-	createFile       = "新建文件"
-	createFolder     = "新建文件夹"
+	fileFooterHeight   = 40
+	folderMenuMaxWidth = 480
+	createFile         = "新建文件"
+	createFolder       = "新建文件夹"
 )
 
 var fileFooterHover = s.Hover(s.Background(lightPalette.SelectionBg))
@@ -53,16 +54,29 @@ func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 }
 
 func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
+	c := ui.Current()
 	ui.Box().Label("切换文件夹").Style(
 		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, 12),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 		fileFooterHover,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
+		m.MaxWidth(folderMenuMaxWidth)
 		root := a.WorkspaceRoot.Peek()
 		recent := a.RecentDirs.Peek()
+		subtitleSize := c.Theme().FontSize - 1
+		singleLine := s.Of(s.SingleLine(true), s.Ellipsis("..."))
 		for _, dir := range recent {
-			m.Item(filepath.Base(dir)).Subtitle(dir).Radio(dir == root).OnClick(func() {
+			name := filepath.Base(dir)
+			m.Item(name).Subtitle(dir).Radio(dir == root).Content(func(item ui.MenuItemContent) {
+				ui.Text(name).Style(singleLine)
+				ui.Text(dir).Style(singleLine, s.FontSize(subtitleSize), s.TextColor(func() s.Color {
+					if item.Highlighted.Get() {
+						return s.Palette.AccentText
+					}
+					return s.Palette.TextMuted
+				}))
+			}).OnClick(func() {
 				if dir != root {
 					a.OpenFolderPath(dir)
 				}
@@ -80,7 +94,10 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 				return filepath.Base(root)
 			}
 			return "打开文件夹"
-		}).Style(s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(lightPalette.TextSecondary))
+		}).Style(
+			s.Width(s.Fill), s.FontSize(13), s.TextAlign(s.Center),
+			s.SingleLine(true), s.Ellipsis("..."), s.TextColor(lightPalette.TextSecondary),
+		)
 	})
 }
 
