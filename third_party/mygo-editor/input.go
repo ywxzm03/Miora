@@ -103,6 +103,8 @@ func (ed *editor) Command(name string, run bool) bool {
 		return false
 	}
 	if run {
+		ed.followOptions()
+		defer ed.afterInput()
 		return ed.input(InputEvent{Kind: InputCommand, Text: name, Time: ed.c.Now()})
 	}
 	switch cmd {
