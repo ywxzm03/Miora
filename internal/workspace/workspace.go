@@ -31,16 +31,16 @@ type FileTreeRow struct {
 
 // Index 表示工作区目录树与后台搜索索引的内存状态。
 type Index struct {
-	rootPath      string
-	root          *fileNode
-	expanded      map[string]bool
-	filesOnly     bool
-	flatFiles     []fileio.DirEntry
-	mdParents     map[string]struct{} // 包含 Markdown 后代的目录
-	scanReady     bool                // 扫描结果是否可用
-	scanTruncated bool                // 扫描是否未覆盖全部目录
-	scanGen       uint64
-	options       fileio.ScanOptions
+	rootPath       string
+	root           *fileNode
+	expanded       map[string]bool
+	filesOnly      bool
+	flatFiles      []fileio.DirEntry
+	expandableDirs map[string]struct{} // 有 Markdown 或直接子文件夹的目录
+	scanReady      bool                // 扫描结果是否可用
+	scanTruncated  bool                // 扫描是否未覆盖全部目录
+	scanGen        uint64
+	options        fileio.ScanOptions
 }
 
 func NewIndex() *Index {
@@ -85,7 +85,7 @@ func (idx *Index) openRoot(rootDir string, filesOnly bool) error {
 	idx.root = root
 	idx.expanded = map[string]bool{canon: true}
 	idx.flatFiles = nil
-	idx.mdParents = nil
+	idx.expandableDirs = nil
 	idx.scanReady = false
 	idx.scanTruncated = false
 	return nil
@@ -103,7 +103,7 @@ func (idx *Index) ApplyScan(gen uint64, res fileio.ScanResult) bool {
 		return false
 	}
 	idx.flatFiles = res.Entries
-	idx.mdParents = collectMarkdownParents(idx.rootPath, res.Entries)
+	idx.expandableDirs = collectExpandableDirs(res)
 	idx.scanReady = true
 	idx.scanTruncated = res.Truncated
 	return true
@@ -191,7 +191,7 @@ func (idx *Index) Clear() {
 	idx.expanded = make(map[string]bool)
 	idx.filesOnly = false
 	idx.flatFiles = nil
-	idx.mdParents = nil
+	idx.expandableDirs = nil
 	idx.scanReady = false
 	idx.scanTruncated = false
 }
@@ -298,7 +298,7 @@ func (idx *Index) hasVisibleChildren(n *fileNode) bool {
 		return false
 	}
 	if idx.scanReady && !idx.scanTruncated {
-		_, ok := idx.mdParents[n.path]
+		_, ok := idx.expandableDirs[n.path]
 		return ok
 	}
 	return !n.loaded || len(n.children) > 0
@@ -397,15 +397,13 @@ func collectLoadedFiles(root *fileNode) []fileio.DirEntry {
 	return out
 }
 
-func collectMarkdownParents(root string, entries []fileio.DirEntry) map[string]struct{} {
-	parents := make(map[string]struct{})
-	for _, entry := range entries {
-		for dir := filepath.Dir(entry.Path); dir != ""; dir = filepath.Dir(dir) {
-			parents[dir] = struct{}{}
-			if dir == root {
-				break
-			}
-		}
+func collectExpandableDirs(res fileio.ScanResult) map[string]struct{} {
+	dirs := make(map[string]struct{})
+	for _, file := range res.Entries {
+		dirs[filepath.Dir(file.Path)] = struct{}{}
 	}
-	return parents
+	for _, dir := range res.Directories {
+		dirs[filepath.Dir(dir.Path)] = struct{}{}
+	}
+	return dirs
 }

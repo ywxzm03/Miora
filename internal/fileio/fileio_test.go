@@ -136,6 +136,9 @@ func TestScanBoundedIgnoresAndCaps(t *testing.T) {
 	if len(names) != 2 || names[0] != "a.md" || names[1] != "b.markdown" {
 		t.Fatalf("got entries %v, want [a.md b.markdown]", names)
 	}
+	if len(res.Directories) != 1 || res.Directories[0].Name != "sub" {
+		t.Fatalf("got directories %+v, want [sub]", res.Directories)
+	}
 
 	opts.MaxEntries = 1
 	capped, err := ScanBounded(dir, opts)

@@ -15,29 +15,38 @@ import (
 	"mdx/internal/platform"
 )
 
-func TestFileTreeHidesExpansionForFoldersWithoutMarkdown(t *testing.T) {
+func TestFileTreeExpansionRequiresMarkdownOrChildFolder(t *testing.T) {
 	dir := t.TempDir()
-	emptyFolder := filepath.Join(dir, "empty")
+	plainFolder := filepath.Join(dir, "plain")
+	containerFolder := filepath.Join(dir, "container")
+	nestedFolder := filepath.Join(containerFolder, "nested")
 	docsFolder := filepath.Join(dir, "docs")
-	for _, path := range []string{filepath.Join(emptyFolder, "nested"), docsFolder} {
+	for _, path := range []string{nestedFolder, docsFolder} {
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(emptyFolder, "notes.txt"), []byte("plain text"), 0o644); err != nil {
+	if err := os.Mkdir(plainFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plainFolder, "notes.txt"), []byte("plain text"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(docsFolder, "chapter.md"), []byte("# Chapter\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	emptyCanon, err := fileio.CanonicalPath(emptyFolder)
-	if err != nil {
-		t.Fatal(err)
+	canonicalPath := func(path string) string {
+		t.Helper()
+		canon, err := fileio.CanonicalPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return canon
 	}
-	docsCanon, err := fileio.CanonicalPath(docsFolder)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plainCanon := canonicalPath(plainFolder)
+	containerCanon := canonicalPath(containerFolder)
+	nestedCanon := canonicalPath(nestedFolder)
+	docsCanon := canonicalPath(docsFolder)
 
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)
@@ -47,17 +56,32 @@ func TestFileTreeHidesExpansionForFoldersWithoutMarkdown(t *testing.T) {
 
 	waitApp(t, tt, func() bool {
 		rows := a.FileRows.Peek()
-		emptyReady := false
+		plainReady := false
+		containerReady := false
 		docsReady := false
 		for _, row := range rows {
 			switch row.Path {
-			case emptyCanon:
-				emptyReady = !row.HasChildren
+			case plainCanon:
+				plainReady = !row.HasChildren
+			case containerCanon:
+				containerReady = row.HasChildren
 			case docsCanon:
 				docsReady = row.HasChildren
 			}
 		}
-		return emptyReady && docsReady
+		return plainReady && containerReady && docsReady
+	})
+
+	if err := tt.Click("container"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool {
+		for _, row := range a.FileRows.Peek() {
+			if row.Path == nestedCanon {
+				return !row.HasChildren
+			}
+		}
+		return false
 	})
 }
 

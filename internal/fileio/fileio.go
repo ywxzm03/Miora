@@ -48,9 +48,10 @@ type ScanOptions struct {
 }
 
 type ScanResult struct {
-	RootPath  string
-	Entries   []DirEntry
-	Truncated bool
+	RootPath    string
+	Entries     []DirEntry
+	Directories []DirEntry // 扫描到的可见子目录
+	Truncated   bool
 }
 
 func DefaultScanOptions() ScanOptions {
@@ -222,6 +223,7 @@ func ScanBounded(rootDir string, opts ScanOptions) (ScanResult, error) {
 			}
 			if entry.IsDir {
 				dirs = append(dirs, entry.Path)
+				res.Directories = append(res.Directories, entry)
 				continue
 			}
 			if opts.MaxEntries > 0 && visited >= opts.MaxEntries {
