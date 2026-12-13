@@ -106,6 +106,7 @@ func (ed *editor) mount(c *ui.Context, st *State, buf *Buffer, opts func() optio
 		ed.overlay = ui.Box().Draw(ed.paintOverlay)
 		ed.mountParts(c)
 	})
+	ed.mountCursorMotion()
 	root.Placer(ed)
 	ed.unwatch = buf.watch(ed.watchBuffer)
 	ui.OnCleanup(func() {
@@ -144,6 +145,11 @@ func (ed *editor) detach() {
 		ed.unwatch = nil
 	}
 	ed.stopBlink()
+	if ed.cursorFrames != nil {
+		ed.cursorFrames.Stop()
+		ed.cursorFrames = nil
+	}
+	ed.cursorMove = cursorMotion{}
 	ed.root, ed.content, ed.overlay, ed.c = ui.Element{}, ui.Element{}, ui.Element{}, nil
 	ed.rows = nil
 }
@@ -316,6 +322,7 @@ func (ed *editor) Place(w, h float32) {
 		ed.scrollX, ed.unclampedX = ed.unclampedX, 0
 	}
 	ed.scrollX = max(0, min(ed.scrollX, ed.maxScrollX()))
+	ed.updateCursorMotion()
 	ed.frame = frame{}
 	ed.frame.first, ed.frame.last = first, last
 	ed.prepare(&ed.frame)

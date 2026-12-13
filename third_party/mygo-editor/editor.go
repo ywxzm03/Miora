@@ -45,6 +45,7 @@ type options struct {
 	folding             bool
 	activeLine          bool
 	cursorShape         CursorShape
+	cursorMotion        *ui.Animation
 	fitContent          bool
 	placeholder         string
 	label               string
@@ -306,8 +307,11 @@ type editor struct {
 	noCursor    bool
 	blinkGen    int
 	blinkCancel func()
-	laterSet    bool
-	nextSet     bool
+	// cursorMove eases the newest bar between explicit caret positions.
+	cursorMove   cursorMotion
+	cursorFrames *ui.FrameLoop
+	laterSet     bool
+	nextSet      bool
 	// autoAt is when a drag held past the edges last scrolled.
 	autoAt    time.Time
 	chord     *Binding

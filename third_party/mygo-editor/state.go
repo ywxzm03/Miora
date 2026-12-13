@@ -79,6 +79,10 @@ type State struct {
 	// over the character after them, as Vim's normal mode has,
 	// underlines, as its pending operators do, or none to hide them.
 	CursorShape CursorShape
+	// CursorMotion eases the newest bar caret from its last position to a
+	// new one over Duration, as VS Code's smooth caret animation. Nil or
+	// a non-positive Duration moves it at once.
+	CursorMotion *ui.Animation
 	// FitContent makes the editor as high as its lines, to show in a
 	// scroll view or a list, rather than scrolling them itself. The
 	// containers around it scroll it: its find bar and go to line bring
@@ -291,7 +295,7 @@ func (st *State) options() options {
 		scrollPastEnd: !st.NoScrollPastEnd && !st.FitContent, scrollMargin: scrollMargin,
 		keepScrollbars: st.KeepScrollbars, hideScrollbars: st.NoScrollbars, scrollbar: st.Scrollbar,
 		autoClose: !st.NoAutoClose, noCommentAtEnd: st.NoExtendCommentsAtEnd,
-		folding: !st.NoFolding, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, fitContent: st.FitContent,
+		folding: !st.NoFolding, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, cursorMotion: st.CursorMotion, fitContent: st.FitContent,
 		placeholder: st.Placeholder, label: st.Label, theme: st.Theme, bindings: st.Bindings, multiCursorModifier: st.MultiCursorModifier, gutterMarks: st.GutterMarks,
 		backgrounds: st.LineBackgrounds, textBgs: st.TextBackgrounds, diffBase: st.DiffBase, onCompletion: st.OnCompletion, onHover: st.OnHover, onDefinition: st.OnDefinition,
 		hoverDelay: st.HoverDelay, noPointerHover: st.NoPointerHover,
@@ -442,7 +446,7 @@ func (st *State) ViewportHeight() float64 { return float64(st.ed.viewH) }
 // the lines of a long text far from the view may take the rows they are
 // estimated to for a few frames, until they are measured.
 func (st *State) LineTop(line int) float64 {
-	st.ensure()
+	st.syncState()
 	return st.ed.view.heights.top(line)
 }
 
@@ -461,7 +465,7 @@ func (st *State) TextX() float32 { return st.ed.textX }
 // For a line far from the view with SoftWrap, Y may be an estimate for a
 // few frames, as LineTop's is.
 func (st *State) Rect(off int) (ui.Rect, bool) {
-	st.ensure()
+	st.syncState()
 	off = max(0, min(off, st.ed.view.text.Len()))
 	r, ok := st.ed.caretRect(off)
 	if !ok {
@@ -794,9 +798,14 @@ func (st *State) Focused() bool { return st.ed.focused }
 // last frame showed, those hidden by folds among them.
 func (st *State) VisibleLines() (first, last int) { return st.ed.shown[0], st.ed.shown[1] }
 
-// ensure readies the state for methods called before the editor is
-// built.
+// ensure readies the state for an operation and requests a layout.
 func (st *State) ensure() {
+	st.syncState()
+	st.ed.update()
+}
+
+// syncState reads the current buffer and options without requesting a layout.
+func (st *State) syncState() {
 	if st.Buffer == nil {
 		st.Buffer = NewBuffer("")
 	}
@@ -818,8 +827,6 @@ func (st *State) ensure() {
 		ed.o = st.options()
 	}
 	ed.sync()
-	// What the caller changes shows in the next frame.
-	ed.update()
 }
 
 // gutterDigits is the gutter's digits for State.GutterDigits: three when it

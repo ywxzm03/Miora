@@ -209,7 +209,17 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 		return
 	}
 	v := &ed.view
-	for _, s := range ed.sels {
+	primary := newest(ed.sels)
+	now := p.Now()
+	moving := ed.cursorMove.moving(now) && !p.ReduceMotion()
+	for i, s := range ed.sels {
+		if i == primary && moving {
+			cr := ed.cursorMove.rect(now)
+			cr.X += r.X + ed.textX - ed.scrollX
+			cr.Y += r.Y - float32(ed.scrollY)
+			ed.paintCaret(p, cr)
+			continue
+		}
 		line := v.text.LineOf(s.head)
 		if line < ed.shown[0] || line > ed.shown[1] {
 			continue

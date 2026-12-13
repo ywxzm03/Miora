@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
@@ -237,6 +238,11 @@ var editorBindings = []editor.Binding{
 	{Mods: ui.Cmd, Key: ui.KeyY, Command: editor.Redo},
 }
 
+var editorCursorMotion = &ui.Animation{
+	Duration: 160 * time.Millisecond,
+	Ease:     ui.EaseOut,
+}
+
 func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.SoftWrap = true
 	ed.LineNumbers = editor.LineNumbersOff
@@ -249,6 +255,7 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.Font = editor.Font{Size: 15.5}
 	ed.LineHeight = 1.65
 	ed.Bindings = editorBindings
+	ed.CursorMotion = editorCursorMotion
 }
 
 // editorInputMayMoveViewport 覆盖会改变编辑器滚动位置或触发自动显露光标的输入
