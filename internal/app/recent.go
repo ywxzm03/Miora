@@ -44,7 +44,8 @@ func (a *App) recordRecentDir(canon string) {
 	a.persistRecentDirs(next)
 }
 
-func (a *App) removeRecentDir(dir string) {
+// RemoveRecentDir removes a folder from the recent list.
+func (a *App) RemoveRecentDir(dir string) {
 	prev := a.RecentDirs.Peek()
 	next := make([]string, 0, len(prev))
 	changed := false
@@ -67,7 +68,15 @@ func (a *App) persistRecentDirs(dirs []string) {
 		return
 	}
 	toSave := append([]string(nil), dirs...)
+	previous := a.recentSaveDone
+	done := make(chan struct{})
+	a.recentSaveDone = done
 	go func() {
+		defer close(done)
+		// Keep earlier snapshots from overwriting a newer list.
+		if previous != nil {
+			<-previous
+		}
 		if err := a.recent.Save(toSave); err != nil {
 			slog.Warn("save recent dirs failed", "err", err)
 		}

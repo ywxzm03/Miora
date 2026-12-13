@@ -11,10 +11,10 @@ import (
 )
 
 const (
-	fileFooterHeight   = 40
-	folderMenuMaxWidth = 480
-	createFile         = "新建文件"
-	createFolder       = "新建文件夹"
+	fileFooterHeight = 40
+	folderMenuWidth  = 204
+	createFile       = "新建文件"
+	createFolder     = "新建文件夹"
 )
 
 var fileFooterHover = s.Hover(s.Background(lightPalette.SelectionBg))
@@ -61,21 +61,30 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 		fileFooterHover,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
-		m.MaxWidth(folderMenuMaxWidth)
+		m.MaxWidth(folderMenuWidth).Style(s.Width(folderMenuWidth))
+		m.ItemStyle(s.Padding(0, 12), s.MinHeight(0))
 		root := a.WorkspaceRoot.Peek()
-		recent := a.RecentDirs.Peek()
+		recent := a.RecentDirs.Get()
 		subtitleSize := c.Theme().FontSize - 1
 		singleLine := s.Of(s.SingleLine(true), s.Ellipsis("..."))
 		for _, dir := range recent {
 			name := filepath.Base(dir)
-			m.Item(name).Subtitle(dir).Radio(dir == root).Content(func(item ui.MenuItemContent) {
-				ui.Text(name).Style(singleLine)
-				ui.Text(dir).Style(singleLine, s.FontSize(subtitleSize), s.TextColor(func() s.Color {
+			m.Item(name).ID(dir).Subtitle(dir).Radio(dir == root).Content(func(item ui.MenuItemContent) {
+				muted := func() s.Color {
 					if item.Highlighted.Get() {
 						return s.Palette.AccentText
 					}
 					return s.Palette.TextMuted
-				}))
+				}
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(8), s.Padding(3, 0)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						ui.Text(name).Style(singleLine)
+						ui.Text(dir).Style(singleLine, s.FontSize(subtitleSize), s.TextColor(muted))
+					})
+					recentRemoveButton(dir, func() bool { return false }, muted, func() {
+						a.RemoveRecentDir(dir)
+					})
+				})
 			}).OnClick(func() {
 				if dir != root {
 					a.OpenFolderPath(dir)
@@ -85,7 +94,11 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 		if len(recent) > 0 {
 			m.Separator()
 		}
-		m.Item("打开文件夹…").OnClick(a.OpenFolderDialog)
+		m.Item("打开文件夹…").Content(func(ui.MenuItemContent) {
+			ui.Box().Style(s.MinHeight(25), s.Justify(s.Center)).Children(func() {
+				ui.Text("打开文件夹…")
+			})
+		}).OnClick(a.OpenFolderDialog)
 	}, ui.PopoverMenuButtonOptions{
 		Open: open, Placement: ui.Placement{Side: ui.SideTop},
 	}).Children(func() {

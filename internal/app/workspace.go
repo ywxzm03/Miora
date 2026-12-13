@@ -17,7 +17,7 @@ func (a *App) OpenFolderPath(dir string) {
 	if err := a.workspace.OpenRoot(dir); err != nil {
 		slog.Warn("open folder failed", "dir", dir, "err", err)
 		if errors.Is(err, os.ErrNotExist) {
-			a.removeRecentDir(dir)
+			a.RemoveRecentDir(dir)
 		}
 		a.NotifyStatus("无法打开文件夹：" + err.Error())
 		return
@@ -215,7 +215,7 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 				}
 				a.reconcileRenamedTabs(oldCanon, newCanon, directory)
 				if directory && oldCanon == a.workspace.RootPath() {
-					a.removeRecentDir(oldCanon)
+					a.RemoveRecentDir(oldCanon)
 					a.OpenFolderPath(newCanon)
 				} else {
 					if directory {
@@ -249,7 +249,7 @@ func (a *App) DeleteWorkspaceItem(targetPath string, directory bool, done func(e
 			if err == nil {
 				a.closeTabsUnder(targetCanon, directory)
 				if directory && targetCanon == a.workspace.RootPath() {
-					a.removeRecentDir(targetCanon)
+					a.RemoveRecentDir(targetCanon)
 					a.clearWorkspace()
 				} else {
 					a.RefreshWorkspace()

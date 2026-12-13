@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/mdxeditor"
+	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/fileio"
 	"mdx/internal/markdown"
@@ -44,6 +44,7 @@ type App struct {
 	dialogs                DialogService
 	watcher                WatchService
 	recent                 RecentStore
+	recentSaveDone         chan struct{}
 	dirWatches             map[string]WatchHandle
 	dirWatchRef            map[string]int
 	opening                map[*pendingOpen]struct{}

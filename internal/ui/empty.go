@@ -105,7 +105,9 @@ func welcomeScreenView(a *app.App) {
 							s.Gap(4),
 						).Children(func() {
 							ui.For(a.RecentDirs, func(dir string) string { return dir }, func(dir string) {
-								recentDirRow(a, dir)
+								newRecentRemoval(a, dir, recentRemoveMotion).Render(func(removing func() bool, remove func()) {
+									recentDirRow(a, dir, removing, remove)
+								})
 							})
 						})
 					})
@@ -166,7 +168,7 @@ func welcomeOpenActions(a *app.App) {
 	})
 }
 
-func recentDirRow(a *app.App, dir string) {
+func recentDirRow(a *app.App, dir string, removing func() bool, remove func()) {
 	name := filepath.Base(dir)
 	if name == "." || name == string(filepath.Separator) {
 		name = dir
@@ -189,7 +191,9 @@ func recentDirRow(a *app.App, dir string) {
 	})).OnHover(func(in bool) {
 		hovered.Set(in)
 	}).OnClick(func() {
-		a.OpenFolderPath(dir)
+		if !removing() {
+			a.OpenFolderPath(dir)
+		}
 	}).Children(func() {
 		ui.Icon(iconFolder).Style(s.Dynamic(func() s.Attr {
 			c := lightPalette.RecentIcon
@@ -234,17 +238,16 @@ func recentDirRow(a *app.App, dir string) {
 				)
 			}))
 		})
-		ui.Icon(iconChevronRight).Style(s.Dynamic(func() s.Attr {
-			c := lightPalette.RecentIcon
-			if hovered.Get() {
-				c = lightPalette.RecentIconHover
-			}
-			return s.Of(
-				s.Width(13),
-				s.Height(13),
-				s.TextColor(c),
-				s.NoShrink(true),
+		ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
+			recentRemoveButton(dir, removing, func() s.Color { return lightPalette.RecentIconHover }, remove)
+			ui.Icon(iconChevronRight).Label("打开最近文件夹 "+dir).Style(
+				s.Width(13), s.Height(13), s.TextColor(func() s.Color {
+					if hovered.Get() {
+						return lightPalette.RecentIconHover
+					}
+					return lightPalette.RecentIcon
+				}),
 			)
-		}))
+		})
 	})
 }

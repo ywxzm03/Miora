@@ -90,8 +90,8 @@ func TestLongPathLabels(t *testing.T) {
 			t.Fatal(err)
 		}
 		menu, ok := tt.AccessByRole(ui.RoleMenu, "切换文件夹")
-		if !ok || menu.Bounds.W < 176 || menu.Bounds.W > 480.5 {
-			t.Errorf("folder menu width outside 176–480 DIPs: %+v", menu.Bounds)
+		if !ok || math.Abs(float64(menu.Bounds.W-204)) > 0.5 {
+			t.Errorf("folder menu width = %g, want 204 DIPs", menu.Bounds.W)
 		}
 		previewScreenshot(t, tt, "long-path-03-folder-menu")
 		tt.Key(0, ui.KeyEscape)
@@ -100,9 +100,9 @@ func TestLongPathLabels(t *testing.T) {
 		if err := tt.Click("切换文件夹"); err != nil {
 			t.Fatal(err)
 		}
-		smaller, ok := tt.AccessByRole(ui.RoleMenu, "切换文件夹")
-		if !ok || smaller.Bounds.W < 176 || smaller.Bounds.W >= menu.Bounds.W {
-			t.Errorf("shorter content did not shrink menu: short=%+v long=%+v", smaller.Bounds, menu.Bounds)
+		shortMenu, ok := tt.AccessByRole(ui.RoleMenu, "切换文件夹")
+		if !ok || math.Abs(float64(shortMenu.Bounds.W-menu.Bounds.W)) > 0.5 {
+			t.Errorf("folder menu width changed with its content: short=%+v long=%+v", shortMenu.Bounds, menu.Bounds)
 		}
 		previewScreenshot(t, tt, "long-path-06-folder-menu-short")
 		tt.Key(0, ui.KeyEscape)
