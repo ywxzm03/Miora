@@ -87,7 +87,7 @@ func (d *DiffState) prepare() {
 		}
 		hideA = append(hideA, lineSpan{g.hideA, g.hideA + g.hidden - 1})
 		hideB = append(hideB, lineSpan{g.hideB, g.hideB + g.hidden - 1})
-		sep := func(n, from, total int) block {
+		sep := func(from, total int) block {
 			b := block{kind: blockSeparator, height: diffSeparatorHeight, from: from, to: from + g.hidden, hunk: gi, id: g.a}
 			if from+g.hidden < total {
 				b.line = from + g.hidden
@@ -100,7 +100,7 @@ func (d *DiffState) prepare() {
 			blks, late *[]block
 			from, n    int
 		}{{&blkA, &lateA, g.hideA, nA}, {&blkB, &lateB, g.hideB, nB}} {
-			b := sep(gi, side.from, side.n)
+			b := sep(side.from, side.n)
 			if b.below {
 				*side.late = append(*side.late, b)
 			} else {
@@ -540,16 +540,6 @@ func (d *DiffState) gaps(nOld, nNew int) []diffGap {
 		}
 	}
 	return out
-}
-
-func (d *DiffState) annotationHeight(side DiffSide, line int) float32 {
-	var h float32
-	for _, a := range d.Annotations {
-		if a.Side == side && a.Line == line {
-			h += a.Height
-		}
-	}
-	return h
 }
 
 // annotationsKey hashes what of the annotations places the blocks: their

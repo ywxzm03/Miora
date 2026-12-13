@@ -539,9 +539,9 @@ func (b *Buffer) EditRemote(edits ...Edit) {
 }
 
 // edit applies edits as a transaction, or into the open one; b.mu is
-// held. It returns the changes, nil when nothing changed.
-func (b *Buffer) edit(edits []Edit, kind editKind, owner, selBefore any) []change {
-	return b.editEnds(edits, nil, kind, owner, selBefore)
+// held.
+func (b *Buffer) edit(edits []Edit, kind editKind, owner, selBefore any) {
+	b.editEnds(edits, nil, kind, owner, selBefore)
 }
 
 // editEnds is edit, with the line ending codes of the edits' breaks as

@@ -47,7 +47,7 @@ func (n *elemNode) drop() {
 // placeElements places the elements of the replacements and the blocks
 // in view, making those coming into view and removing those leaving it,
 // and measures the blocks, whose heights the lines around them follow.
-func (ed *editor) placeElements(w, h float32) {
+func (ed *editor) placeElements(h float32) {
 	v := &ed.view
 	if ed.elems == nil {
 		ed.elems = map[elemKey]*elemNode{}

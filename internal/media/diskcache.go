@@ -78,9 +78,8 @@ func (c *diskCache) put(url string, data []byte, meta diskMeta) {
 	if err := atomicWriteFile(bodyPath, data); err != nil {
 		return
 	}
-	if raw, err := json.Marshal(meta); err == nil {
-		_ = atomicWriteFile(metaPath, raw)
-	}
+	raw, _ := json.Marshal(meta)
+	_ = atomicWriteFile(metaPath, raw)
 
 	c.mu.Lock()
 	if c.pruneRunning {

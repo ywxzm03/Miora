@@ -160,8 +160,7 @@ func (st *viewState) copyWholeText() string {
 	var text strings.Builder
 	var notes []string
 	var blockText func(i int) string
-	var childrenText func(parent int, sep string) []string
-	childrenText = func(parent int, sep string) []string {
+	childrenText := func(parent int) []string {
 		var out []string
 		for i := parent + 1; i < d.Block(parent).Next; i = d.Block(i).Next {
 			if s := blockText(i); s != "" {
@@ -181,13 +180,13 @@ func (st *viewState) copyWholeText() string {
 		case parser.CodeBlock, parser.HTMLBlock, parser.MathBlock, parser.Frontmatter:
 			return strings.TrimRight(d.Lines(i), "\r\n")
 		case parser.Quote:
-			parts := childrenText(i, "\n\n")
+			parts := childrenText(i)
 			if b.Alert != parser.NoAlert {
 				parts = append([]string{b.Alert.String()}, parts...)
 			}
 			return strings.Join(parts, "\n\n")
 		case parser.FootnoteDefinition:
-			return strings.Join(childrenText(i, "\n\n"), "\n\n")
+			return strings.Join(childrenText(i), "\n\n")
 		case parser.List:
 			var items []string
 			for k := i + 1; k < b.Next; k = d.Block(k).Next {
@@ -195,7 +194,7 @@ func (st *viewState) copyWholeText() string {
 				if b.Tight {
 					sep = "\n"
 				}
-				items = append(items, strings.Join(childrenText(k, sep), sep))
+				items = append(items, strings.Join(childrenText(k), sep))
 			}
 			return strings.Join(items, "\n\n")
 		case parser.Table:

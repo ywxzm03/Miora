@@ -32,17 +32,3 @@ func TestViewWritesNoSignalsFromBindings(t *testing.T) {
 		t.Fatalf("view wrote signals from bindings: %q", got)
 	}
 }
-
-func TestViewReadsFrontmatterDirectionInBinding(t *testing.T) {
-	options := &Options{Extensions: parser.Default}
-	options.EnableFrontmatter()
-	tt := ui.NewTester(func() {
-		View("---\ntitle: lifecycle\n---\n", options)
-	}, 500, 300)
-	t.Cleanup(tt.Close)
-	tt.Frame()
-
-	if got := tt.Untracked(); len(got) > 0 {
-		t.Fatalf("view read window values outside bindings: %q", got)
-	}
-}

@@ -79,9 +79,8 @@ func (d *diffModel) set(old, new *Buffer, eol bool) {
 // thread, there being no hunks until they are.
 func (d *diffModel) comparing() bool { return d.job != nil }
 
-// update compares the texts again where they changed, and reports
-// whether the hunks changed.
-func (d *diffModel) update() bool {
+// update compares the texts again where they changed.
+func (d *diffModel) update() {
 	if d.old == nil || d.new == nil {
 		changed := d.hunks != nil
 		d.hunks, d.job = nil, nil
@@ -89,21 +88,20 @@ func (d *diffModel) update() bool {
 			d.version++
 			d.words = nil
 		}
-		return changed
+		return
 	}
 	oldText, oldVer := d.old.snapshot()
 	newText, newVer := d.new.snapshot()
-	took := false
 	if j := d.job; j != nil && d.old != d.new {
 		if j.oldVer != oldVer {
 			// The old text changed since: compare it anew.
 			d.full(oldText, newText, oldVer, newVer)
-			return true
+			return
 		}
 		if !j.done.Load() {
 			// The texts show as they are, without changes, until then.
 			d.oldText, d.newText = oldText, newText
-			return false
+			return
 		}
 		// The hunks of the versions compared, which the edits of the new
 		// text since move and compare again around them, as any edit.
@@ -112,10 +110,9 @@ func (d *diffModel) update() bool {
 		d.hunks = j.hunks
 		d.version++
 		d.words = nil
-		took = true
 	}
 	if oldVer == d.oldVer && newVer == d.newVer && d.old != d.new {
-		return took
+		return
 	}
 	if d.old == d.new {
 		d.job = nil
@@ -126,16 +123,16 @@ func (d *diffModel) update() bool {
 			d.version++
 			d.words = nil
 		}
-		return changed
+		return
 	}
 	if oldVer != d.oldVer || newText.Len() == 0 || d.newText.Len() == 0 {
 		d.full(oldText, newText, oldVer, newVer)
-		return true
+		return
 	}
 	changes, ver, ok := d.new.changesSince(d.newVer)
 	if !ok || ver != newVer {
 		d.full(oldText, newText, oldVer, newVer)
-		return true
+		return
 	}
 	// The lines the edits touched, in the new text, and the hunks moved
 	// with the lines after them. Hunks next to an edit are touched too, as
@@ -185,10 +182,9 @@ func (d *diffModel) update() bool {
 	}
 	d.newText, d.newVer = newText, newVer
 	if dirtyFrom < 0 {
-		return took
+		return
 	}
 	d.redo(dirtyFrom, dirtyTo, touched)
-	return true
 }
 
 // full compares the whole texts: on the main thread when they are small,

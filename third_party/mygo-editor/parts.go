@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/l10n"
@@ -43,7 +42,6 @@ type parts struct {
 	goIn                                  ui.Element
 	caretAnchor, hoverAnchor, popupAnchor ui.Element
 	popupPanel                            ui.Element
-	focusGoTo                             bool
 	hoverWait, hoverHide                  func()
 	hoverAsked                            int
 }
@@ -640,8 +638,8 @@ func DefaultFindBar(bar ui.Element, f *FindBar) {
 	tx := f.ed.texts
 	bar.Style(partPanel, themeRadius())
 	size := f.Size()
-	button := func(label, tip string, fn func()) ui.Element {
-		return ui.Button(label).Label(tip).Tooltip(tip).Style(partButton).OnClick(fn)
+	button := func(label, tip string, fn func()) {
+		ui.Button(label).Label(tip).Tooltip(tip).Style(partButton).OnClick(fn)
 	}
 	toggle := func(on *ui.Signal[bool], label, tip string) {
 		ui.Button(label).Label(tip).Tooltip(tip).Style(partToggle).Checked(on).OnClick(func() { on.Set(!on.Peek()) })
@@ -999,14 +997,6 @@ func (ed *editor) closePopup() {
 		ed.refocus = true
 	}
 	ed.popup = popup{}
-}
-
-// hoverDelayOr returns the hover's delay.
-func hoverDelayOr(d time.Duration) time.Duration {
-	if d <= 0 {
-		return defaultHoverDelay
-	}
-	return d
 }
 
 var _ = l10n.In

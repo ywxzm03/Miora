@@ -15,7 +15,6 @@ func TestListHelpers(t *testing.T) {
 	var listDepths []int
 	var quoteListCount int
 	var codeMD string
-	var codeLine int
 
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)
@@ -27,7 +26,6 @@ func TestListHelpers(t *testing.T) {
 			}
 		case parser.CodeBlock:
 			codeMD = ExtractChildBlockMarkdown(d, i)
-			codeLine = SourceLineAt(d.Source(), b.Start)
 		}
 	}
 
@@ -42,9 +40,6 @@ func TestListHelpers(t *testing.T) {
 	}
 	if quoteListCount != 1 {
 		t.Fatalf("quoteListCount = %d, want 1", quoteListCount)
-	}
-	if codeLine != 9 {
-		t.Fatalf("codeLine = %d, want 9", codeLine)
 	}
 	if !strings.HasPrefix(codeMD, "```go\n") || !strings.Contains(codeMD, "x := 1") {
 		t.Fatalf("codeMD = %q", codeMD)

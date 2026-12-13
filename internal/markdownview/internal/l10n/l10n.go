@@ -50,17 +50,6 @@ func (m Messages) Copied() string {
 	}
 }
 
-func (m Messages) FrontMatter() string {
-	switch language(m.locale) {
-	case "ja":
-		return "フロントマター"
-	case "zh-Hans", "zh-Hant":
-		return "Front Matter"
-	default:
-		return "Front matter"
-	}
-}
-
 func (m Messages) CopyAsMarkdown() string {
 	switch language(m.locale) {
 	case "ja":

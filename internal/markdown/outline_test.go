@@ -75,8 +75,17 @@ func TestAnchorBlockResolution(t *testing.T) {
 	doc.Set(src)
 
 	gotOrd := ResolveAnchorBlock(doc, idx, OutlineAnchor(2))
-	if gotOrd < 0 || HeadingOrdinal(doc, gotOrd) != 2 {
-		t.Fatalf("ResolveAnchorBlock(mdx-h:2) = %d (ordinal %d), want ordinal 2", gotOrd, HeadingOrdinal(doc, gotOrd))
+	if gotOrd < 0 || gotOrd >= doc.Len() || doc.Block(gotOrd).Kind != parser.Heading {
+		t.Fatalf("ResolveAnchorBlock(mdx-h:2) = %d, want a heading block", gotOrd)
+	}
+	ordinal := 0
+	for i := 1; i < gotOrd; i++ {
+		if doc.Block(i).Kind == parser.Heading {
+			ordinal++
+		}
+	}
+	if ordinal != 2 {
+		t.Fatalf("ResolveAnchorBlock(mdx-h:2) = %d (ordinal %d), want ordinal 2", gotOrd, ordinal)
 	}
 	if gotSlug := ResolveAnchorBlock(doc, idx, "dup-1"); gotSlug != gotOrd {
 		t.Fatalf("ResolveAnchorBlock(dup-1) = %d, want %d", gotSlug, gotOrd)

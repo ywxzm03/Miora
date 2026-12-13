@@ -530,17 +530,16 @@ func (v *view) setBuffer(b *Buffer) {
 }
 
 // sync follows the buffer's edits, calling moved with the changes of
-// each version so the owner moves what it keeps of the text. It returns
-// false when the buffer changed past what its log keeps, and everything
-// was taken anew.
-func (v *view) sync(moved func(cs []change)) bool {
+// each version so the owner moves what it keeps of the text. When the
+// buffer changed past what its log keeps, it takes everything anew.
+func (v *view) sync(moved func(cs []change)) {
 	if v.buf == nil {
-		return true
+		return
 	}
 	changes, version, text, ok := v.buf.changesTo(v.version)
 	if version == v.version && ok {
 		v.text = text
-		return true
+		return
 	}
 	old := v.text
 	v.text, v.version = text, version
@@ -573,7 +572,7 @@ func (v *view) sync(moved func(cs []change)) bool {
 		if moved != nil {
 			moved(cs)
 		}
-		return false
+		return
 	}
 	for _, cs := range changes {
 		for _, c := range cs {
@@ -599,7 +598,6 @@ func (v *view) sync(moved func(cs []change)) bool {
 	v.measured.trim(text.LineCount())
 	v.heights.setLines(text.LineCount())
 	v.heights.dirty = true
-	return true
 }
 
 // moveLines follows the changes of a version with the lines laid out:
@@ -1540,13 +1538,13 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 		return true
 	}
 	start := time.Now()
-	measure := func(i, at int, s string) bool {
+	measure := func(i, at int, s string) {
 		if w.extra[i] != wrapUnknown {
-			return true
+			return
 		}
 		if v.lineStyle(i) != nil {
 			v.line(i)
-			return true
+			return
 		}
 		disp := s
 		var faces []faceRun
@@ -1560,7 +1558,6 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 			}
 		}
 		w.set(i, len(v.wrapBreaks(disp, faces, false))+1)
-		return true
 	}
 	// Those around near first, so what shows is right at once.
 	a := v.text.LineStart(near)

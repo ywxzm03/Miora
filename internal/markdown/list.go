@@ -27,11 +27,6 @@ func InsidePlainQuote(d *parser.Document, blockIdx int) bool {
 	return false
 }
 
-// SourceLineAt returns the 1-based line number of byte offset off in src.
-func SourceLineAt(src string, off int) int {
-	return 1 + strings.Count(src[:off], "\n")
-}
-
 // ExtractChildBlockMarkdown reconstructs standalone Markdown for a single
 // non-list child block inside a list item so a nested markdown.View can render
 // it identically (while stripping enclosing list and blockquote prefixes).

@@ -142,12 +142,8 @@ type Options struct {
 	// without it. It is asked as the block shows and again as the block
 	// changes, as a block streaming in does: what it made then goes. The
 	// document is the view's: read it, never change it. It makes front
-	// matter too (parser.ExtFrontmatter), which shows otherwise only with
-	// EnableFrontmatter.
+	// matter too (parser.ExtFrontmatter), which shows otherwise hidden.
 	Block func(d *parser.Document, i int) bool
-	// frontmatter is set only by EnableFrontmatter, so that views that
-	// don't use it don't link the collapsible block.
-	frontmatter func(st *viewState, r *blockRow)
 	// VirtualizeAfter makes a view mount only the top-level blocks near
 	// what shows once its source is at least this many bytes, 0 to mount
 	// every block. It keeps the document's block tree parsed and builds
@@ -186,12 +182,6 @@ type InlineObject struct {
 type ViewElement struct {
 	ui.Element
 	st *viewState
-}
-
-// ScrollToBlock scrolls the containers around the view to show block i,
-// which a virtualized view finds without mounting the blocks before it.
-func (v *ViewElement) ScrollToBlock(i int, a ...ui.Animation) bool {
-	return v.st.scrollToBlock(i, a...)
 }
 
 // VisibleSeq changes as the rows near the viewport come or go.
@@ -274,11 +264,8 @@ type viewState struct {
 	cur    *blockRow
 	// anchor is an anchor to scroll to once the document has it.
 	anchor string
-	// fmOpen says the block of front matter is open (EnableFrontmatter).
-	fmOpen *ui.Signal[bool]
-	// fmShown says Block made the front matter, which without
-	// EnableFrontmatter is otherwise hidden: the block after it has room
-	// above it only then.
+	// fmShown says Block made the front matter, which is otherwise hidden:
+	// the block after it has room above it only then.
 	fmShown *ui.Signal[bool]
 	// texts are the paragraphs, headings and cells the last update
 	// showed, and synced counts the updates, for an effect to follow
@@ -731,7 +718,7 @@ func (st *viewState) syncVirtualRow(row *blockRow) {
 	if b := st.doc.Block(row.i); b.Kind == parser.Paragraph {
 		row.key.images = imagesOnly(st.doc.Inlines(row.i))
 	}
-	st.syncRow(row, row.i, false, spanStyle{})
+	st.syncRow(row, row.i, spanStyle{})
 }
 
 // blockKey names a block of the document by where it starts and what it
@@ -828,8 +815,8 @@ func (st *viewState) shows(j int) bool {
 	case b.Kind == parser.FootnoteDefinition:
 		return false
 	case b.Kind == parser.Frontmatter:
-		// Shown only by EnableFrontmatter's block, or Block.
-		return st.o.frontmatter != nil || st.o.Block != nil
+		// Shown only by Block.
+		return st.o.Block != nil
 	case b.Kind == parser.Paragraph && st.doc.LineCount(j) == 0:
 		return false
 	}
@@ -867,14 +854,14 @@ func (st *viewState) syncKids(r *blockRow, parent int, tight bool, base spanStyl
 			top, fmHidden = -top, false
 		}
 		row.top.Set(top)
-		st.syncRow(row, j, tight, base)
+		st.syncRow(row, j, base)
 		kids.add(row)
 		prevHeading = 0
 		if b.Kind == parser.Heading {
 			prevHeading = b.Level
 		}
 		first = false
-		if b.Kind == parser.Frontmatter && st.o.frontmatter == nil {
+		if b.Kind == parser.Frontmatter {
 			// Shown only if Block makes it.
 			fmHidden = true
 			if st.fmShown == nil {
@@ -941,7 +928,7 @@ func (st *viewState) setKids(r *blockRow, kids *kidList) {
 }
 
 // syncRow makes row follow block j.
-func (st *viewState) syncRow(r *blockRow, j int, tight bool, base spanStyle) {
+func (st *viewState) syncRow(r *blockRow, j int, base spanStyle) {
 	d := st.doc
 	th := &st.th
 	b := d.Block(j)
@@ -1357,10 +1344,6 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 		})
 	case parser.CodeBlock:
 		st.codeBlock(r)
-	case parser.Frontmatter:
-		if st.o.frontmatter != nil {
-			st.o.frontmatter(st, r)
-		}
 	case parser.HTMLBlock:
 		if st.o.HTML != nil {
 			ui.Dynamic(func() { st.making(r, func() { st.o.HTML(r.text.Get()) }) })
@@ -1767,7 +1750,7 @@ func (st *viewState) headingNamed(name string) int {
 
 // scrollToBlock scrolls the containers around the view to show block i:
 // as the frame lays it out, when it has just been made.
-func (st *viewState) scrollToBlock(i int, a ...ui.Animation) bool {
+func (st *viewState) scrollToBlock(i int, a ...ui.Animation) {
 	if st.virtualized {
 		for k, v := range st.virtualItems.Peek() {
 			b := st.doc.Block(v.i)
@@ -1786,28 +1769,28 @@ func (st *viewState) scrollToBlock(i int, a ...ui.Animation) bool {
 						st.virtualJump = &virtualJump{index: k, key: v.key, opts: opts}
 						st.vlist.Relayout()
 					}
-					return true
+					return
 				}
 				if st.vlist != nil {
 					st.vlist.ScrollTo(k, style.Start, a...)
-					return true
+					return
 				}
 				st.c.After(0, func() {
 					if st.vlist != nil {
 						st.vlist.ScrollTo(k, style.Start, a...)
 					}
 				})
-				return true
+				return
 			}
 		}
-		return false
+		return
 	}
 	r := st.rowOfBlock(st.root, i)
 	if r == nil {
 		r = st.rowOfBlock(st.footnotes, i)
 	}
 	if r == nil {
-		return false
+		return
 	}
 	if !r.el.Valid() {
 		// Its row is made as the batch ends.
@@ -1820,14 +1803,13 @@ func (st *viewState) scrollToBlock(i int, a ...ui.Animation) bool {
 				r.el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start, Animation: animation})
 			}
 		})
-		return true
+		return
 	}
 	var animation *ui.Animation
 	if len(a) > 0 {
 		animation = &a[0]
 	}
 	r.el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start, Animation: animation})
-	return true
 }
 
 // rowOfBlock returns the row showing block i among r's, nil for none.

@@ -233,10 +233,6 @@ type editor struct {
 	gutterW float32
 	textX   float32
 	viewH   float32
-	// builtViewH is the viewH the view was last built with, which a
-	// frame laying the editor out at another height builds it again for
-	// (ViewportHeight).
-	builtViewH float32
 	// hbarY is the top of the horizontal scroll bar, at the bottom of the
 	// part of the editor the window showed last frame.
 	hbarY float32
@@ -962,11 +958,6 @@ func (ed *editor) restoreScroll() {
 	ed.scrollY = max(0, min(top+ed.anchorOff, ed.scrollMax()))
 }
 
-// clampScrollX brings an explicit scrollX into range before build places
-// elements over the text, measuring the visible lines only when scrollX
-// exceeds the width already known. When clamping reduces scrollX, it saves
-// the requested offset in unclampedX so paint can re-clamp against the new
-// box width if the editor shrinks in the same frame.
 // viewRange is the part of the content in view: the view's, or what the
 // window showed of an editor as high as its content as it was placed.
 func (ed *editor) viewRange() (y0, y1 float64) {
@@ -974,24 +965,6 @@ func (ed *editor) viewRange() (y0, y1 float64) {
 		return ed.shownY[0], ed.shownY[1]
 	}
 	return ed.scrollY, ed.scrollY + float64(ed.viewH)
-}
-
-func (ed *editor) clampScrollX() {
-	ed.unclampedX = 0
-	if ed.r.W <= 0 || ed.scrollX <= ed.maxScrollX() {
-		return
-	}
-	first, last := ed.visibleLines(ed.viewRange())
-	for line := first; line <= last; line++ {
-		if !ed.view.heights.isHidden(line) {
-			ed.view.line(line)
-		}
-	}
-	ed.paintedW = ed.view.measured.widest()
-	if clamped := min(ed.scrollX, ed.maxScrollX()); clamped < ed.scrollX {
-		ed.unclampedX = ed.scrollX
-		ed.scrollX = clamped
-	}
 }
 
 // doReveal scrolls the newest caret into view.

@@ -23,7 +23,6 @@ type frame struct {
 	occurrence  string
 	brackets    [2]Range
 	bracketsOK  bool
-	caretsOn    bool
 	activeLines map[int]bool
 	activeGuide struct{ level, from, to int }
 	colors      runColors
@@ -201,7 +200,7 @@ func (ed *editor) paintOverlay(p *ui.Painter, r ui.Rect) {
 		text := ui.Rect{X: r.X + ed.gutterW, Y: r.Y, W: r.W - ed.gutterW, H: r.H}
 		p.Clip(text, 0, func() { ed.paintCarets(p, r) })
 	}
-	ed.paintScrollbars(p, r, &ed.frame)
+	ed.paintScrollbars(p, r)
 }
 
 // paintCarets paints the carets in view, r the editor's box.
@@ -332,15 +331,6 @@ func (ed *editor) lineIndent(line int) int {
 	return max(before, after)
 }
 
-// paintBlocks paints the blocks of the lines in view, across the gutter
-// and the text.
-func (ed *editor) paintBlocks(p *ui.Painter, r ui.Rect, f *frame) {
-	if ed.o.decor == nil || len(ed.view.heights.blocks) == 0 {
-		return
-	}
-	ed.eachBlock(f.first, f.last, func(b *block, top float64) { ed.paintBlock(p, r, b, top) })
-}
-
 // eachBlock calls fn with the blocks of lines first to last, and their
 // tops in the content.
 func (ed *editor) eachBlock(first, last int, fn func(b *block, top float64)) {
@@ -361,17 +351,6 @@ func (ed *editor) eachBlock(first, last int, fn func(b *block, top float64)) {
 	}
 }
 
-// blocksInView calls fn with the blocks of the lines in view, as the
-// last frame laid them out, and their tops in the content.
-func (ed *editor) blocksInView(fn func(b *block, top float64)) {
-	h := &ed.view.heights
-	if len(h.blocks) == 0 || h.n == 0 {
-		return
-	}
-	y0, y1 := ed.buildRange()
-	ed.eachBlock(h.lineAt(y0), min(h.lineAt(y1), h.n-1), fn)
-}
-
 // fitWidth is the width an editor as high as its content lays out at as
 // it builds: the one it was laid out at last, else its box's, else a
 // guess until it shows.
@@ -383,16 +362,6 @@ func (ed *editor) fitWidth() float32 {
 		return ed.r.W
 	}
 	return 600
-}
-
-// buildRange is the part of the content whose blocks make elements: the
-// view's, or for an editor as high as its content what the window shows
-// of it, and a view's height to either side.
-func (ed *editor) buildRange() (y0, y1 float64) {
-	if !ed.o.fitContent {
-		return ed.scrollY, ed.scrollY + float64(ed.viewH)
-	}
-	return ed.shownY[0] - ed.pad, ed.shownY[1] + ed.pad
 }
 
 func (ed *editor) paintBlock(p *ui.Painter, r ui.Rect, b *block, top float64) {
@@ -461,7 +430,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 		// Words a diff changed.
 		if ed.o.decor != nil {
 			for _, w := range ed.o.decor.words(line) {
-				ed.fillRange(p, f, l, row, ox, y, l.toDisp(w.start, false), l.toDisp(w.end, false), st.word(ct, ed), 3)
+				ed.fillRange(p, f, l, row, ox, y, l.toDisp(w.start, false), l.toDisp(w.end, false), st.word(ct), 3)
 			}
 		}
 		// Matches of the find bar, and occurrences of the selection.
@@ -565,7 +534,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 			ed.ruleRange(p, f, l, row, ox, y, da, dz, c)
 		}
 		ed.paintText(p, l, row, ox, y, &f.colors, link)
-		ed.paintWhitespace(p, f, l, row, ox, y)
+		ed.paintWhitespace(p, l, row, ox, y)
 		ed.paintMarked(p, f, l, row, ox, y)
 		// Diagnostics under the text.
 		for _, d := range ed.diags {
@@ -637,7 +606,7 @@ func (ed *editor) caretWidth(l *lineLayout, row *rowLayout, at int, x float32) f
 	return v.charWidth
 }
 
-func (s lineLook) word(ct *Theme, ed *editor) style.Color {
+func (s lineLook) word(ct *Theme) style.Color {
 	if s.bar.A == 0 {
 		return ct.Occurrence
 	}
@@ -826,7 +795,7 @@ func (ed *editor) paintGuides(p *ui.Painter, f *frame, line int, ox, y float32, 
 
 // paintWhitespace draws dots for spaces and arrows for tabs where the
 // editor shows whitespace.
-func (ed *editor) paintWhitespace(p *ui.Painter, f *frame, l *lineLayout, row *rowLayout, ox, y float32) {
+func (ed *editor) paintWhitespace(p *ui.Painter, l *lineLayout, row *rowLayout, ox, y float32) {
 	mode := ed.o.whitespace
 	if mode == WhitespaceNone {
 		return
@@ -1081,7 +1050,7 @@ func (ed *editor) barIn(r ui.Rect, horizontal bool) scrollbar {
 
 // paintScrollbars draws the scroll bars, the vertical one with markers
 // of the matches, diagnostics, changes and carets.
-func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect, f *frame) {
+func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect) {
 	v := &ed.view
 	ct := ed.theme
 	vertical, horizontal := ed.scrollbars()

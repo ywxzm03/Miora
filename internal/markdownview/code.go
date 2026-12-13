@@ -290,7 +290,7 @@ func (b *CodeBlockView) tabSize() float32 {
 // Body makes the block's code, highlighted, scrolling sideways unless
 // Options.WrapCode: text of the view's selection, which copies it as the
 // block's lines.
-func (b *CodeBlockView) Body() ui.Element {
+func (b *CodeBlockView) Body() {
 	st := b.st
 	th := &st.th
 	pad := th.em(th.CodeBlockPadding)
@@ -298,7 +298,7 @@ func (b *CodeBlockView) Body() ui.Element {
 	if !st.o.WrapCode {
 		outer = style.Of(outer, style.Overflow(style.ScrollX))
 	}
-	return ui.Column().Style(outer).Children(func() {
+	ui.Column().Style(outer).Children(func() {
 		col := style.Padding(th.em(0.25), pad, pad, pad)
 		if !st.o.WrapCode {
 			col = style.Of(col, style.NoShrink(true))

@@ -152,11 +152,6 @@ func (idx *Index) EnsureDirExpanded(dirPath string) error {
 	}
 
 	node := idx.root
-	if !node.loaded {
-		if err := idx.syncChildren(node, idx.filesOnly); err != nil {
-			return err
-		}
-	}
 	idx.expanded[node.path] = true
 	if rel == "." {
 		return nil
@@ -203,10 +198,7 @@ func (idx *Index) RenameExpanded(oldDir, newDir string) {
 	}
 	prefix := oldDir + string(filepath.Separator)
 	next := make(map[string]bool, len(idx.expanded))
-	for p, on := range idx.expanded {
-		if !on {
-			continue
-		}
+	for p := range idx.expanded {
 		switch {
 		case p == oldDir:
 			next[newDir] = true

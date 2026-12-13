@@ -350,7 +350,8 @@ func defaultCodeBindings() []Binding {
 
 // lookup finds the binding of mods+key, after the first key of a chord
 // when chord is set. prefix reports that the key starts a chord.
-func (km keymap) lookup(chord *Binding, mods ui.Modifiers, key ui.Key) (b *Binding, prefix bool) {
+func (km keymap) lookup(chord *Binding, mods ui.Modifiers, key ui.Key) (*Binding, bool) {
+	prefix := false
 	for _, list := range [][]Binding{km.app, km.def} {
 		for i := range list {
 			c := &list[i]
@@ -368,7 +369,7 @@ func (km keymap) lookup(chord *Binding, mods ui.Modifiers, key ui.Key) (b *Bindi
 				return c, false
 			}
 		}
-		if b != nil || prefix {
+		if prefix {
 			break
 		}
 	}

@@ -366,7 +366,7 @@ func (ed *editor) Place(w, h float32) {
 		}
 	}
 	ed.repaintLines = ed.repaintLines[:0]
-	ed.placeElements(w, h)
+	ed.placeElements(h)
 	ed.lines.Place(0, 0, w, h)
 	ed.elemBox.Place(0, 0, w, h)
 	ed.content.Place(0, 0, w, h)
