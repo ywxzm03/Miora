@@ -544,7 +544,7 @@ func (v *view) sync(moved func(cs []change)) bool {
 	}
 	old := v.text
 	v.text, v.version = text, version
-	if !ok || len(v.inlays) > 0 || len(v.repls) > 0 || len(v.blocks) > 0 || len(v.lineStyles) > 0 {
+	if !ok || len(v.inlays) > 0 || len(v.repls) > 0 || len(v.lineStyles) > 0 {
 		// What moves with the text in the lines laid out: lay them out anew.
 		v.lines.m = nil
 	}
