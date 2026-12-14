@@ -42,8 +42,65 @@ const (
 	TokenInvalid     = syntax.TokenInvalid
 )
 
+// Markdown inline token kinds combine the styles of nested Markdown.
+const TokenMarkdown TokenKind = 64
+
+const (
+	mdTokenBold TokenKind = 1 << iota
+	mdTokenItalic
+	mdTokenCode
+	mdTokenLink
+	mdTokenStrike
+)
+
+// TokenBoldLink is link text that is bold too, as Markdown's
+// [**text**](dest): a token has one kind, and a theme needs one that is
+// both bold and link colored.
+const TokenBoldLink TokenKind = TokenMarkdown + mdTokenBold + mdTokenLink
+
 // tokenKinds is how many kinds of tokens there are.
-const tokenKinds = syntax.TokenKinds
+const tokenKinds = int(TokenMarkdown) + 32
+
+// MarkdownToken returns the token kind for combined Markdown inline styles.
+func MarkdownToken(bold, italic, code, link, strike bool) TokenKind {
+	var flags TokenKind
+	if bold {
+		flags |= mdTokenBold
+	}
+	if italic {
+		flags |= mdTokenItalic
+	}
+	if code {
+		flags |= mdTokenCode
+	}
+	if link {
+		flags |= mdTokenLink
+	}
+	if strike {
+		flags |= mdTokenStrike
+	}
+	switch flags {
+	case 0:
+		return TokenText
+	case mdTokenBold:
+		return TokenStrong
+	case mdTokenItalic:
+		return TokenEmphasis
+	case mdTokenCode:
+		return TokenCode
+	case mdTokenLink:
+		return TokenLink
+	case mdTokenStrike:
+		return TokenDeleted
+	case mdTokenBold | mdTokenLink:
+		return TokenBoldLink
+	}
+	return TokenMarkdown + flags
+}
+
+func markdownTokenHasCode(k TokenKind) bool {
+	return k == TokenCode || k >= TokenMarkdown && (k-TokenMarkdown)&mdTokenCode != 0
+}
 
 type (
 	// Token is a run of a line of one kind (syntax.Token).

@@ -9,6 +9,22 @@ import (
 	"mdx/internal/app"
 )
 
+func TestModeMenuItemHasNoFormattingShortcut(t *testing.T) {
+	controller := app.New(app.Config{})
+	t.Cleanup(controller.Shutdown)
+	for _, menu := range buildMenu(controller, nil).Items() {
+		for _, item := range menu.Submenu {
+			if item.Label == "切换阅读模式" {
+				if item.Accelerator != "" {
+					t.Fatalf("mode menu accelerator = %q, want none", item.Accelerator)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("mode menu item is missing")
+}
+
 func TestOpenArgPathsHandlesFolderAndFile(t *testing.T) {
 	dir := t.TempDir()
 	doc := filepath.Join(dir, "README.md")

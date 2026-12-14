@@ -46,6 +46,7 @@ type options struct {
 	activeLine          bool
 	cursorShape         CursorShape
 	cursorMotion        *ui.Animation
+	cursorTextHeight    bool
 	fitContent          bool
 	placeholder         string
 	label               string
@@ -59,9 +60,11 @@ type options struct {
 	onCompletion        func(CompletionRequest)
 	onHover             func(HoverRequest)
 	onDefinition        func(int)
+	linkRange           func(int) (int, int, bool)
 	onGutterClick       func(int)
 	contextMenu         func(m *ui.Menu)
 	onInput             func(InputEvent) bool
+	compositionRange    func(start, end int) (int, int)
 	noInputMethod       bool
 	// The parts' render functions, nil for the editor's own.
 	renderFindBar     func(ui.Element, *FindBar)
@@ -746,21 +749,67 @@ func (ed *editor) caretRect(off int) (ui.Rect, bool) {
 		return ui.Rect{}, false
 	}
 	l := v.line(line)
+	if r, ok := ed.editableCaret(l, line, off); ok {
+		return r, true
+	}
 	d := l.toDisp(off-l.start, true)
 	ri := l.rowOf(d, false)
 	r := &l.rows[ri]
 	x := v.xOf(l, r, d)
-	y := ed.rowTop(line) + float64(ri)*float64(l.rowHeight)
-	return ui.Rect{X: x, Y: float32(y), W: 2, H: v.rowHeight(line)}, true
+	rowHeight := v.rowHeight(line)
+	height := ed.caretHeight(rowHeight, l.ascent, l.descent)
+	y := ed.rowTop(line) + float64(ri)*float64(l.rowHeight) + float64(rowHeight-height)/2
+	return ui.Rect{X: x, Y: float32(y), W: 2, H: height}, true
+}
+
+// caretHeight returns the caret height from the row or the text metrics.
+func (ed *editor) caretHeight(rowHeight, ascent, descent float32) float32 {
+	if !ed.o.cursorTextHeight {
+		return rowHeight
+	}
+	height := ascent + descent
+	if height <= 0 || height > rowHeight {
+		return rowHeight
+	}
+	return height
 }
 
 // offsetAt returns the offset nearest to x, y in the content.
 func (ed *editor) offsetAt(x float32, y float64) int {
+	return ed.offsetInLine(x, y, ed.view.heights.lineAt(y))
+}
+
+func (ed *editor) caretOffsetAt(x float32, y float64) int {
+	return ed.offsetInLine(x, y, ed.caretLineAt(y))
+}
+
+func (ed *editor) caretLineAt(y float64) int {
+	v := &ed.view
+	h := &v.heights
+	line := h.lineAt(y)
+	if !v.lineNavigation(line, true).Skip {
+		return line
+	}
+	before := v.pastSeparatorLine(line, -1)
+	after := v.pastSeparatorLine(line, 1)
+	if after >= v.text.LineCount() {
+		if before >= 0 {
+			return before
+		}
+		return line
+	}
+	// Split the entire gap in half, including consecutive separators.
+	if before >= 0 && y < (h.top(before+1)+h.top(after))/2 {
+		return before
+	}
+	return after
+}
+
+func (ed *editor) offsetInLine(x float32, y float64, line int) int {
 	v := &ed.view
 	if v.text.LineCount() == 0 {
 		return 0
 	}
-	line := v.heights.lineAt(y)
 	g := v.heights.geometry(line)
 	if g.hidden {
 		if r, ok := ed.standIn(line); ok {
@@ -769,6 +818,9 @@ func (ed *editor) offsetAt(x float32, y float64) int {
 		return v.text.LineEnd(line)
 	}
 	l := v.line(line)
+	if off, ok := ed.editableOffset(l, line, x, y); ok {
+		return off
+	}
 	ri := 0
 	switch {
 	case y < g.rows:
@@ -782,7 +834,7 @@ func (ed *editor) offsetAt(x float32, y float64) int {
 		ri = min(int((y-g.rows)/float64(l.rowHeight)), len(l.rows)-1)
 	}
 	d := v.dispAt(l, &l.rows[ri], x)
-	return l.start + l.fromDisp(d)
+	return v.afterClickReplacement(v.afterCaretReplacement(l.start + l.fromDisp(d)))
 }
 
 // overTrailingInlay reports whether a content point is on rendered trailing
@@ -825,7 +877,7 @@ func (ed *editor) overTrailingInlay(x float32, y float64) bool {
 
 // verticalMove returns where a caret at off with goal x goes moving rows
 // down (positive) or up, and the goal it keeps.
-func (ed *editor) verticalMove(off int, goal float32, rows int) (int, float32) {
+func (ed *editor) verticalMove(off int, goal float32, rows int, navigate bool) (int, float32) {
 	v := &ed.view
 	line := v.text.LineOf(off)
 	// From a block standing in for lines, as from the last of them going
@@ -840,6 +892,8 @@ func (ed *editor) verticalMove(off int, goal float32, rows int) (int, float32) {
 	l := v.line(line)
 	d := l.toDisp(off-l.start, true)
 	ri := l.rowOf(d, false)
+	fromLine, fromRow, from := line, ri, l
+	fromNav := v.lineNavigation(line, navigate)
 	if goal < 0 {
 		goal = v.xOf(l, &l.rows[ri], d)
 	}
@@ -850,7 +904,7 @@ func (ed *editor) verticalMove(off int, goal float32, rows int) (int, float32) {
 				ri++
 			} else {
 				next := line + 1
-				for next < n && v.heights.isHidden(next) {
+				for next < n && (v.heights.isHidden(next) || v.lineNavigation(next, navigate).Skip) {
 					if r, ok := ed.standIn(next); ok {
 						// A block standing in for lines is a row to move by.
 						if rows--; rows == 0 {
@@ -873,7 +927,7 @@ func (ed *editor) verticalMove(off int, goal float32, rows int) (int, float32) {
 			} else {
 				prev := line - 1
 				first := v.text.LineStart(line)
-				for prev >= 0 && v.heights.isHidden(prev) {
+				for prev >= 0 && (v.heights.isHidden(prev) || v.lineNavigation(prev, navigate).Skip) {
 					if r, ok := ed.standIn(prev); ok {
 						first = r.Start
 						if rows++; rows == 0 {
@@ -895,7 +949,23 @@ func (ed *editor) verticalMove(off int, goal float32, rows int) (int, float32) {
 			rows++
 		}
 	}
-	dd := v.dispAt(l, &l.rows[ri], goal)
+	x := goal
+	if line != fromLine {
+		toNav := v.lineNavigation(line, navigate)
+		if fromNav.Group != toNav.Group {
+			return v.afterCaretReplacement(l.start + toNav.TextStart), -1
+		}
+		if fromRow == 0 && ri == 0 && fromNav.TextStart > 0 && toNav.TextStart > 0 {
+			if goal == 0 && off == from.start {
+				return l.start, goal
+			}
+			// Moving the caret can reveal a prefix after this layout was used.
+			fromX := v.xOf(from, &from.rows[0], from.toDisp(fromNav.TextStart, true))
+			toX := v.xOf(l, &l.rows[0], l.toDisp(toNav.TextStart, true))
+			x += toX - fromX
+		}
+	}
+	dd := v.dispAt(l, &l.rows[ri], x)
 	return l.start + l.fromDisp(dd), goal
 }
 

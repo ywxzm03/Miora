@@ -3,6 +3,8 @@ package editor
 import (
 	"slices"
 	"sort"
+
+	"github.com/egoist/mygo/style"
 )
 
 // LineStyle draws a line's text in another font, as a heading's in a
@@ -16,6 +18,28 @@ type LineStyle struct {
 	// LineHeight is the height of the line's rows as a multiple of its
 	// font's size, as State.LineHeight; 0 takes the editor's.
 	LineHeight float32
+	// Inset reserves space at the left of every display row, in DIPs.
+	Inset float32
+	// NoWrap keeps this line in a single display row.
+	NoWrap bool
+	// Color overrides the line's text and caret color when set.
+	Color style.Color
+	// Background fills the text column from BackgroundInset to its right edge.
+	Background      style.Color
+	BackgroundInset float32
+	// Navigation controls caret placement on styled lines.
+	Navigation LineNavigation
+}
+
+// LineNavigation defines how the caret reaches a logical line.
+type LineNavigation struct {
+	// Group changes reset the caret to the start of the destination line.
+	Group int
+	// TextStart is the byte column after a prefix that can be hidden.
+	// It aligns text positions when moving between lines of the same group.
+	TextStart int
+	// Skip keeps the line visible while arrow keys and pointer hit tests skip it.
+	Skip bool
 }
 
 // appLineStyle is a style the app gave, with where its line starts, which
@@ -30,6 +54,9 @@ type appLineStyle struct {
 type lineStyleKey struct {
 	font   Font
 	height float32
+	inset  float32
+	color  style.Color
+	noWrap bool
 }
 
 // setLineStyles styles the lines of styles, the last given for a line
@@ -88,6 +115,15 @@ func (v *view) lineStyle(line int) *appLineStyle {
 	return nil
 }
 
+func (v *view) lineNavigation(line int, enabled bool) LineNavigation {
+	if enabled {
+		if s := v.lineStyle(line); s != nil {
+			return s.Navigation
+		}
+	}
+	return LineNavigation{}
+}
+
 // styledView returns the view that lays out lines in style s: one of the
 // editor's text, highlighter, inlays and replacements, in the font s
 // makes of the editor's, with widths, shaped rows and layouts of its own.
@@ -112,7 +148,7 @@ func (v *view) styledView(s LineStyle) *view {
 	if height <= 0 {
 		height = v.lineHeight / v.font.Size
 	}
-	key := lineStyleKey{f, height}
+	key := lineStyleKey{font: f, height: height, inset: s.Inset, color: s.Color, noWrap: s.NoWrap}
 	if v.styleViews == nil {
 		v.styleViews = map[lineStyleKey]*view{}
 	}
@@ -127,9 +163,23 @@ func (v *view) styledView(s LineStyle) *view {
 	}
 	child.buf, child.text, child.version, child.hl = v.buf, v.text, v.version, v.hl
 	child.repls, child.inlays = v.repls, v.inlays
+	child.lineInset = s.Inset
 	child.setStyle(f, height, v.scale, v.tabSize)
-	child.setTheme(v.theme)
-	child.setWrap(v.wrap, v.wrapWidth)
+	theme := v.theme
+	if s.Color.A > 0 {
+		copy := *v.theme
+		copy.Text = s.Color
+		for k := range copy.Tokens {
+			copy.Tokens[k].Color = s.Color
+		}
+		theme = &copy
+	}
+	child.setTheme(theme)
+	width := v.wrapWidth
+	if width > 0 && s.Inset > 0 {
+		width = max(1, width-s.Inset)
+	}
+	child.setWrap(v.wrap && !s.NoWrap, width)
 	return child
 }
 

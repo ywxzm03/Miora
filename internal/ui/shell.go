@@ -44,7 +44,7 @@ func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
 	if !ok {
 		return
 	}
-	if a.ViewMode.Peek() == app.ModeEdit {
+	if a.ViewMode.Peek() != app.ModePreview {
 		if vb.editOutline != nil {
 			vb.editOutline(heading.SourceLine - 1)
 		}
@@ -117,7 +117,6 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		})
 		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyLeft, func() { a.SelectAdjacentTab(-1) })
 		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyRight, func() { a.SelectAdjacentTab(1) })
-		ui.Shortcut(ui.Cmd, ui.KeyE, func() { a.ToggleViewMode() })
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() { a.ToggleImmersiveMode() })
 		ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() { a.ToggleSidebarOpen() })
 

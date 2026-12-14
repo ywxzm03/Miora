@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/mdxeditor"
 
 	"mdx/internal/app"
 	"mdx/internal/media"
@@ -162,10 +162,10 @@ func TestModeToggleToastAndSidebarCollapse(t *testing.T) {
 	a.OpenFile(path)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 
-	// Default mode is Edit with line numbers disabled and no persistent mode labels.
+	// Live mode starts with line numbers disabled and no persistent mode labels.
 	tab := a.ActiveTab()
-	if a.ViewMode.Peek() != app.ModeEdit {
-		t.Fatalf("default mode = %v, want ModeEdit", a.ViewMode.Peek())
+	if a.ViewMode.Peek() != app.ModeLive {
+		t.Fatalf("default mode = %v, want ModeLive", a.ViewMode.Peek())
 	}
 	if tab.Editor.LineNumbers != editor.LineNumbersOff {
 		t.Fatalf("LineNumbers = %v, want LineNumbersOff", tab.Editor.LineNumbers)
@@ -542,7 +542,9 @@ func TestModeSwitchKeepsSelectedOutlineHeading(t *testing.T) {
 	}
 	expectPreview := func(title string, ord int) {
 		t.Helper()
-		tt.Key(ui.Cmd, ui.KeyE)
+		for i := 0; i < 3 && a.ViewMode.Peek() != app.ModePreview; i++ {
+			a.ToggleViewMode()
+		}
 		heading, ok := tt.AccessByRole(ui.RoleHeading, title)
 		if !ok || heading.Offscreen || tab.PreviewScroll.Scrolling() {
 			t.Fatalf("%s should be visible in the first preview frame, got %+v", title, heading.Bounds)
@@ -555,7 +557,8 @@ func TestModeSwitchKeepsSelectedOutlineHeading(t *testing.T) {
 	clickHeading("第二节")
 	expectPreview("第二节", 1)
 	clickHeading("第三节")
-	tt.Key(ui.Cmd, ui.KeyE)
+	a.ToggleViewMode()
+	tt.Frame()
 	line := tab.Outline.Peek().Items[2].SourceLine - 1
 	if got := tab.Editor.CursorPos().Line; got != line {
 		t.Fatalf("editor opened at line %d, want selected heading line %d", got, line)
@@ -566,7 +569,8 @@ func TestModeSwitchKeepsSelectedOutlineHeading(t *testing.T) {
 	}
 	clickHeading("第四节")
 	expectPreview("第四节", 3)
-	tt.Key(ui.Cmd, ui.KeyE)
+	a.ToggleViewMode()
+	tt.Frame()
 	clickHeading("第二节")
 	expectPreview("第二节", 1)
 	assertNoReactiveIssues(t, tt)
@@ -1333,6 +1337,7 @@ func TestEditModeDarkBlueHighlightsAndURLCmdHover(t *testing.T) {
 	}
 
 	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	a.ViewMode.Set(app.ModeEdit)
 	t.Cleanup(func() { a.Shutdown() })
 
 	tt := ui.NewTester(NewView(a), 920, 420)

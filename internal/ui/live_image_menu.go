@@ -1,0 +1,413 @@
+package ui
+
+import (
+	"bytes"
+	"image/png"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/mdxeditor"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+
+	mdxmd "mdx/internal/markdown"
+)
+
+func (l *liveReader) renderLiveImages(block liveBlock) {
+	width := l.st.TextWidth()
+	if quote, ok := l.projection.quoteAt(l.st.Buffer.Snapshot().LineOf(block.start)); ok {
+		width -= liveQuoteInset(l.ctx.th) * float32(quote.depth)
+	}
+	imageBlockLayout(block.images, func(item mdxmd.ImageItem) {
+		source := liveRange{item.Start, item.End}
+		if len(block.images.Items) == 1 {
+			source = block.liveRange
+		}
+		loadImageItem(l.ctx.images, l.ctx.baseDir, item, l.ctx.onMediaLoad, func(result imageLoadResult, retry func()) {
+			l.liveImageItem(item, source, width, result, retry, openLiveImageWindow)
+		})
+	})
+}
+
+func (l *liveReader) imageBlockAt(snap editor.Snapshot, at int) (liveBlock, bool) {
+	for _, block := range l.projection.blocks {
+		if len(block.images.Items) > 0 && at <= block.end && at >= snap.LineStart(snap.LineOf(block.start)) {
+			return block, true
+		}
+	}
+	return liveBlock{}, false
+}
+
+// imageSelectionOffset keeps the caret inside the hidden source at the selected image's end.
+func (l *liveReader) imageSelectionOffset(snap editor.Snapshot, at int) (int, bool) {
+	block, found := l.imageBlockAt(snap, at)
+	if !found {
+		return at, false
+	}
+	target := -1
+	for _, item := range block.images.Items {
+		if item.End > item.Start {
+			target = item.End
+			if at <= target {
+				break
+			}
+		}
+	}
+	return target, target >= 0
+}
+
+func (l *liveReader) imageInput(ev editor.InputEvent) bool {
+	if ev.Kind != editor.InputKeyDown || ev.Mods != 0 ||
+		!l.ready || l.st.Buffer.Version() != l.version {
+		return false
+	}
+	switch ev.Key {
+	case ui.KeyLeft, ui.KeyRight, ui.KeyBackspace, ui.KeyDelete:
+	default:
+		return false
+	}
+	sel := l.st.Selection()
+	if sel.Anchor != sel.Head || len(l.st.Selections()) != 1 {
+		return false
+	}
+	snap := l.st.Buffer.Snapshot()
+	block, found := l.imageBlockAt(snap, sel.Head)
+	if !found {
+		return false
+	}
+	for index, item := range block.images.Items {
+		if item.End <= item.Start || item.End != sel.Head {
+			continue
+		}
+		switch ev.Key {
+		case ui.KeyBackspace, ui.KeyDelete:
+			return l.removeImage(item, snap.Version())
+		case ui.KeyLeft, ui.KeyRight:
+			l.moveFromImage(snap, block, index, ev.Key == ui.KeyRight)
+			return true
+		}
+	}
+	return false
+}
+
+// separateImageLine keeps a blank line between an image block and text typed below it.
+func (l *liveReader) separateImageLine(ev editor.InputEvent) bool {
+	if ev.Kind != editor.InputText || ev.Text == "" || l.st.ReadOnly || !l.ready || l.st.Buffer.Version() != l.version {
+		return false
+	}
+	sel := l.st.Selection()
+	if sel.Anchor != sel.Head || len(l.st.Selections()) != 1 {
+		return false
+	}
+	snap := l.st.Buffer.Snapshot()
+	line := snap.LineOf(sel.Head)
+	if line == 0 || strings.TrimSpace(snap.Line(line)) != "" {
+		return false
+	}
+	for _, block := range l.projection.blocks {
+		if len(block.images.Items) == 0 || snap.LineOf(block.end) != line-1 {
+			continue
+		}
+		l.st.Insert("\n")
+		return true
+	}
+	return false
+}
+
+func (l *liveReader) moveFromImage(snap editor.Snapshot, block liveBlock, index int, forward bool) {
+	direction, line := -1, snap.LineOf(block.start)-1
+	if forward {
+		direction, line = 1, snap.LineOf(block.end)+1
+	}
+	items := block.images.Items
+	for neighbor := index + direction; neighbor >= 0 && neighbor < len(items); neighbor += direction {
+		if item := items[neighbor]; item.End > item.Start {
+			l.st.Select(item.End, item.End)
+			return
+		}
+	}
+	for line > 0 && line < snap.LineCount()-1 && strings.TrimSpace(snap.Line(line)) == "" {
+		line += direction
+	}
+	if line >= 0 && line < snap.LineCount() {
+		at := snap.LineEnd(line)
+		if forward {
+			at = snap.LineStart(line)
+		}
+		l.st.Select(at, at)
+	}
+}
+
+func (l *liveReader) removeImage(item mdxmd.ImageItem, version uint64) bool {
+	if l.st.ReadOnly || l.st.Buffer.Version() != version {
+		return false
+	}
+	l.st.Buffer.Edit(editor.Edit{Start: item.Start, End: item.End})
+	l.st.Select(item.Start, item.Start)
+	if l.focusEditor != nil {
+		l.focusEditor()
+	}
+	return true
+}
+
+func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, width float32, result imageLoadResult, retry func(), openImage func(string, ui.ImageSource)) {
+	c := ui.Current()
+	snap := l.st.Buffer.Snapshot()
+	setZoom := func(percent float32) {
+		if l.st.ReadOnly {
+			return
+		}
+		current := l.st.Buffer.Snapshot()
+		if current.Version() != snap.Version() {
+			return
+		}
+		src := current.String()
+		items, target := l.imageZoomTarget(item)
+		start, end, replacement, ok := mdxmd.RewriteImageZoom(src, items, target, percent)
+		if !ok || src[start:end] == replacement {
+			return
+		}
+		sel := l.st.Selection()
+		l.st.Buffer.Edit(editor.Edit{Start: start, End: end, Text: replacement})
+		delta := len(replacement) - (end - start)
+		mapOffset := func(at int) int {
+			switch {
+			case at <= start:
+				return at
+			case at >= end:
+				return at + delta
+			default:
+				return start + len(replacement)
+			}
+		}
+		l.st.Select(mapOffset(sel.Anchor), mapOffset(sel.Head))
+		if l.focusEditor != nil {
+			l.focusEditor()
+		}
+	}
+	hasItemRange := item.End > item.Start && item.End <= snap.Len()
+	hasSource := sourceRange.end > sourceRange.start && sourceRange.end <= snap.Len()
+	var source string
+	if hasSource {
+		source = snap.Slice(sourceRange.start, sourceRange.end)
+	}
+	sourceOpen, zoomOpen := ui.NewSignal(false), ui.NewSignal(false)
+	sourceText, zoomText := ui.NewSignal(source), ui.NewSignal("")
+	ui.Watch(sourceOpen.Get, func(open, wasOpen bool) {
+		if updated := sourceText.Peek(); wasOpen && !open && updated != source {
+			current := l.st.Buffer.Snapshot()
+			if !l.st.ReadOnly && current.Version() == snap.Version() {
+				l.st.Buffer.Edit(editor.Edit{Start: sourceRange.start, End: sourceRange.end, Text: updated})
+			}
+		}
+	})
+
+	view := func() {
+		if result.status == imgReady {
+			c.Post(func() { openImage(item.Alt, result.src) })
+		}
+	}
+	wrapper := ui.Themed(popoverMenuTheme()).KeepFocus().Style(s.MaxWidth(s.Percent(100)), s.Background(s.Transparent))
+	if hasItemRange {
+		selected := false
+		ui.Watch(func() bool {
+			if l.st.Version() != snap.Version() {
+				return false
+			}
+			sel := l.st.Selection()
+			return sel.Anchor == item.End && sel.Head == item.End && len(l.st.Selections()) == 1
+		}, func(now, _ bool) {
+			selected = now
+			wrapper.Repaint()
+		})
+		wrapper.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
+			if selected {
+				p.Border(bounds, l.ctx.th.Link, 1, 6)
+			}
+		})
+	}
+	if item.WidthPct > 0 && result.status == imgReady {
+		wrapper.Style(s.Width(s.Length(max(0, width) * imageDisplayWidthPercent(item) / 100)))
+	}
+	wrapper.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerPress || ev.Button != 0 {
+			return
+		}
+		if ev.Mods&ui.Cmd != 0 && item.Link != "" && l.ctx.onLink != nil {
+			l.ctx.onLink(item.Link)
+			return
+		}
+		if ev.Mods != 0 {
+			return
+		}
+		if hasItemRange && l.st.Buffer.Version() == snap.Version() && l.focusEditor != nil {
+			l.focusEditor()
+			scroll := l.st.ScrollY()
+			l.st.Select(item.End, item.End)
+			l.st.SetScrollY(scroll)
+		}
+		if ev.Clicks == 2 {
+			view()
+		}
+	})
+	buildMenu := func(menu *ui.Menu) {
+		ready := result.status == imgReady
+		stylePopoverMenu(menu)
+		menu.Item("复制图片").Disabled(!ready).OnClick(func() { copyLiveImage(c, result.src) })
+		menu.Item("查看图片").Disabled(!ready).OnClick(view)
+		menu.Separator()
+		menu.Submenu("缩放图片", func(sub *ui.Menu) {
+			stylePopoverMenu(sub)
+			selected := item.Zoom * 100
+			if selected <= 0 {
+				selected = 100
+			}
+			for _, percent := range []int{25, 33, 50, 67, 100, 150, 200} {
+				sub.Item(strconv.Itoa(percent) + "%").Radio(float32(percent) == selected).OnClick(func() {
+					setZoom(float32(percent))
+				})
+			}
+			sub.Item("自定义").OnClick(func() {
+				zoomText.Set(strconv.FormatFloat(float64(selected), 'f', -1, 32))
+				zoomOpen.Set(true)
+			})
+		}).Disabled(!ready || l.st.ReadOnly)
+		menu.Item("查看源码").Disabled(!hasSource || l.st.ReadOnly).OnClick(func() {
+			sourceText.Set(source)
+			sourceOpen.Set(true)
+		})
+		menu.Separator()
+		menu.Item("删除图片").Danger().Disabled(!hasItemRange || l.st.ReadOnly).OnClick(func() {
+			l.removeImage(item, snap.Version())
+		})
+	}
+	wrapper.PopoverMenu(buildMenu)
+	wrapper.Children(func() {
+		ui.Dynamic(func() {
+			display := item
+			display.Link = ""
+			if display.WidthPct > 0 && result.status == imgReady {
+				display = imageFillWidth(display)
+			}
+			renderImageItem(display, result, nil, retry)
+		})
+	})
+
+	place := ui.Placement{Side: ui.SideBottom, Offset: 8}
+	ui.PopoverBase(wrapper, sourceOpen, func(panel ui.Element) {
+		liveImagePanelStyle(panel, 560)
+		window := c.Size()
+		panel.Style(s.MaxWidth(func() float32 { return window.Get().Width - 24 }))
+		ui.TextArea(sourceText).Lines(2, 16).Label("图片源码").
+			Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
+				s.MaxHeight(func() float32 { return window.Get().Height * 0.55 }),
+				s.Padding(8, 10), s.Radius(6), s.Background(lightPalette.HoverBg),
+				s.TextColor(lightPalette.TextPrimary), s.FontSize(12.5), s.Font(l.ctx.th.CodeFont), liveImagePopoverContentMotion()).Focus()
+	}, place)
+	ui.PopoverBase(wrapper, zoomOpen, func(panel ui.Element) {
+		liveImagePanelStyle(panel, 150)
+		invalid := ui.NewSignal(false)
+		ui.TextInput(zoomText).Placeholder("5%–400%").
+			OnSubmit(func() {
+				pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(zoomText.Peek()), "%")), 32)
+				if err == nil && pct >= 5 && pct <= 400 {
+					zoomOpen.Set(false)
+					setZoom(float32(pct))
+				} else {
+					invalid.Set(true)
+				}
+			}).Label("自定义缩放").
+			Style(s.Width(s.Fill), s.Radius(6), s.Background(lightPalette.HoverBg), s.FontSize(12.5), liveImagePopoverContentMotion()).
+			Focus()
+		ui.Show(invalid, func() {
+			ui.Text("请输入 5%–400%").Style(s.FontSize(11), s.TextColor(lightPalette.TextMuted))
+		})
+	}, place)
+}
+
+func (l *liveReader) imageZoomTarget(item mdxmd.ImageItem) ([]mdxmd.ImageItem, int) {
+	for _, block := range l.projection.blocks {
+		for index, candidate := range block.images.Items {
+			if candidate.Start == item.Start && candidate.End == item.End {
+				return block.images.Items, index
+			}
+		}
+	}
+	return []mdxmd.ImageItem{item}, 0
+}
+
+func liveImagePanelStyle(panel ui.Element, width float32) {
+	const exitTime = 110 * time.Millisecond
+	panel.Style(
+		s.Width(width), s.Padding(6), s.Gap(4), s.Radius(10),
+		s.Background(lightPalette.EditorBg), s.BorderWidth(1), s.BorderStyle(s.Solid),
+		s.BorderColor(lightPalette.BorderSubtle),
+		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.10)}),
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut},
+			ExitDuration: exitTime, ExitEase: ui.EaseOut,
+		}),
+		s.Enter(s.Translate(0, -3), s.Opacity(0)),
+		s.Exit(s.Translate(0, -2), s.Opacity(0)),
+	)
+}
+
+func liveImagePopoverContentMotion() s.Attr {
+	return s.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}}),
+		s.Exit(s.Opacity(0.9)),
+	)
+}
+
+func copyLiveImage(c *ui.Context, src ui.ImageSource) {
+	c.Post(func() {
+		w, h := imageNaturalSize(src)
+		if w > 0 && h > 0 {
+			scale := min(1, 2048/max(w, h))
+			w, h = w*scale, h*scale
+		}
+		picture := ui.Render(func() {
+			theme := ui.LightTheme()
+			theme.Background = s.Transparent
+			ui.Current().SetTheme(theme)
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).
+				Draw(func(p *ui.Painter, r ui.Rect) { p.Image(src, r, ui.Contain) })
+		}, max(1, int(w+0.5)), max(1, int(h+0.5)), 1)
+		go func() {
+			var encoded bytes.Buffer
+			err := png.Encode(&encoded, picture)
+			c.Post(func() {
+				if err != nil {
+					c.Toast("无法复制图片")
+					return
+				}
+				c.Clipboard().SetData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, encoded.Bytes()))))
+				c.Toast("已复制图片")
+			})
+		}()
+	})
+}
+
+func openLiveImageWindow(title string, src ui.ImageSource) {
+	if !mygo.App.IsReady() {
+		return
+	}
+	if strings.TrimSpace(title) == "" {
+		title = "查看图片"
+	}
+	w, h := imageNaturalSize(src)
+	var window *mygo.Window
+	closeWindow := func() { window.Close() }
+	window = mygo.NewWindow(mygo.WindowOptions{
+		Title: title, Width: max(360, min(1060, int(w)+32)), Height: max(260, min(760, int(h)+64)),
+		BackgroundColor: "#FFFFFF",
+		Content: ui.View(func() {
+			ui.Shortcut(ui.Cmd, ui.KeyW, closeWindow)
+			ui.Shortcut(0, ui.KeyEscape, closeWindow)
+			liveImageViewer(title, src)
+		}),
+	})
+}

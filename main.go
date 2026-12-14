@@ -14,7 +14,7 @@ import (
 	mdxui "mdx/internal/ui"
 )
 
-func buildMenu(a *app.App) *mygo.Menu {
+func buildMenu(a *app.App, documentWindow func() *mygo.Window) *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu},
 		{Label: "文件", Submenu: []*mygo.MenuItem{
@@ -29,7 +29,11 @@ func buildMenu(a *app.App) *mygo.Menu {
 				a.SaveActiveTab()
 			}},
 			mygo.Separator(),
-			{Label: "关闭标签页", Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: "关闭标签页", Accelerator: "CmdOrCtrl+W", Click: func(_ *mygo.MenuItem, focused *mygo.Window) {
+				if focused != nil && focused != documentWindow() {
+					focused.Close()
+					return
+				}
 				if id := a.ActiveTabID.Peek(); id != "" {
 					a.RequestCloseTab(id)
 				}
@@ -38,7 +42,7 @@ func buildMenu(a *app.App) *mygo.Menu {
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Label: "视图", Submenu: []*mygo.MenuItem{
-			{Label: "切换编辑 / 预览", Accelerator: "CmdOrCtrl+E", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: "切换阅读模式", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ToggleViewMode()
 			}},
 			{Label: "沉浸模式", Accelerator: "CmdOrCtrl+Shift+Enter", Click: func(*mygo.MenuItem, *mygo.Window) {
@@ -124,7 +128,7 @@ func main() {
 	})
 
 	mygo.App.WhenReady(func() {
-		mygo.App.SetMenu(buildMenu(controller))
+		mygo.App.SetMenu(buildMenu(controller, func() *mygo.Window { return win }))
 
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         "MDX",

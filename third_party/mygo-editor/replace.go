@@ -28,11 +28,26 @@ type Replacement struct {
 	// edits since it was set moved it. A press on it goes to the text, as
 	// on the range's nearer end, unless Interactive.
 	Content func(e ui.Element, r Replacement)
-	Width   float32
+	// Background draws under the line's text but above the editor's
+	// background, box being where the replacement lays out.
+	Background func(p *ui.Painter, box ui.Rect, r Replacement)
+	// Editable lays out the original source bytes within a fixed-width box.
+	Editable *ReplacementText
+	Width    float32
+	// AccessLeft and AccessWidth place the replacement's accessibility
+	// box within its laid-out box when AccessWidth is positive.
+	AccessLeft  float32
+	AccessWidth float32
 	// Interactive keeps the presses on Content's element for what is in
 	// it, as a check box's, rather than the text's, the wheel still
 	// scrolling. Give a button KeepFocus to keep the typing in the editor.
 	Interactive bool
+	// CaretAfter keeps an insertion caret at the end of this replacement,
+	// as for a list marker whose source is deleted with one Backspace.
+	CaretAfter bool
+	// ClickAfter puts a press on this replacement after it, as a hidden
+	// closing delimiter that following text should not join.
+	ClickAfter bool
 	// Label names Content's element for assistive technology, as "Done"
 	// for a check box drawn in place of "[x]".
 	Label string
@@ -42,18 +57,23 @@ type Replacement struct {
 // elements' functions, which only build, may differ.
 func (a Replacement) sameLayout(b Replacement) bool {
 	return a.Start == b.Start && a.End == b.End && a.Text == b.Text && a.Color == b.Color &&
-		a.Width == b.Width && (a.Content == nil) == (b.Content == nil)
+		a.Width == b.Width && (a.Content == nil) == (b.Content == nil) &&
+		sameReplacementText(a.Editable, b.Editable) &&
+		(a.Background == nil) == (b.Background == nil) &&
+		a.AccessLeft == b.AccessLeft && a.AccessWidth == b.AccessWidth
 }
 
 // shown returns what the replacement shows in a line's displayed text:
 // an object replacement character for its element, which the text system
 // gives its width (faceRun.obj), else its Text.
 func (r *Replacement) shown() string {
-	if r.Content != nil {
+	if r.object() {
 		return objectChar
 	}
 	return r.Text
 }
+
+func (r *Replacement) object() bool { return r.Content != nil || r.Editable != nil }
 
 // objectChar stands for an element in a line's displayed text.
 const objectChar = "￼"
@@ -151,10 +171,12 @@ func (v *view) replsChanged() {
 	v.replVersion++
 	v.replHiddenOK = false
 	v.contents = 0
+	v.editableRepls = false
 	for i := range v.repls {
 		if v.repls[i].Content != nil {
 			v.contents++
 		}
+		v.editableRepls = v.editableRepls || v.repls[i].Editable != nil
 	}
 }
 
@@ -243,11 +265,33 @@ func (v *view) replaced(off int) (Replacement, bool) {
 	return Replacement{}, false
 }
 
+func (v *view) afterCaretReplacement(off int) int {
+	for {
+		i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End > off })
+		if i == len(v.repls) || v.repls[i].Start > off || !v.repls[i].CaretAfter {
+			return off
+		}
+		off = v.repls[i].End
+	}
+}
+
+// afterClickReplacement moves a caret past a replacement that asks
+// presses on it to land after it.
+func (v *view) afterClickReplacement(off int) int {
+	for {
+		i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End > off })
+		if i == len(v.repls) || v.repls[i].Start != off || !v.repls[i].ClickAfter {
+			return off
+		}
+		off = v.repls[i].End
+	}
+}
+
 // overReplacements moves a caret going from off to to past a replacement
 // to rather falls inside of, to its end going forward, else its start,
 // so that carets step over replacements as over one character.
 func (ed *editor) overReplacements(off, to int) int {
-	if r, ok := ed.view.replaced(to); ok {
+	if r, ok := ed.view.replaced(to); ok && r.Editable == nil {
 		if to > off {
 			return r.End
 		}
@@ -261,7 +305,7 @@ func (ed *editor) overReplacements(off, to int) int {
 // those showing nothing within a line, as hidden marks, as if they were
 // not there, leaving or reaching them, so that no step leaves the caret
 // where it shows; and past the lines folds and replacements hide.
-func (ed *editor) stepTo(s sel, fn func(sel) int) int {
+func (ed *editor) stepTo(s sel, fn func(sel) int, skipSeparators bool) int {
 	off := s.head
 	to := fn(s)
 	if to == off {
@@ -279,6 +323,9 @@ func (ed *editor) stepTo(s sel, fn func(sel) int) int {
 		next := ed.overReplacements(off, ed.overFolds(off, to))
 		if (next > off) == fwd && next != off {
 			next, _ = ed.view.passHidden(next, fwd)
+			if skipSeparators && ed.view.text.LineOf(next) != ed.view.text.LineOf(off) {
+				next = ed.view.pastSeparators(next, fwd)
+			}
 		}
 		if next == to {
 			break
@@ -286,6 +333,28 @@ func (ed *editor) stepTo(s sel, fn func(sel) int) int {
 		to = next
 	}
 	return to
+}
+
+func (v *view) pastSeparators(off int, fwd bool) int {
+	line := v.text.LineOf(off)
+	if !v.lineNavigation(line, true).Skip {
+		return off
+	}
+	if fwd {
+		return v.text.LineStart(v.pastSeparatorLine(line, 1))
+	}
+	line = v.pastSeparatorLine(line, -1)
+	if line < 0 {
+		return 0
+	}
+	return v.text.LineEnd(line)
+}
+
+func (v *view) pastSeparatorLine(line, direction int) int {
+	for v.lineNavigation(line, true).Skip {
+		line += direction
+	}
+	return line
 }
 
 // passHidden returns where a caret at off going forward, or back, is past

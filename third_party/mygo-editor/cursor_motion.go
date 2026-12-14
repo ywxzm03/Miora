@@ -46,7 +46,7 @@ func (ed *editor) updateCursorMotion() {
 		target.X--
 	}
 
-	if m.known && m.previousHead != head {
+	if m.known && (m.previousHead != head || m.previous.H != target.H) {
 		from := m.previous
 		if m.moving(ed.frameNow) {
 			from = m.rect(ed.frameNow)

@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -25,7 +25,7 @@ func listBlockView(d *parser.Document, listIdx, depth int, ctx *previewRenderCtx
 	gutterW := th.FontSize * th.ListIndent
 	if b.Ordered {
 		lastNum := b.Number + len(itemIndices) - 1
-		gutterW = orderedListGutterWidth(ui.Current(), th, lastNum, b.Marker)
+		gutterW = orderedListGutterWidth(ui.Current(), th, b.Number, lastNum, b.Marker, depth)
 	}
 
 	inQuote := mdxmd.InsidePlainQuote(d, listIdx)
@@ -65,7 +65,7 @@ func listBlockItemView(d *parser.Document, listIdx, itemIdx, ordinal int, ctx *p
 	lastNum := b.Number + max(0, count-1)
 	gutterW := th.FontSize * th.ListIndent
 	if b.Ordered {
-		gutterW = orderedListGutterWidth(ui.Current(), th, lastNum, b.Marker)
+		gutterW = orderedListGutterWidth(ui.Current(), th, b.Number, lastNum, b.Marker, mdxmd.ListDepth(d, listIdx))
 	}
 	topPad := float32(0)
 	if ordinal > 0 {
@@ -99,21 +99,29 @@ func listItemContentView(
 	})
 }
 
-func orderedListGutterWidth(c *ui.Context, th *markdown.Theme, lastNum int, marker byte) float32 {
+func orderedListGutterWidth(c *ui.Context, th *markdown.Theme, firstNum, lastNum int, marker byte, depth int) float32 {
 	baseGutter := th.FontSize * th.ListIndent
-	digits := 1
-	for n := lastNum; n >= 10; n /= 10 {
-		digits++
-	}
-	if digits == 1 {
-		return baseGutter
-	}
 	markerStyle := s.Of(s.Font(th.Font), s.FontSize(th.FontSize), s.LetterSpacing(0))
-	oneDigitW := c.ShapeText(fmt.Sprintf("9%c", marker), markerStyle, 0).Width
-	multiDigitW := c.ShapeText(strings.Repeat("9", digits)+string(marker), markerStyle, 0).Width
-	actualW := c.ShapeText(fmt.Sprintf("%d%c", lastNum, marker), markerStyle, 0).Width
-	extraW := max(multiDigitW, actualW) - oneDigitW
-	return baseGutter + max(0, extraW)
+	if depth%3 == 0 {
+		digits := 1
+		for n := lastNum; n >= 10; n /= 10 {
+			digits++
+		}
+		if digits == 1 {
+			return baseGutter
+		}
+		oneDigitW := c.ShapeText("9"+string(marker), markerStyle, 0).Width
+		multiDigitW := c.ShapeText(strings.Repeat("9", digits)+string(marker), markerStyle, 0).Width
+		actualW := c.ShapeText(strconv.Itoa(lastNum)+string(marker), markerStyle, 0).Width
+		extraW := max(multiDigitW, actualW) - oneDigitW
+		return baseGutter + max(0, extraW)
+	}
+	width := baseGutter
+	for _, num := range []int{firstNum, lastNum} {
+		label := orderedListLabel(num, depth, marker)
+		width = max(width, c.ShapeText(label, markerStyle, 0).Width+th.FontSize*0.5)
+	}
+	return width
 }
 
 func listItemMarkerView(th *markdown.Theme, ordered bool, num int, marker byte, depth int, gutterW float32, task parser.Task) {
@@ -128,7 +136,7 @@ func listItemMarkerView(th *markdown.Theme, ordered bool, num int, marker byte, 
 		case task != parser.NoTask:
 			listTaskCheckboxView(th, firstLineH, task == parser.Checked)
 		case ordered:
-			ui.Text(fmt.Sprintf("%d%c", num, marker)).Style(
+			ui.Text(orderedListLabel(num, depth, marker)).Style(
 				s.Width(gutterW),
 				s.FontSize(th.FontSize),
 				s.LineHeight(listLineHeight),
@@ -150,13 +158,14 @@ func listItemMarkerView(th *markdown.Theme, ordered bool, num int, marker byte, 
 }
 
 func listBulletDotView(depth int) {
-	switch depth {
+	switch depth % 4 {
 	case 0:
 		ui.Box().Label("无序列表圆点").Role(ui.RoleNone).Style(
 			s.Width(listBulletSize),
 			s.Height(listBulletSize),
 			s.Radius(999),
 			s.Background(listMarkerColor),
+			s.Translate(0, 1),
 			s.NoShrink(true),
 		)
 	case 1:
@@ -167,17 +176,75 @@ func listBulletDotView(depth int) {
 			s.BorderWidth(1.5),
 			s.BorderStyle(s.Solid),
 			s.BorderColor(listMarkerColor),
+			s.Translate(0, 1),
 			s.NoShrink(true),
 		)
-	default:
+	case 2:
 		ui.Box().Label("无序列表方块点").Role(ui.RoleNone).Style(
 			s.Width(listBulletSize-1),
 			s.Height(listBulletSize-1),
 			s.Radius(1.5),
 			s.Background(listMarkerColor),
+			s.Translate(0, 1),
+			s.NoShrink(true),
+		)
+	default:
+		ui.Box().Label("无序列表空心方块点").Role(ui.RoleNone).Style(
+			s.Width(listBulletSize-1),
+			s.Height(listBulletSize-1),
+			s.Radius(1.5),
+			s.BorderWidth(1.5),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(listMarkerColor),
+			s.Translate(0, 1),
 			s.NoShrink(true),
 		)
 	}
+}
+
+func orderedListLabel(num, depth int, marker byte) string {
+	if marker == 0 {
+		marker = '.'
+	}
+	var label string
+	switch depth % 3 {
+	case 0:
+		label = strconv.Itoa(num)
+	case 1:
+		label = alphaListLabel(num)
+	default:
+		label = romanListLabel(num)
+	}
+	return label + string(marker)
+}
+
+func alphaListLabel(num int) string {
+	if num < 1 {
+		num = 1
+	}
+	var out []byte
+	for num > 0 {
+		num--
+		out = append([]byte{byte('a' + num%26)}, out...)
+		num /= 26
+	}
+	return string(out)
+}
+
+func romanListLabel(num int) string {
+	if num < 1 {
+		num = 1
+	}
+	values := [...]int{1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
+	symbols := [...]string{"m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"}
+	var out strings.Builder
+	for i, value := range values {
+		for num >= value {
+			out.WriteString(symbols[i])
+			num -= value
+		}
+	}
+	return out.String()
 }
 
 func listTaskCheckboxView(th *markdown.Theme, firstLineH float32, checked bool) {
@@ -236,7 +303,7 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 				gfmTableBlockView(d, c, &childCtx)
 			case parser.Paragraph:
 				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {
-					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink, ctx.onMediaLoad)
 					return
 				}
 				if listInlineNeedsRichText(d, c) {
@@ -258,7 +325,7 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 					return
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {
-					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink, ctx.onMediaLoad)
 					return
 				}
 				renderListChildMarkdown(d, c, inQuote, ctx)

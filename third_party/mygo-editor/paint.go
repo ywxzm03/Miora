@@ -149,9 +149,40 @@ func (ed *editor) paintRow(p *ui.Painter, box ui.Rect, line int) {
 			muted := ed.theme.LineNumber
 			ed.paintText(p, cl, &row, box.X+ed.textX-ed.scrollX, y, &cc, func(int, style.Color) style.Color { return muted })
 		}
+		ed.paintReplacementBackgrounds(p, box, line, g)
 		ed.paintLine(p, r, f, line, g)
 	})
 	ed.paintGutterLine(p, r, f, line, g)
+}
+
+// paintReplacementBackgrounds draws what replacements put under their
+// lines' text, where each lays out.
+func (ed *editor) paintReplacementBackgrounds(p *ui.Painter, box ui.Rect, line int, g lineGeometry) {
+	v := &ed.view
+	l := v.line(line)
+	reps := v.replsIn(l.start, l.start+len(l.text))
+	if len(reps) == 0 {
+		return
+	}
+	ox := box.X + ed.textX - ed.scrollX
+	for i := range reps {
+		r := &reps[i]
+		if r.Background == nil || r.Start < l.start {
+			continue
+		}
+		d := l.toDisp(r.Start-l.start, false)
+		ri := l.rowOf(d, false)
+		if ri < 0 || ri >= len(l.rows) {
+			continue
+		}
+		rc := ui.Rect{
+			X: ox + v.xOf(l, &l.rows[ri], d),
+			Y: box.Y + float32(g.rows-g.top) + float32(ri)*l.rowHeight,
+			W: v.objectWidth(r),
+			H: l.rowHeight,
+		}
+		r.Background(p, rc, *r)
+	}
 }
 
 // paintEdges paints a line's lines across (lineLook's edges) in the part
@@ -213,14 +244,15 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 	now := p.Now()
 	moving := ed.cursorMove.moving(now) && !p.ReduceMotion()
 	for i, s := range ed.sels {
+		line := v.text.LineOf(s.head)
+		color := ed.caretColor(line)
 		if i == primary && moving {
 			cr := ed.cursorMove.rect(now)
 			cr.X += r.X + ed.textX - ed.scrollX
 			cr.Y += r.Y - float32(ed.scrollY)
-			ed.paintCaret(p, cr)
+			ed.paintCaret(p, cr, color)
 			continue
 		}
-		line := v.text.LineOf(s.head)
 		if line < ed.shown[0] || line > ed.shown[1] {
 			continue
 		}
@@ -229,24 +261,39 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 				cr := ed.standInCaretRect(rep)
 				cr.X += r.X + ed.textX - ed.scrollX
 				cr.Y = r.Y + float32(float64(cr.Y)-ed.scrollY)
-				ed.paintCaret(p, cr)
+				ed.paintCaret(p, cr, color)
 			}
 			continue
 		}
 		l := v.line(line)
+		if cr, ok := ed.editableCaret(l, line, s.head); ok {
+			cr.X += r.X + ed.textX - ed.scrollX - 1
+			cr.Y += r.Y - float32(ed.scrollY)
+			ed.paintCaret(p, cr, color)
+			continue
+		}
 		d := l.toDisp(s.head-l.start, true)
 		ri := l.rowOf(d, s.head > s.anchor)
 		row := &l.rows[ri]
 		ox := r.X + ed.textX - ed.scrollX
 		g := v.heights.geometry(line)
-		y := r.Y + ed.lineY(g) + float32(g.rows-g.top) + float32(ri)*l.rowHeight
+		rowHeight := l.rowHeight
+		height := ed.caretHeight(rowHeight, l.ascent, l.descent)
+		y := r.Y + ed.lineY(g) + float32(g.rows-g.top) + float32(ri)*rowHeight + (rowHeight-height)/2
 		x := ox + v.xOf(l, row, d)
-		cr := ui.Rect{X: x - 1, Y: y, W: 2, H: l.rowHeight}
+		cr := ui.Rect{X: x - 1, Y: y, W: 2, H: height}
 		if ed.o.cursorShape == CursorBlock || ed.o.cursorShape == CursorUnderline {
 			cr.X, cr.W = x, ed.caretWidth(l, row, s.head, x-ox)
 		}
-		ed.paintCaret(p, cr)
+		ed.paintCaret(p, cr, color)
 	}
+}
+
+func (ed *editor) caretColor(line int) style.Color {
+	if lineStyle := ed.view.lineStyle(line); lineStyle != nil && lineStyle.Color.A > 0 {
+		return lineStyle.Color
+	}
+	return ed.theme.Cursor
 }
 
 // prepare works out what highlights the lines in view.
@@ -395,6 +442,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 		st = ed.o.decor.lineStyle(line)
 	}
 	active := f.activeLines[line] && ed.o.activeLine && ed.o.decor == nil
+	appStyle := v.lineStyle(line)
 	lineSelected := false
 	for _, s := range ed.sels {
 		if !s.empty() && s.start() <= l.start+len(l.text) && s.end() >= l.start {
@@ -417,6 +465,10 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 			continue
 		}
 		// Backgrounds: the line's, the app's, then the caret's line.
+		if appStyle != nil && appStyle.Background.A > 0 {
+			x := r.X + ed.textX + appStyle.BackgroundInset
+			p.Fill(ui.Rect{X: x, Y: y, W: max(0, ed.textWidth()-appStyle.BackgroundInset), H: lh}, appStyle.Background, 0)
+		}
 		if st.bg.A > 0 {
 			p.Fill(ui.Rect{X: textRect.X, Y: y, W: textRect.W, H: lh}, st.bg, 0)
 		}
@@ -435,7 +487,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 				continue
 			}
 			a, z := runeAt(l.text, max(b.Start-l.start, 0)), runeAt(l.text, min(b.End-l.start, len(l.text)))
-			ed.fillRange(p, f, l, row, ox, y, l.toDisp(a, false), l.toDisp(z, false), b.Color, 0)
+			ed.fillTextBox(p, f, l, row, ox, y, l.toDisp(a, false), l.toDisp(z, false), b)
 		}
 		// Words a diff changed.
 		if ed.o.decor != nil {
@@ -473,6 +525,12 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 		if !ed.focused {
 			selColor = ct.InactiveSelection
 		}
+		selHeight := lh
+		selY := y
+		if ed.o.cursorTextHeight {
+			selHeight = ed.caretHeight(lh, l.ascent, l.descent)
+			selY += (lh - selHeight) / 2
+		}
 		for _, s := range ed.sels {
 			if s.empty() || s.end() < l.start || s.start() > l.start+len(l.text) {
 				continue
@@ -485,7 +543,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 				continue
 			}
 			left, right := rectBounds(rects)
-			radius := min(float32(3), lh/2)
+			radius := min(float32(3), selHeight/2)
 			aboveL, aboveR, hasAbove := ed.selectionNeighbor(line, ri, s, f, false)
 			belowL, belowR, hasBelow := ed.selectionNeighbor(line, ri, s, f, true)
 			for i, rc := range rects {
@@ -508,7 +566,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 						radii[2] = radius
 					}
 				}
-				p.FillRadii(ui.Rect{X: ox + rc.X, Y: y, W: rc.W, H: lh}, radii, selColor)
+				p.FillRadii(ui.Rect{X: ox + rc.X, Y: selY, W: rc.W, H: selHeight}, radii, selColor)
 			}
 		}
 		// Brackets around the caret.
@@ -534,7 +592,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 		var link func(int, style.Color) style.Color
 		if a, z := ed.link[0], ed.link[1]; z > a && a >= l.start && z <= l.start+len(l.text) {
 			da, dz := l.toDisp(a-l.start, false), l.toDisp(z-l.start, false)
-			c := ct.TokenColor(TokenLink)
+			c := l.owner.theme.TokenColor(TokenLink)
 			link = func(d int, cc style.Color) style.Color {
 				if d >= da && d < dz {
 					return c
@@ -544,6 +602,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 			ed.ruleRange(p, f, l, row, ox, y, da, dz, c)
 		}
 		ed.paintText(p, l, row, ox, y, &f.colors, link)
+		ed.paintEditableReplacements(p, l, ri, ox, y, selColor)
 		ed.paintWhitespace(p, l, row, ox, y)
 		ed.paintMarked(p, f, l, row, ox, y)
 		// Diagnostics under the text.
@@ -575,8 +634,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 
 // paintCaret uses the same shape and focus treatment for source text and
 // stand-ins. The cell stays full-height for IME anchors and reveal.
-func (ed *editor) paintCaret(p *ui.Painter, cell ui.Rect) {
-	color := ed.theme.Cursor
+func (ed *editor) paintCaret(p *ui.Painter, cell ui.Rect, color style.Color) {
 	switch ed.o.cursorShape {
 	case CursorNone:
 		return
@@ -642,6 +700,28 @@ func (ed *editor) fillRange(p *ui.Painter, f *frame, l *lineLayout, row *rowLayo
 	}
 }
 
+// fillTextBox paints a text background, hugging the glyphs when it has
+// rounded corners or padding.
+func (ed *editor) fillTextBox(p *ui.Painter, f *frame, l *lineLayout, row *rowLayout, ox, y float32, a, b int, box TextBackground) {
+	if b <= a || box.Color.A <= 0 {
+		return
+	}
+	f.rects = mergeRects(ed.view.rangeRects(l, row, a, b, f.rects[:0]))
+	hug := box.Radius > 0 || box.PadX > 0 || box.PadY > 0
+	height, top := l.rowHeight, y
+	if hug {
+		height = min(l.rowHeight, l.ascent+l.descent+2*box.PadY)
+		top = y + (l.rowHeight-height)/2
+	}
+	for _, rc := range f.rects {
+		padX := float32(0)
+		if hug {
+			padX = box.PadX
+		}
+		p.Fill(ui.Rect{X: ox + rc.X - padX, Y: top, W: rc.W + 2*padX, H: height}, box.Color, box.Radius)
+	}
+}
+
 // selectionRects returns the rectangles a selection covers in row ri of l,
 // the newline's tick past the end of the line included, left to right.
 func (ed *editor) selectionRects(l *lineLayout, ri int, s sel, scratch []ui.Rect) []ui.Rect {
@@ -650,8 +730,22 @@ func (ed *editor) selectionRects(l *lineLayout, ri int, s sel, scratch []ui.Rect
 	}
 	row := &l.rows[ri]
 	a, b := max(s.start()-l.start, 0), min(s.end()-l.start, len(l.text))
-	da, db := l.toDisp(a, false), l.toDisp(b, true)
-	out := ed.view.rangeRects(l, row, da, db, scratch[:0])
+	out := scratch[:0]
+	if ed.view.editableRepls {
+		for _, rep := range ed.view.replsIn(l.start+a, l.start+b) {
+			if rep.Editable == nil || rep.Start >= l.start+b {
+				continue
+			}
+			z := rep.Start - l.start
+			if a < z {
+				out = ed.view.rangeRects(l, row, l.toDisp(a, false), l.toDisp(z, false), out)
+			}
+			a = max(a, rep.End-l.start)
+		}
+	}
+	if a < b {
+		out = ed.view.rangeRects(l, row, l.toDisp(a, false), l.toDisp(b, true), out)
+	}
 	// Past the end of the line, the newline, on its last row.
 	if s.end() > l.start+len(l.text) && ri == len(l.rows)-1 {
 		out = append(out, ui.Rect{X: row.indent + row.width, W: ed.view.charWidth * 0.6, H: l.rowHeight})

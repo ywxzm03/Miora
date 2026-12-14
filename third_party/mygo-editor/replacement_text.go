@@ -1,0 +1,175 @@
+package editor
+
+import (
+	"slices"
+	"sort"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/internal/text"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// ReplacementText displays a source range with its own text layout, while
+// the editor continues to handle caret movement, selection and input.
+type ReplacementText struct {
+	Layout         *text.Layout
+	InsetX, InsetY float32
+	Color          style.Color
+	// Spans paints styled text over Layout, as the rendered Markdown.
+	Spans []ui.Span
+	// SourceOffsets maps each Layout caret boundary to a source byte
+	// offset relative to the replacement's start.
+	SourceOffsets []int
+}
+
+func sameReplacementText(a, b *ReplacementText) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Layout == b.Layout && a.InsetX == b.InsetX && a.InsetY == b.InsetY &&
+		a.Color == b.Color && sameReplacementSpans(a.Spans, b.Spans) &&
+		slices.Equal(a.SourceOffsets, b.SourceOffsets)
+}
+
+func sameReplacementSpans(a, b []ui.Span) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Text != b[i].Text || a[i].Style != b[i].Style ||
+			a[i].ObjectWidth != b[i].ObjectWidth ||
+			a[i].ObjectHeight != b[i].ObjectHeight ||
+			a[i].ObjectDescent != b[i].ObjectDescent {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *ReplacementText) displayIndex(sourceOffset int) int {
+	if len(t.SourceOffsets) == 0 {
+		return 0
+	}
+	index := sort.SearchInts(t.SourceOffsets, sourceOffset)
+	return min(index, len(t.SourceOffsets)-1)
+}
+
+func (t *ReplacementText) sourceOffset(index int) int {
+	index = max(0, min(index, len(t.SourceOffsets)-1))
+	return t.SourceOffsets[index]
+}
+
+func (ed *editor) editableCaret(l *lineLayout, line, off int) (ui.Rect, bool) {
+	v := &ed.view
+	if !v.editableRepls {
+		return ui.Rect{}, false
+	}
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End >= off })
+	for _, r := range v.repls[i:] {
+		if r.Start > off {
+			break
+		}
+		editable := r.Editable
+		if editable == nil || r.Start < l.start {
+			continue
+		}
+		d := l.toDisp(r.Start-l.start, false)
+		ri := l.rowOf(d, false)
+		index := utf8.RuneCountInString(l.text[r.Start-l.start : off-l.start])
+		if len(editable.SourceOffsets) > 0 {
+			index = editable.displayIndex(off - r.Start)
+		}
+		x, y, h := editable.Layout.CaretAt(text.CaretPosition{Index: index})
+		height := ed.caretHeight(h, l.ascent, l.descent)
+		return ui.Rect{
+			X: v.xOf(l, &l.rows[ri], d) + editable.InsetX + x,
+			Y: float32(ed.rowTop(line)) + float32(ri)*l.rowHeight + editable.InsetY + y + (h-height)/2,
+			W: 2, H: height,
+		}, true
+	}
+	return ui.Rect{}, false
+}
+
+func (ed *editor) editableOffset(l *lineLayout, line int, x float32, y float64) (int, bool) {
+	v := &ed.view
+	if !v.editableRepls {
+		return 0, false
+	}
+	for _, r := range v.replsIn(l.start, l.start+len(l.text)) {
+		if r.Editable == nil || r.Start < l.start || r.End > l.start+len(l.text) {
+			continue
+		}
+		d := l.toDisp(r.Start-l.start, false)
+		ri := l.rowOf(d, false)
+		left := v.xOf(l, &l.rows[ri], d)
+		top := ed.rowTop(line) + float64(ri)*float64(l.rowHeight)
+		if x < left || x >= left+r.Width || y < top || y >= top+float64(l.rowHeight) {
+			continue
+		}
+		textBox := r.Editable
+		pos := textBox.Layout.PositionAt(x-left-textBox.InsetX, float32(y-top)-textBox.InsetY)
+		if len(textBox.SourceOffsets) > 0 {
+			return r.Start + textBox.sourceOffset(pos.Index), true
+		}
+		for i := range l.text[r.Start-l.start : r.End-l.start] {
+			if pos.Index == 0 {
+				return r.Start + i, true
+			}
+			pos.Index--
+		}
+		return r.End, true
+	}
+	return 0, false
+}
+
+func (ed *editor) paintEditableReplacements(p *ui.Painter, l *lineLayout, ri int, ox, y float32, selection style.Color) {
+	v := &ed.view
+	if !v.editableRepls {
+		return
+	}
+	for _, r := range v.replsIn(l.start, l.start+len(l.text)) {
+		editable := r.Editable
+		if editable == nil || r.Start < l.start || r.End > l.start+len(l.text) {
+			continue
+		}
+		d := l.toDisp(r.Start-l.start, false)
+		if l.rowOf(d, false) != ri {
+			continue
+		}
+		left := ox + v.xOf(l, &l.rows[ri], d)
+		x, top := left+editable.InsetX, y+editable.InsetY
+		source := l.text[r.Start-l.start : r.End-l.start]
+		p.Clip(ui.Rect{X: left, Y: y, W: r.Width, H: l.rowHeight}, 0, func() {
+			for _, s := range ed.sels {
+				a, b := max(r.Start, s.start()), min(r.End, s.end())
+				if a < b {
+					from, to := utf8.RuneCountInString(source[:a-r.Start]), utf8.RuneCountInString(source[:b-r.Start])
+					if len(editable.SourceOffsets) > 0 {
+						from, to = editable.displayIndex(a-r.Start), editable.displayIndex(b-r.Start)
+					}
+					for _, rc := range editable.Layout.Selection(from, to) {
+						p.Fill(ui.Rect{X: x + rc.X, Y: top + rc.Y, W: rc.W, H: rc.H}, selection, 2)
+					}
+				}
+			}
+			if len(editable.Spans) > 0 {
+				p.TextSpans(editable.Layout, editable.Spans, x, top, editable.Color)
+			} else {
+				p.Text(editable.Layout, x, top, editable.Color)
+			}
+			for _, m := range ed.marked {
+				a, b := max(r.Start, m.Start), min(r.End, m.End)
+				if a < b {
+					from, to := utf8.RuneCountInString(source[:a-r.Start]), utf8.RuneCountInString(source[:b-r.Start])
+					if len(editable.SourceOffsets) > 0 {
+						from, to = editable.displayIndex(a-r.Start), editable.displayIndex(b-r.Start)
+					}
+					for _, rc := range editable.Layout.Selection(from, to) {
+						p.Fill(ui.Rect{X: x + rc.X, Y: top + rc.Y + rc.H - 1, W: rc.W, H: 1}, editable.Color, 0)
+					}
+				}
+			}
+		})
+	}
+}

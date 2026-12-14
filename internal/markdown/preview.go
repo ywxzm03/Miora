@@ -14,6 +14,11 @@ type byteReplacement struct {
 	text  string
 }
 
+type SourceRange struct {
+	Start int
+	End   int
+}
+
 // NormalizePreviewMarkdown 预处理预览源码，严格保持行数以确保源码行映射不变。
 // 处理 details/table 内空行、隐藏 HTML 注释，并修正包裹行内代码的 ** 配对。
 func NormalizePreviewMarkdown(src string) string {
@@ -33,7 +38,23 @@ func NormalizePreviewMarkdown(src string) string {
 func rewriteNonFlankingBoldCode(src string) string {
 	d := parser.New(PreviewExtensions)
 	d.Set(src)
+	return applyReplacements(src, nonFlankingBoldCodeRewrites(src, d))
+}
 
+// PreviewBoldCodeMarkers returns the ** delimiters the preview parser repairs.
+func PreviewBoldCodeMarkers(src string, d *parser.Document) []SourceRange {
+	if !strings.Contains(src, "**") || !strings.Contains(src, "`") {
+		return nil
+	}
+	rewrites := nonFlankingBoldCodeRewrites(src, d)
+	out := make([]SourceRange, 0, len(rewrites))
+	for _, rewrite := range rewrites {
+		out = append(out, SourceRange{Start: rewrite.start, End: rewrite.end})
+	}
+	return out
+}
+
+func nonFlankingBoldCodeRewrites(src string, d *parser.Document) []byteReplacement {
 	var reps []byteReplacement
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)
@@ -45,7 +66,7 @@ func rewriteNonFlankingBoldCode(src string) string {
 			reps = appendBoldCodeRewrites(reps, src, b.Start, b.End)
 		}
 	}
-	return applyReplacements(src, reps)
+	return reps
 }
 
 func stripPreviewHTMLComments(src string) string {

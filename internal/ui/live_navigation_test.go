@@ -1,0 +1,344 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/mdxeditor"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestLiveReaderTripleClickSelectsToLineEnd(t *testing.T) {
+	const source = "# 表格菜单验收\n\n正文\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	snap := st.Buffer.Snapshot()
+	at := strings.Index(source, "菜单")
+	r, ok := st.Rect(at)
+	if !ok {
+		t.Fatal("heading is not laid out")
+	}
+	field, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatal("editor is missing")
+	}
+	tt.ClickCount(ui.Point{X: field.Bounds.X + r.X + 2, Y: field.Bounds.Y + r.Y + r.H/2}, 3)
+	if got, want := st.Selection(), (editor.Selection{Anchor: snap.LineStart(0), Head: snap.LineEnd(0)}); got != want {
+		t.Errorf("triple click selection = %+v, want %+v", got, want)
+	}
+}
+
+func TestLiveReaderTripleClickDragSelectsToParagraphEnd(t *testing.T) {
+	const source = "# 标题\n\n第一段一\n第一段二\n\n后文\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	snap := st.Buffer.Snapshot()
+	field, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatal("editor is missing")
+	}
+	point := func(at int) ui.Point {
+		r, ok := st.Rect(at)
+		if !ok {
+			t.Fatalf("offset %d is not laid out", at)
+		}
+		return ui.Point{X: field.Bounds.X + r.X + 2, Y: field.Bounds.Y + r.Y + r.H/2}
+	}
+	from := point(strings.Index(source, "标题") + 1)
+	to := point(strings.Index(source, "一段二") + 1)
+	tt.PressButton(from, 0, 3)
+	tt.MoveTo(to)
+	tt.ReleaseButton(to, 0)
+	if got, want := st.Selection(), (editor.Selection{Anchor: snap.LineStart(0), Head: snap.LineEnd(3)}); got != want {
+		t.Errorf("triple-click drag selection = %+v, want %+v", got, want)
+	}
+}
+
+func TestLiveReaderTableCaretUsesCells(t *testing.T) {
+	const source = "Before\n\n| HeaderA | HeaderB |\n| :--- | ---: |\n| AlphaCC | BravoDD |\n| AlphaEE | DeltaFF |\n| | EmptyLeft |\n| EmptyRight | |\n\nAfter\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	offset := func(word string, column int) int { return strings.Index(source, word) + column }
+	for _, move := range []struct {
+		name string
+		from int
+		key  ui.Key
+		mods ui.Modifiers
+		want int
+	}{
+		{"down in left column", offset("AlphaCC", 3), ui.KeyDown, 0, offset("AlphaEE", 3)},
+		{"up in right column", offset("BravoDD", 4), ui.KeyUp, 0, offset("HeaderB", 4)},
+		{"left column down to empty", offset("AlphaEE", 3), ui.KeyDown, 0, offset("| | EmptyLeft", 1)},
+		{"right across row", offset("BravoDD", 7), ui.KeyRight, 0, offset("AlphaEE", 0)},
+		{"left across row", offset("AlphaEE", 0), ui.KeyLeft, 0, offset("BravoDD", 7)},
+		{"right out of table", offset("| EmptyRight | |", 14), ui.KeyRight, 0, offset("After", 0)},
+		{"line start", offset("BravoDD", 3), ui.KeyHome, 0, offset("BravoDD", 0)},
+		{"line end", offset("AlphaCC", 3), ui.KeyEnd, 0, offset("AlphaCC", 7)},
+		{"tab", offset("AlphaCC", 2), ui.KeyTab, 0, offset("BravoDD", 0)},
+		{"backtab", offset("BravoDD", 2), ui.KeyTab, ui.Shift, offset("AlphaCC", 0)},
+	} {
+		t.Run(move.name, func(t *testing.T) {
+			st.Select(move.from, move.from)
+			tt.Frame()
+			tt.Key(move.mods, move.key)
+			if got := st.Cursor(); got != move.want {
+				t.Errorf("caret = %d, want %d", got, move.want)
+			}
+		})
+	}
+	if got := st.Buffer.String(); got != source {
+		t.Errorf("navigation changed source: %q", got)
+	}
+}
+
+func TestLiveReaderTableCaretKeepsHorizontalGoal(t *testing.T) {
+	const source = "| Header | Other |\n| --- | --- |\n| abcdef | right |\n| x | short |\n| abcdxy | long |\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	at := strings.Index(source, "abcdef") + 4
+	st.Select(at, at)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	if got, want := st.Cursor(), strings.Index(source, "| x ")+3; got != want {
+		t.Errorf("caret in short cell = %d, want %d", got, want)
+	}
+	tt.Key(0, ui.KeyDown)
+	if got, want := st.Cursor(), strings.Index(source, "abcdxy")+4; got != want {
+		t.Errorf("caret after short cell = %d, want %d", got, want)
+	}
+}
+
+func TestLiveReaderTableCaretClampsToCells(t *testing.T) {
+	const source = "| 1 | 1 |\n| --- | --- |\n|  |  |\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	for _, move := range []struct{ at, want int }{
+		{0, 2},
+		{1, 2},
+		{4, 3},
+		{5, 6},
+		{8, 7},
+		{9, 7},
+		{30, 29},
+		{31, 29},
+	} {
+		st.Select(move.at, move.at)
+		tt.Frame()
+		if got := st.Cursor(); got != move.want {
+			t.Errorf("caret at %d = %d, want %d", move.at, got, move.want)
+		}
+	}
+	st.Select(9, 9)
+	tt.Frame()
+	tt.Type("x")
+	if got, want := st.Buffer.String(), "| 1 | 1x |\n| --- | --- |\n|  |  |\n"; got != want {
+		t.Errorf("typing at the row end = %q, want %q", got, want)
+	}
+}
+
+func TestLiveReaderTableEditsPreserveDelimiters(t *testing.T) {
+	const source = "| Left | Right |\n| --- | --- |\n| Alpha | Bravo |\n| | Empty |\n"
+	alpha, bravo := strings.Index(source, "Alpha"), strings.Index(source, "Bravo")
+	empty := strings.Index(source, "| |") + 1
+	for _, edit := range []struct {
+		name         string
+		anchor, head int
+		key          ui.Key
+		mods         ui.Modifiers
+		paste        string
+		want         string
+	}{
+		{"backspace at cell start", alpha, alpha, ui.KeyBackspace, 0, "", source},
+		{"backspace in empty cell", empty, empty, ui.KeyBackspace, 0, "", source},
+		{"delete at cell end", alpha + 5, alpha + 5, ui.KeyDelete, 0, "", source},
+		{"delete only the separator", alpha + 5, bravo, ui.KeyBackspace, 0, "", source},
+		{"delete a cross-cell selection", alpha + 2, bravo + 2, ui.KeyBackspace, 0, "", strings.Replace(source, "Alpha | Bravo", "Al | avo", 1)},
+		{"enter in cell", alpha + 2, alpha + 2, ui.KeyEnter, 0, "", source},
+		{"shift enter adds cell line break", alpha + 2, alpha + 2, ui.KeyEnter, ui.Shift, "", strings.Replace(source, "Alpha", "Al<br>pha", 1)},
+		{"multiline paste stays in the cell", alpha + 2, alpha + 2, ui.KeyV, ui.Cmd, "一\n二|三", strings.Replace(source, "Alpha", "Al一<br>二\\|三pha", 1)},
+		{"cut preserves the separator", alpha + 2, bravo + 2, ui.KeyX, ui.Cmd, "", strings.Replace(source, "Alpha | Bravo", "Al | avo", 1)},
+	} {
+		t.Run(edit.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			st.Select(edit.anchor, edit.head)
+			tt.Frame()
+			if edit.paste != "" {
+				tt.SetClipboard(edit.paste)
+			}
+			tt.Key(edit.mods, edit.key)
+			if got := st.Buffer.String(); got != edit.want {
+				t.Fatalf("source = %q, want %q", got, edit.want)
+			}
+			if edit.want != source {
+				tt.Key(ui.Cmd, ui.KeyZ)
+				if got := st.Buffer.String(); got != source {
+					t.Errorf("undo restored %q, want %q", got, source)
+				}
+			}
+		})
+	}
+}
+
+func TestLiveReaderDeleteKeepsProseOutsideTable(t *testing.T) {
+	const table = "| 左栏 | 右栏 |\n| :--- | ---: |\n| **甲** | 乙 |\n| 丙 | 丁\\|戊 |\n"
+	const prose = "表格后正文\n"
+	for _, test := range []struct {
+		name      string
+		gap       string
+		selection func(blank, body int) (int, int)
+		key       ui.Key
+		mods      ui.Modifiers
+		want      string
+	}{
+		{"backspace at start of prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, 0, table + "\n" + prose},
+		{"backspace on separator", "\n", func(blank, _ int) (int, int) { return blank, blank }, ui.KeyBackspace, 0, table + "\n" + prose},
+		{"forward delete on separator", "\n", func(blank, _ int) (int, int) { return blank, blank }, ui.KeyDelete, 0, table + "\n" + prose},
+		{"delete word at start of prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, ui.Alt, table + "\n" + prose},
+		{"delete selected separator", "\n", func(blank, body int) (int, int) { return blank, body }, ui.KeyDelete, 0, table + "\n" + prose},
+		{"delete selection through part of prose", "\n", func(blank, body int) (int, int) { return blank, body + len("表格") }, ui.KeyDelete, 0, table + "\n后正文\n"},
+		{"remove an extra blank line", "\n\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, 0, table + "\n" + prose},
+		{"delete a character in prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyDelete, 0, table + "\n格后正文\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := table + test.gap + prose
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			anchor, head := test.selection(len(table), len(table)+len(test.gap))
+			st.Select(anchor, head)
+			tt.Frame()
+			tt.Key(test.mods, test.key)
+			if got := st.Buffer.String(); got != test.want {
+				t.Fatalf("source = %q, want %q", got, test.want)
+			}
+			if got := len(liveTableCells(tt)); got != 6 {
+				t.Errorf("visible table cells = %d, want 6", got)
+			}
+		})
+	}
+}
+
+func TestLiveReaderDeleteKeepsProseOutsideHeaderOnlyTable(t *testing.T) {
+	const source = "| Left | Right |\n| --- | --- |\n\nAfter\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	at := strings.Index(source, "After")
+	st.Select(at, at)
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	if got := st.Buffer.String(); got != source {
+		t.Fatalf("source = %q, want %q", got, source)
+	}
+}
+
+func TestLiveReaderCodeCaretUsesBody(t *testing.T) {
+	const source = "Before\n\n> Quote\n\n```go\nalpha\nbravo\n```\n\nAfter\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	before, first, last := strings.Index(source, "Quote"), strings.Index(source, "alpha"), strings.Index(source, "bravo")
+	st.Select(before, before)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	if got := st.Cursor(); got != first {
+		t.Errorf("down from quote landed at %d, want the first code line %d", got, first)
+	}
+	st.Select(first, first)
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	if got := st.Buffer.String(); got != source {
+		t.Fatalf("backspace deleted the opening fence: %q", got)
+	}
+	end := last + len("bravo")
+	st.Select(end, end)
+	tt.Frame()
+	tt.Key(0, ui.KeyDelete)
+	if got := st.Buffer.String(); got != source {
+		t.Fatalf("delete removed the closing fence: %q", got)
+	}
+	tt.Key(0, ui.KeyDown)
+	if got, want := st.Cursor(), strings.Index(source, "After"); got != want {
+		t.Errorf("down from last code line landed at %d, want prose %d", got, want)
+	}
+}
+
+func TestLiveReaderCodeClickEditsClickedRow(t *testing.T) {
+	const source = "Before\n\n```go\nalpha\nbravo\n```\n\nAfter\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	field, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatal("editor is missing")
+	}
+	_, ok = tt.Find("拖动代码块")
+	if !ok {
+		t.Fatal("code block is missing")
+	}
+	last := strings.Index(source, "bravo") + 2
+	r, ok := st.Rect(last)
+	if !ok {
+		t.Fatal("code caret has no layout")
+	}
+	st.Select(2, 2)
+	tt.Frame()
+	point := ui.Point{X: field.Bounds.X + r.X, Y: field.Bounds.Y + r.Y + r.H/2}
+	tt.ClickAt(point)
+	tt.Type("验")
+	if got, want := st.Buffer.String(), strings.Replace(source, "bravo", "br验avo", 1); got != want {
+		t.Errorf("typing after clicking the second code line = %q, want %q", got, want)
+	}
+}
+
+func TestLiveReaderCrossHeadingEditsTitleText(t *testing.T) {
+	const source = "## LevelTwo\n\n### LevelThree\n\nBody\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	start := strings.Index(source, "LevelTwo") + 4
+	st.Select(start, start)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Type("New ")
+	if got, want := st.Buffer.String(), strings.Replace(source, "### LevelThree", "### New LevelThree", 1); got != want {
+		t.Errorf("typing after vertical navigation = %q, want %q", got, want)
+	}
+}
+
+func TestLiveReaderWrappedTableCellKeepsCaretInsideGrid(t *testing.T) {
+	const head = "| 左 | 右 |\n| --- | --- |\n| 上一行 | 上 |\n| "
+	long := strings.Repeat("用来检查中文折行", 15)
+	source := head + long + " | 旁边 |\n\n后文\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	end := len(head + long)
+	st.Select(end, end)
+	tt.Frame()
+	first, firstOK := st.Rect(len(head))
+	last, lastOK := st.Rect(end)
+	right, rightOK := st.Rect(strings.Index(source, "旁边"))
+	if !firstOK || !lastOK || !rightOK || last.Y <= first.Y || last.X >= right.X {
+		t.Fatalf("wrapped caret: first %v, last %v, adjacent cell %v", first, last, right)
+	}
+	tt.Key(0, ui.KeyUp)
+	if at := st.Cursor(); at < len(head) || at >= end {
+		t.Fatalf("up from a wrapped visual row left its cell at byte %d", at)
+	}
+	if got := st.Buffer.String(); got != source {
+		t.Errorf("moving changed the source: %q", got)
+	}
+}
+
+func TestLiveReaderTableCompositionPreservesDelimiters(t *testing.T) {
+	const source = "| Left | Right |\n| --- | --- |\n| Alpha | Bravo |\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	st.Select(strings.Index(source, "Alpha")+2, strings.Index(source, "Bravo")+2)
+	tt.Frame()
+	tt.Compose("ni", 2)
+	tt.Type("你")
+	if got, want := st.Buffer.String(), strings.Replace(source, "Alpha", "Al你", 1); got != want {
+		t.Errorf("composition across cells = %q, want %q", got, want)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if got := st.Buffer.String(); got != source {
+		t.Errorf("undoing composition = %q, want %q", got, source)
+	}
+}

@@ -11,14 +11,14 @@ func (ed *editor) run(cmd Command) bool {
 	extra := ed.wordChars()
 	switch cmd {
 	case MoveLeft, SelectLeft:
-		return ed.move(cmd == SelectLeft, func(s sel) int {
+		return ed.moveCaret(cmd == SelectLeft, true, func(s sel) int {
 			if s.empty() || cmd == SelectLeft {
 				return graphemeLeft(*r, s.head)
 			}
 			return s.start()
 		})
 	case MoveRight, SelectRight:
-		return ed.move(cmd == SelectRight, func(s sel) int {
+		return ed.moveCaret(cmd == SelectRight, true, func(s sel) int {
 			if s.empty() || cmd == SelectRight {
 				return graphemeRight(*r, s.head)
 			}
@@ -48,6 +48,7 @@ func (ed *editor) run(cmd Command) bool {
 			rows = page
 		}
 		extend := cmd == SelectUp || cmd == SelectDown || cmd == SelectPageUp || cmd == SelectPageDown
+		navigate := cmd == MoveUp || cmd == MoveDown || cmd == SelectUp || cmd == SelectDown
 		sels := slices.Clone(ed.sels)
 		for i := range sels {
 			s := &sels[i]
@@ -59,7 +60,7 @@ func (ed *editor) run(cmd Command) bool {
 					from = s.end()
 				}
 			}
-			to, goal := ed.verticalMove(from, s.goal, rows)
+			to, goal := ed.verticalMove(from, s.goal, rows, navigate)
 			if extend {
 				s.head = to
 			} else {
@@ -402,10 +403,14 @@ func (ed *editor) run(cmd Command) bool {
 // move moves each caret to where fn takes it, extending the selections
 // when extend is set.
 func (ed *editor) move(extend bool, fn func(sel) int) bool {
+	return ed.moveCaret(extend, false, fn)
+}
+
+func (ed *editor) moveCaret(extend, skipSeparators bool, fn func(sel) int) bool {
 	sels := slices.Clone(ed.sels)
 	for i := range sels {
 		s := &sels[i]
-		to := ed.stepTo(*s, fn)
+		to := ed.stepTo(*s, fn, skipSeparators && (extend || s.empty()))
 		if extend {
 			s.head = to
 		} else {

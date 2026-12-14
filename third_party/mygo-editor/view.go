@@ -31,6 +31,7 @@ type view struct {
 	font       Font
 	style      text.Style
 	lineHeight float32
+	lineInset  float32
 	ascent     float32
 	descent    float32
 	charWidth  float32 // the advance of "0", for columns
@@ -68,6 +69,7 @@ type view struct {
 	replHidden              []lineSpan
 	replHiddenOK            bool
 	contents                int
+	editableRepls           bool
 	// replVersion changes only when replacement layout or source changes.
 	replVersion uint64
 	// blocks are the app's elements between lines, sorted by where they
@@ -881,7 +883,7 @@ func (v *view) facesOf(l *lineLayout, dst []faceRun) []faceRun {
 		case n == 0:
 		case sg.kind == segInlay && styled:
 			dst = setRun(dst, sg.disp, sg.disp+n, faceRun{})
-		case sg.kind == segReplace && l.reps[sg.rep].Content != nil:
+		case sg.kind == segReplace && l.reps[sg.rep].object():
 			dst = setRun(dst, sg.disp, sg.disp+n, faceRun{obj: v.objectWidth(&l.reps[sg.rep])})
 			objects = true
 		case sg.kind == segReplace && styled:
@@ -1243,9 +1245,9 @@ func (v *view) layoutRows(l *lineLayout) {
 		if i < len(breaks) {
 			to = breaks[i]
 		}
-		row := rowLayout{from: from, to: to}
+		row := rowLayout{from: from, to: to, indent: v.lineInset}
 		if i > 0 {
-			row.indent = indent
+			row.indent += indent
 		}
 		// The rows of a wrapped line are shaped as they show, not all
 		// of a long line's at once, but those wrapBreaks shaped to fit.
@@ -1309,7 +1311,7 @@ func (v *view) piece(l *lineLayout, p *rowPiece) *text.Layout {
 		// their advances, which placed the pieces, add up to, as Core Text
 		// does between Han and Latin letters: an unwrapped line is as wide
 		// as its last piece ends, where a caret at its end shows.
-		if w := p.x + p.l.Width; !v.wrap && p.to == len(l.disp) && w > l.width {
+		if w := v.lineInset + p.x + p.l.Width; !v.wrap && p.to == len(l.disp) && w > l.width {
 			l.width = w
 			v.measured.set(l.n, w)
 		}
@@ -1701,6 +1703,9 @@ type runColors struct {
 // inlays muted, and the text replacements show in their Color, else that
 // of the token they replace.
 func (v *view) colorsOf(l *lineLayout, out *runColors) {
+	if l.owner != nil {
+		v = l.owner
+	}
 	out.ends, out.colors = out.ends[:0], out.colors[:0]
 	for _, t := range l.toks {
 		out.ends = append(out.ends, l.toDisp(t.End, false))
@@ -1711,7 +1716,7 @@ func (v *view) colorsOf(l *lineLayout, out *runColors) {
 		case segInlay:
 			out.overlay(sg.disp, sg.disp+segLen(l, i), v.theme.LineNumber)
 		case segReplace:
-			if n := segLen(l, i); n > 0 && l.reps[sg.rep].Content == nil {
+			if n := segLen(l, i); n > 0 && !l.reps[sg.rep].object() {
 				c := l.reps[sg.rep].Color
 				if c.A == 0 {
 					c = v.theme.TokenColor(kindAt(l.toks, sg.from))
@@ -1771,6 +1776,9 @@ func (cc *runColors) at(d int, def style.Color) style.Color {
 // paintRow paints the glyphs of row r of l, its start at x and its top at
 // y, colored by cc, or by override when given.
 func (v *view) paintRow(p *ui.Painter, l *lineLayout, r *rowLayout, x, y, minX, maxX float32, cc *runColors, override func(d int, c style.Color) style.Color) {
+	if l.owner != nil {
+		v = l.owner
+	}
 	// A styled line's rows have its style's metrics; rows made to paint
 	// alone, as the gutter's numbers, the view's.
 	rowHeight, ascent, descent := l.rowHeight, l.ascent, l.descent

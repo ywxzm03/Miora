@@ -204,7 +204,7 @@ func (ed *editor) pointerDown(ev InputEvent) bool {
 		// The secondary button keeps a selection under it for the menu.
 		if ev.Button == 1 {
 			cx, cy := ed.toContent(ev.X, ev.Y)
-			off := ed.offsetAt(cx, cy)
+			off := ed.caretOffsetAt(cx, cy)
 			for _, s := range ed.sels {
 				if off >= s.start() && off <= s.end() {
 					return false
@@ -234,7 +234,7 @@ func (ed *editor) pointerDown(ev InputEvent) bool {
 		ed.toggleFoldLine(line)
 		return true
 	}
-	off := ed.offsetAt(cx, cy)
+	off := ed.caretOffsetAt(cx, cy)
 	mods := ev.Mods
 	ed.endGroup()
 	ed.wholeWord = false
@@ -283,10 +283,7 @@ func (ed *editor) pointerDown(ev InputEvent) bool {
 		r := &ed.view.text
 		line := r.LineOf(off)
 		ed.gesture.origin.anchor = r.LineStart(line)
-		ed.gesture.origin.head = min(r.Len(), r.LineStart(line+1))
-		if line+1 >= r.LineCount() {
-			ed.gesture.origin.head = r.Len()
-		}
+		ed.gesture.origin.head = r.LineEnd(line)
 	}
 	ed.extendGesture(off)
 	return true
@@ -341,6 +338,13 @@ func (ed *editor) linkAt(mods ui.Modifiers) [2]int {
 	if off < 0 {
 		return [2]int{}
 	}
+	if ed.o.linkRange != nil {
+		a, z, ok := ed.o.linkRange(off)
+		if !ok || z <= a {
+			return [2]int{}
+		}
+		return [2]int{a, z}
+	}
 	extra := ed.wordChars()
 	a, z := wordAt(ed.view.text, off, extra)
 	if z <= a || classOf(firstRune(ed.view.text.Slice(a, z)), extra) != classWord {
@@ -370,10 +374,7 @@ func (ed *editor) extendGesture(off int) {
 		if off < o.start() {
 			s.anchor, s.head = o.end(), r.LineStart(line)
 		} else {
-			end := min(r.Len(), r.LineStart(line+1))
-			if line+1 >= r.LineCount() {
-				end = r.Len()
-			}
+			end := r.LineEnd(line)
 			s.anchor, s.head = o.start(), max(end, o.end())
 		}
 	}
@@ -391,14 +392,14 @@ func (ed *editor) columnSelect(x float32, y float64) {
 	v := &ed.view
 	g := &ed.gesture
 	x0, y0 := g.colStart.X, float64(g.colStart.Y)
-	l0, l1 := v.heights.lineAt(y0), v.heights.lineAt(y)
+	l0, l1 := ed.caretLineAt(y0), ed.caretLineAt(y)
 	step := 1
 	if l1 < l0 {
 		step = -1
 	}
 	var sels []sel
 	for line := l0; ; line += step {
-		if !v.heights.isHidden(line) {
+		if !v.heights.isHidden(line) && !v.lineNavigation(line, true).Skip {
 			l := v.line(line)
 			r := &l.rows[0]
 			a := l.start + l.fromDisp(v.dispAt(l, r, x0))
@@ -786,6 +787,7 @@ func (ed *editor) replaceText(r *ui.TextInputRange, s string) {
 		return
 	}
 	ts := ed.targets(r)
+	ed.limitComposition(ts)
 	ed.markedActive, ed.marked = false, nil
 	s = lf(s)
 	ed.replaceRanges(ts, s, editCompose, -1, -1)
@@ -807,6 +809,7 @@ func (ed *editor) setMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 		return
 	}
 	ts := ed.targets(r)
+	ed.limitComposition(ts)
 	// Selected counts UTF-16 units of s.
 	sa, sz := utf16ByteOffset(s, selected.Start), utf16ByteOffset(s, selected.End)
 	ed.replaceRanges(ts, s, editCompose, sa, sz)
@@ -824,6 +827,15 @@ func (ed *editor) setMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	default:
 		for _, sel := range ed.sels {
 			ed.marked = append(ed.marked, ui.TextInputRange{Start: sel.start() - sa, End: sel.start() - sa + len(s)})
+		}
+	}
+}
+
+func (ed *editor) limitComposition(ranges []ui.TextInputRange) {
+	if restrict := ed.o.compositionRange; !ed.markedActive && restrict != nil {
+		for i := range ranges {
+			r := &ranges[i]
+			r.Start, r.End = restrict(r.Start, r.End)
 		}
 	}
 }
@@ -927,7 +939,7 @@ func (ed *editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRang
 func (ed *editor) IndexForPoint(p ui.Point) (int, bool) {
 	ed.sync()
 	cx, cy := ed.toContent(p.X, p.Y)
-	off := ed.offsetAt(cx, cy)
+	off := ed.caretOffsetAt(cx, cy)
 	return ed.view.text.UTF16(off), true
 }
 
@@ -990,7 +1002,7 @@ func (ed *editor) dragTo(cx float32, cy float64) {
 	case ed.gesture.mode == 3:
 		ed.columnSelect(cx, cy)
 	default:
-		ed.extendGesture(ed.offsetAt(cx, cy))
+		ed.extendGesture(ed.caretOffsetAt(cx, cy))
 	}
 }
 

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/mdxeditor"
+	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/fileio"
 	"mdx/internal/markdown"
@@ -19,12 +19,13 @@ const (
 	SidebarOutline
 )
 
-// ViewMode 表示右侧阅读区的编辑/预览状态（默认编辑模式）。
+// ViewMode 表示右侧阅读区的显示模式
 type ViewMode uint8
 
 const (
 	ModeEdit ViewMode = iota
 	ModePreview
+	ModeLive
 )
 
 // ConflictKind 表示已打开标签对应磁盘文件的外部异常状态。

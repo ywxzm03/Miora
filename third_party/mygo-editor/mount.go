@@ -92,8 +92,17 @@ func (ed *editor) mount(c *ui.Context, st *State, buf *Buffer, opts func() optio
 		}
 		root.AccessChildren(ed.accessLinesFn)
 	}
+	handledMenu := false
 	root.OnKey(ed.onKey).OnPointer(ed.onPointer).OnScroll(func(ev ui.ScrollEvent) bool { return ed.onScroll(ev.Distance()) }).
-		OnHover(ed.onHover).OnFocus(ed.onFocus).ContextMenu(ed.menu).Draw(ed.paintBackground)
+		OnHover(ed.onHover).OnFocus(ed.onFocus).OnMenuPress(func(at ui.Point) {
+		handledMenu = st != nil && st.OnContextMenu != nil && st.OnContextMenu(at)
+	}).ContextMenu(func(m *ui.Menu) {
+		if handledMenu {
+			handledMenu = false
+			return
+		}
+		ed.menu(m)
+	}).Draw(ed.paintBackground)
 	ed.root = root
 	root.Children(func() {
 		// The lines and the app's elements, under the carets and the
@@ -103,7 +112,7 @@ func (ed *editor) mount(c *ui.Context, st *State, buf *Buffer, opts func() optio
 			ed.lines = ui.Box().Placer(placedByEditor{})
 			ed.elemBox = ui.Box().Placer(placedByEditor{})
 		})
-		ed.overlay = ui.Box().Draw(ed.paintOverlay)
+		ed.overlay = ui.Box().PassThrough(true).Draw(ed.paintOverlay)
 		ed.mountParts(c)
 	})
 	ed.mountCursorMotion()
@@ -185,6 +194,13 @@ func (ed *editor) update() {
 		// where the user left it.
 		ed.root.Focus(ui.FocusOptions{PreventScroll: true})
 	}
+	for i := range ed.sels {
+		sel := &ed.sels[i]
+		if sel.empty() {
+			sel.head = ed.view.afterCaretReplacement(sel.head)
+			sel.anchor = sel.head
+		}
+	}
 	ed.root.Relayout()
 	ed.updateParts()
 	ed.notifyChanges()
@@ -214,6 +230,11 @@ func (ed *editor) notifyChanges() {
 		return
 	}
 	h := ed.view.buf.Version()
+	if ed.focused {
+		h = h*31 + 1
+	} else {
+		h *= 31
+	}
 	for _, s := range ed.sels {
 		h = h*31 + uint64(s.anchor)
 		h = h*31 + uint64(s.head)
@@ -595,6 +616,7 @@ func (ed *editor) optionsKey() uint64 {
 	h.bool(o.folding)
 	h.bool(o.activeLine)
 	h.int(int(o.cursorShape))
+	h.bool(o.cursorTextHeight)
 	h.str(o.placeholder)
 	h.int(len(o.gutterMarks))
 	for _, m := range o.gutterMarks {
@@ -694,6 +716,9 @@ func (ed *editor) rowKey(line int, g lineGeometry) uint64 {
 	h.bool(ed.focused)
 	h.int(int(ed.o.whitespace))
 	l := v.line(line)
+	if l.owner != v {
+		h.color(l.owner.theme.Text)
+	}
 	h.str(l.disp)
 	h.int(len(l.rows))
 	for _, r := range l.rows {
@@ -706,6 +731,12 @@ func (ed *editor) rowKey(line int, g lineGeometry) uint64 {
 		h.int(int(t.Kind))
 	}
 	h.f32(l.rowHeight)
+	if s := v.lineStyle(line); s != nil && s.Background.A > 0 {
+		h.color(s.Background)
+		h.f32(s.BackgroundInset)
+		h.f32(ed.textWidth())
+	}
+	h.int(int(v.replVersion))
 	// Offsets relative to the line's start, which an edit above moves.
 	a, z := l.start, l.start+len(l.text)
 	// The gutter: the number, the caret's line, marks, folds, changes.

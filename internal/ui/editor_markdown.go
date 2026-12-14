@@ -5,11 +5,13 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/syntax"
 
 	mdxmd "mdx/internal/markdown"
@@ -41,6 +43,14 @@ type markdownURLController struct {
 	hovered     editorURLHover
 	lastPointer ui.Point
 	pointerIn   bool
+
+	linkVersion uint64
+	linkReady   bool
+	linkSpans   []markdownLinkSpan
+}
+
+type markdownLinkSpan struct {
+	start, end int
 }
 
 func isMarkdownEditor(ed *editor.State) bool {
@@ -169,6 +179,67 @@ func (c *markdownURLController) setHovered(next editorURLHover) {
 	}
 }
 
+// linkRange returns the visible label range of the Markdown link at offset.
+func (c *markdownURLController) linkRange(off int) (int, int, bool) {
+	if c.ed == nil || c.ed.Buffer == nil {
+		return 0, 0, false
+	}
+	snap := c.ed.Buffer.Snapshot()
+	line := snap.LineOf(off)
+	lineText := snap.Line(line)
+	col := off - snap.LineStart(line)
+	for _, u := range mdxmd.FindMarkdownLineURLs(lineText) {
+		if col >= u.Start && col < u.End {
+			return 0, 0, false
+		}
+	}
+	if !c.linkReady || c.linkVersion != snap.Version() {
+		c.linkReady = true
+		c.linkVersion = snap.Version()
+		c.linkSpans = c.linkSpans[:0]
+		doc := parser.New(mdxmd.PreviewExtensions)
+		doc.Set(snap.String())
+		for i := 1; i < doc.Len(); i++ {
+			c.collectLinkSpans(doc.Inlines(i))
+		}
+	}
+	for _, span := range c.linkSpans {
+		if span.start <= off && off <= span.end {
+			return span.start, span.end, true
+		}
+	}
+	return 0, 0, false
+}
+
+func (c *markdownURLController) collectLinkSpans(in []parser.Inline) {
+	for i := 0; i < len(in); i++ {
+		n := in[i]
+		if n.Kind != parser.Link || n.Dest == "" || n.Pending || n.Auto {
+			continue
+		}
+		start, end := -1, -1
+		for k := i + 1; k < n.Next; {
+			child := in[k]
+			if child.Kind == parser.Image {
+				k = max(child.Next, k+1)
+				continue
+			}
+			if child.Kind != parser.SoftBreak && child.Kind != parser.LineBreak && child.Start < child.End {
+				if start < 0 || child.Start < start {
+					start = child.Start
+				}
+				if child.End > end {
+					end = child.End
+				}
+			}
+			k++
+		}
+		if start >= 0 && start < end {
+			c.linkSpans = append(c.linkSpans, markdownLinkSpan{start: start, end: end})
+		}
+	}
+}
+
 func (c *markdownURLController) allowsLineURL(snap editor.Snapshot, line int) bool {
 	if c.hl == nil || c.hl.text.Version() != snap.Version() {
 		return false
@@ -218,13 +289,13 @@ func (c *markdownURLController) drawUnderlines(p *ui.Painter, bounds ui.Rect) {
 				if c.hovered.matches(line, u) {
 					color = editorURLHoverColor
 				}
-				drawEditorRangeUnderline(p, c.ed, bounds, lineStart, text, u.Start, u.End, color)
+				drawEditorRangeRule(p, c.ed, bounds, lineStart, text, u.Start, u.End, color, 1)
 			}
 		}
 	})
 }
 
-func drawEditorRangeUnderline(p *ui.Painter, ed *editor.State, bounds ui.Rect, lineStart int, lineText string, startCol, endCol int, color s.Color) {
+func drawEditorRangeRule(p *ui.Painter, ed *editor.State, bounds ui.Rect, lineStart int, lineText string, startCol, endCol int, color s.Color, vertical float32) {
 	a, b := lineStart+startCol, lineStart+endCol
 	ra, okA := ed.Rect(a)
 	rb, okB := ed.Rect(b)
@@ -233,7 +304,7 @@ func drawEditorRangeUnderline(p *ui.Painter, ed *editor.State, bounds ui.Rect, l
 	}
 	if ra.Y == rb.Y {
 		if w := rb.X - ra.X; w > 0 {
-			p.Fill(ui.Rect{X: bounds.X + ra.X, Y: bounds.Y + ra.Y + ra.H - 2, W: w, H: 1}, color, 0)
+			p.Fill(ui.Rect{X: bounds.X + ra.X, Y: bounds.Y + ra.Y + ra.H*vertical - 2, W: w, H: 1}, color, 0)
 		}
 		return
 	}
@@ -259,7 +330,7 @@ func drawEditorRangeUnderline(p *ui.Painter, ed *editor.State, bounds ui.Rect, l
 			continue
 		}
 		if endX := prevX + lastStep; endX > segStartX {
-			p.Fill(ui.Rect{X: bounds.X + segStartX, Y: bounds.Y + curY + curH - 2, W: endX - segStartX, H: 1}, color, 0)
+			p.Fill(ui.Rect{X: bounds.X + segStartX, Y: bounds.Y + curY + curH*vertical - 2, W: endX - segStartX, H: 1}, color, 0)
 		}
 		segStartX = rn.X
 		prevX = rn.X
@@ -268,7 +339,7 @@ func drawEditorRangeUnderline(p *ui.Painter, ed *editor.State, bounds ui.Rect, l
 		col = nextCol
 	}
 	if prevX > segStartX {
-		p.Fill(ui.Rect{X: bounds.X + segStartX, Y: bounds.Y + curY + curH - 2, W: prevX - segStartX, H: 1}, color, 0)
+		p.Fill(ui.Rect{X: bounds.X + segStartX, Y: bounds.Y + curY + curH*vertical - 2, W: prevX - segStartX, H: 1}, color, 0)
 	}
 }
 
@@ -280,6 +351,8 @@ type markdownEditorHighlighter struct {
 	ready          int      // 已确认的前缀长度
 	dirtyUntil     int      // 最后一个需要重新扫描的行
 	scratch        []editor.Token
+	baseScratch    []editor.Token
+	styles         []markdownInlineStyle
 	bracketScratch []editor.Token
 }
 
@@ -498,11 +571,389 @@ func (h *markdownEditorHighlighter) Tokens(line int, text string, dst []editor.T
 		base := []editor.Token{{End: len(text), Kind: editor.TokenText}}
 		return overlayEditorURLTokens(dst, base, len(text), urls, line, h.ctrl.hovered), true
 	}
-	h.scratch, _ = h.base.Tokenize(text, state, h.scratch[:0])
+	h.baseScratch, _ = h.base.Tokenize(text, state, h.baseScratch[:0])
+	h.scratch, h.styles = markdownInlineTokens(h.baseScratch, text, h.styles, h.scratch[:0])
 	if len(urls) == 0 {
 		return append(dst, h.scratch...), true
 	}
 	return overlayEditorURLTokens(dst, h.scratch, len(text), urls, line, h.ctrl.hovered), true
+}
+
+type markdownInlineStyle uint8
+
+const (
+	mdStyleBold markdownInlineStyle = 1 << iota
+	mdStyleItalic
+	mdStyleCode
+	mdStyleLink
+	mdStyleStrike
+)
+
+type markdownInlineDelimiter struct {
+	pos      int
+	char     byte
+	count    int
+	canOpen  bool
+	canClose bool
+}
+
+func markdownBoldLinkTokens(toks []editor.Token, text string) []editor.Token {
+	out, _ := markdownInlineTokens(toks, text, nil, nil)
+	return out
+}
+
+// markdownInlineTokens combines the base Markdown tokens with nested
+// inline styles so bold, italic, links and code can stack.
+func markdownInlineTokens(toks []editor.Token, text string, styles []markdownInlineStyle, out []editor.Token) ([]editor.Token, []markdownInlineStyle) {
+	if cap(styles) < len(text) {
+		styles = make([]markdownInlineStyle, len(text))
+	} else {
+		styles = styles[:len(text)]
+		clear(styles)
+	}
+	scanMarkdownInline(text, 0, len(text), styles)
+
+	out = out[:0]
+	pos := 0
+	for _, tok := range toks {
+		end := min(tok.End, len(text))
+		if end <= pos {
+			continue
+		}
+		if !markdownInlineKind(tok.Kind) {
+			out = appendMarkdownToken(out, end, tok.Kind)
+			pos = end
+			continue
+		}
+		base := markdownStyleOfKind(tok.Kind)
+		for i := pos; i < end; {
+			style := base | styles[i]
+			j := i + 1
+			for j < end && base|styles[j] == style {
+				j++
+			}
+			out = appendMarkdownToken(out, j, markdownKindOfStyle(style))
+			i = j
+		}
+		pos = end
+	}
+	for i := pos; i < len(text); {
+		style := styles[i]
+		j := i + 1
+		for j < len(text) && styles[j] == style {
+			j++
+		}
+		out = appendMarkdownToken(out, j, markdownKindOfStyle(style))
+		i = j
+	}
+	return out, styles
+}
+
+func markdownInlineKind(k editor.TokenKind) bool {
+	switch k {
+	case editor.TokenText, editor.TokenStrong, editor.TokenEmphasis, editor.TokenLink, editor.TokenCode, editor.TokenDeleted:
+		return true
+	}
+	return false
+}
+
+func markdownStyleOfKind(k editor.TokenKind) markdownInlineStyle {
+	switch k {
+	case editor.TokenLink:
+		return mdStyleLink
+	case editor.TokenCode:
+		return mdStyleCode
+	}
+	return 0
+}
+
+func markdownKindOfStyle(style markdownInlineStyle) editor.TokenKind {
+	return editor.MarkdownToken(
+		style&mdStyleBold != 0,
+		style&mdStyleItalic != 0,
+		style&mdStyleCode != 0,
+		style&mdStyleLink != 0,
+		style&mdStyleStrike != 0,
+	)
+}
+
+func appendMarkdownToken(out []editor.Token, end int, kind editor.TokenKind) []editor.Token {
+	if n := len(out); n > 0 {
+		if out[n-1].End >= end {
+			return out
+		}
+		if out[n-1].Kind == kind {
+			out[n-1].End = end
+			return out
+		}
+	}
+	return append(out, editor.Token{End: end, Kind: kind})
+}
+
+func scanMarkdownInline(text string, from, to int, styles []markdownInlineStyle) {
+	var stack []markdownInlineDelimiter
+	for i := from; i < to; {
+		c := text[i]
+		switch {
+		case c == '\\':
+			if i+1 < to && liveEscapable(text[i+1]) {
+				i += 2
+			} else {
+				i++
+			}
+		case c == '`':
+			run := 1
+			for i+run < to && text[i+run] == '`' {
+				run++
+			}
+			if end := markdownCodeSpanClose(text, i, run, to); end > 0 {
+				applyMarkdownStyle(styles, i, end, mdStyleCode)
+				i = end
+			} else {
+				i += run
+			}
+		case c == '<' && strings.HasPrefix(text[i:to], "<!--"):
+			if end := strings.Index(text[i+4:to], "-->"); end >= 0 {
+				i += 4 + end + 3
+			} else {
+				i = to
+			}
+		case c == '<':
+			if end := markdownAngleEnd(text, i, to); end > i {
+				i = end
+			} else {
+				i++
+			}
+		case c == '!' && i+1 < to && text[i+1] == '[' || c == '[':
+			if labelEnd, next, ok := markdownLinkAt(text, i, to); ok {
+				applyMarkdownStyle(styles, i, labelEnd, mdStyleLink)
+				open := i
+				if text[open] == '!' {
+					open++
+				}
+				scanMarkdownInline(text, open+1, labelEnd-1, styles)
+				i = next
+			} else {
+				i++
+			}
+		case c == 'h' && (strings.HasPrefix(text[i:to], "http://") || strings.HasPrefix(text[i:to], "https://")):
+			j := i
+			for j < to && text[j] != ' ' && text[j] != ')' && text[j] != '>' {
+				j++
+			}
+			applyMarkdownStyle(styles, i, j, mdStyleLink)
+			i = j
+		case c == '*' || c == '_' || c == '~':
+			run := 1
+			for i+run < to && text[i+run] == c {
+				run++
+			}
+			canOpen, canClose := markdownDelimiterFlanking(text, i, i+run, c, to)
+			remaining := run
+			if canClose {
+				for remaining > 0 && len(stack) > 0 {
+					op := &stack[len(stack)-1]
+					if op.char != c || op.count == 0 {
+						break
+					}
+					use := 1
+					if c == '~' {
+						if op.count != remaining {
+							break
+						}
+						use = op.count
+					} else if op.count >= 2 && remaining >= 2 {
+						use = 2
+					}
+					if (op.canClose || canOpen) && (op.count+remaining)%3 == 0 && (op.count%3 != 0 || remaining%3 != 0) {
+						break
+					}
+					style := mdStyleItalic
+					if c == '~' {
+						style = mdStyleStrike
+					} else if use == 2 {
+						style = mdStyleBold
+					}
+					applyMarkdownStyle(styles, op.pos, i+run, style)
+					op.count -= use
+					remaining -= use
+					if op.count == 0 {
+						stack = stack[:len(stack)-1]
+					}
+				}
+			}
+			if remaining > 0 && canOpen {
+				stack = append(stack, markdownInlineDelimiter{pos: i, char: c, count: remaining, canOpen: true, canClose: canClose})
+			}
+			i += run
+		default:
+			i++
+		}
+	}
+}
+
+func markdownDelimiterFlanking(text string, start, end int, c byte, to int) (canOpen, canClose bool) {
+	before := rune('\n')
+	if start > 0 {
+		before, _ = utf8.DecodeLastRuneInString(text[:start])
+	}
+	after := rune('\n')
+	if end < to {
+		after, _ = utf8.DecodeRuneInString(text[end:])
+	}
+	afterSpace, afterPunct := markdownSpace(after), markdownPunct(after)
+	beforeSpace, beforePunct := markdownSpace(before), markdownPunct(before)
+	left := !afterSpace && (!afterPunct || beforeSpace || beforePunct)
+	right := !beforeSpace && (!beforePunct || afterSpace || afterPunct)
+	if (c == '*' || c == '~' && end-start > 1) && (markdownCJK(before) || markdownCJK(after)) {
+		left, right = !afterSpace, !beforeSpace
+	}
+	switch c {
+	case '_':
+		return left && (!right || beforePunct), right && (!left || afterPunct)
+	case '~':
+		if end-start == 1 && markdownAlnum(before) && markdownAlnum(after) {
+			return false, false
+		}
+	}
+	return left, right
+}
+
+func markdownSpace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || unicode.Is(unicode.Zs, r)
+}
+
+func markdownPunct(r rune) bool {
+	if r < utf8.RuneSelf {
+		return liveEscapable(byte(r))
+	}
+	return unicode.IsPunct(r) || unicode.IsSymbol(r)
+}
+
+func markdownCJK(r rune) bool {
+	if r < 0x2E80 {
+		return r >= 0x2018 && r <= 0x201F
+	}
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) ||
+		r >= 0x3000 && r <= 0x303F ||
+		r >= 0xFF00 && r <= 0xFFEF
+}
+
+func markdownAlnum(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func applyMarkdownStyle(styles []markdownInlineStyle, start, end int, style markdownInlineStyle) {
+	start = max(0, start)
+	end = min(len(styles), end)
+	for i := start; i < end; i++ {
+		styles[i] |= style
+	}
+}
+
+func markdownCodeSpanClose(text string, start, run, to int) int {
+	for i := start + run; i < to; {
+		if text[i] != '`' {
+			i++
+			continue
+		}
+		n := 1
+		for i+n < to && text[i+n] == '`' {
+			n++
+		}
+		if n == run {
+			return i + n
+		}
+		i += n
+	}
+	return -1
+}
+
+func markdownAngleEnd(text string, start, to int) int {
+	if start+1 >= to {
+		return -1
+	}
+	next := text[start+1]
+	if next != '/' && next != '!' && !(next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z') {
+		return -1
+	}
+	for i := start + 1; i < to; i++ {
+		if text[i] == '>' {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+func markdownLinkAt(text string, i, to int) (labelEnd, next int, ok bool) {
+	open := i
+	if text[i] == '!' {
+		open++
+	}
+	close := markdownBracketClose(text, open, to)
+	if close < 0 || close+1 >= to {
+		return 0, 0, false
+	}
+	after := close + 1
+	var end int
+	switch text[after] {
+	case '(':
+		end = markdownParenClose(text, after, to)
+	case '[':
+		end = markdownBracketClose(text, after, to)
+	default:
+		return 0, 0, false
+	}
+	if end < 0 {
+		return 0, 0, false
+	}
+	return close + 1, end + 1, true
+}
+
+func markdownBracketClose(text string, open, to int) int {
+	depth := 1
+	for i := open + 1; i < to; i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '`':
+			run := 1
+			for i+run < to && text[i+run] == '`' {
+				run++
+			}
+			if end := markdownCodeSpanClose(text, i, run, to); end > 0 {
+				i = end - 1
+			} else {
+				i += run - 1
+			}
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func markdownParenClose(text string, open, to int) int {
+	depth := 1
+	for i := open + 1; i < to; i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func markdownNeedsTokens(text string) bool {

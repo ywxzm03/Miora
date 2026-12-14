@@ -112,7 +112,7 @@ func previewTableView(tbl mdxmd.HTMLTable, inlines [][]parser.Inline, ctx *previ
 		}
 		var pieces []richPiece
 		if inlines != nil {
-			pieces = buildRichPieces(inlines[i], base, ctx)
+			pieces = buildRichPieces(inlines[i], base, ctx, "")
 		} else {
 			pieces = parseInlineCellPieces(gc.Cell.Content, base, ctx)
 		}
@@ -355,7 +355,7 @@ func parseInlineCellPieces(content string, base richStyle, ctx *previewRenderCtx
 			pieces = append(pieces, richPiece{spans: []ui.Span{{Text: "\n"}}})
 		}
 		first = false
-		pieces = append(pieces, buildRichPieces(doc.Inlines(i), base, ctx)...)
+		pieces = append(pieces, buildRichPieces(doc.Inlines(i), base, ctx, src)...)
 	}
 	if len(pieces) == 0 {
 		pieces = []richPiece{{spans: []ui.Span{{Text: trimmed}}}}

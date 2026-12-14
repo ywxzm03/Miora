@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/reactive"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -67,7 +68,11 @@ func (ed *editor) placeElements(h float32) {
 					continue
 				}
 				b := &v.blocks[p.blockIndex]
-				n := ed.elem(elemKey{true, b.id}, b.Label, b.Interactive, func(e ui.Element) { b.Content(e, b.Block) })
+				n := ed.elem(elemKey{true, b.id}, b.Label, b.Interactive, func(e ui.Element) {
+					current := b.Block
+					current.owner, current.id = ed, b.id
+					b.Content(e, current)
+				})
 				x := ed.textX - ed.gutterW
 				_, bh := n.el.MeasureWithin(p.rect.W, 1e30)
 				if bh > 0 && b.rowHeight(v.lineHeight) != bh {
@@ -83,6 +88,12 @@ func (ed *editor) placeElements(h float32) {
 				continue
 			}
 			n := ed.elem(elemKey{false, r.Start}, r.Label, r.Interactive, func(e ui.Element) { r.Content(e, r) })
+			if r.AccessWidth > 0 {
+				n.el.Access(func(node *platform.AccessNode) {
+					node.Bounds.X += float64(r.AccessLeft)
+					node.Bounds.W = float64(r.AccessWidth)
+				})
+			}
 			n.el.Place(ed.textX+p.rect.X-ed.scrollX, float32(float64(p.rect.Y)-ed.scrollY), p.rect.W, p.rect.H)
 		}
 		if remeasure {

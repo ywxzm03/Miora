@@ -38,6 +38,7 @@ type previewRenderCtx struct {
 	onFootnote              func(label string)
 	footnoteNumber          func(label string) int
 	onChangeLang            func(sourceLine int, newLang string) bool
+	onMediaLoad             func()
 	registerHeadingSentinel func(ord int)
 	anchorBlock             func(d *parser.Document, name string) int
 }
@@ -249,10 +250,11 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.NoFolding = true
 	ed.NoIndentGuides = true
 	ed.NoActiveLine = true
+	ed.NoAutoClose = true
 	ed.NoScrollPastEnd = true
 	ed.NoScrollbars = true
 	ed.Theme = editorTheme(baseTheme)
-	ed.Font = editor.Font{Size: 15.5}
+	ed.Font = editor.Font{Size: 16.5}
 	ed.LineHeight = 1.65
 	ed.Bindings = editorBindings
 	ed.CursorMotion = editorCursorMotion
@@ -292,17 +294,37 @@ func editTabView(
 	}
 
 	var urlCtrl *markdownURLController
+	var live *liveReader
 	if isMarkdownEditor(tab.Editor) {
 		urlCtrl = newMarkdownURLController(tab.Editor, c.OpenURL)
 		urlCtrl.attach()
+		tab.Editor.LinkRange = urlCtrl.linkRange
+		live = newLiveReader(tab, vb, c.OpenURL, func(line int, language string) bool {
+			return a.SetCodeBlockLanguage(tab, line, language)
+		})
 	}
 	baseInput := tab.Editor.OnInput
+	baseComposition := tab.Editor.CompositionRange
+	if live != nil {
+		tab.Editor.CompositionRange = func(start, end int) (int, int) {
+			if a.ViewMode.Peek() == app.ModeLive {
+				start, end = live.tableCompositionRange(start, end)
+			}
+			if baseComposition != nil {
+				return baseComposition(start, end)
+			}
+			return start, end
+		}
+	}
 	tab.Editor.OnInput = func(ev editor.InputEvent) bool {
 		movesViewport := editorInputMayMoveViewport(ev.Kind)
 		if movesViewport {
 			stopOutlineScroll()
 		}
-		handled := urlCtrl != nil && urlCtrl.handleInput(ev)
+		handled := live != nil && a.ViewMode.Peek() == app.ModeLive && live.input(ev)
+		if !handled && urlCtrl != nil {
+			handled = urlCtrl.handleInput(ev)
+		}
 		if !handled && baseInput != nil {
 			handled = baseInput(ev)
 		}
@@ -315,7 +337,9 @@ func editTabView(
 	}
 	ui.OnCleanup(func() {
 		tab.Editor.OnInput = baseInput
+		tab.Editor.CompositionRange = baseComposition
 		if urlCtrl != nil {
+			tab.Editor.LinkRange = nil
 			urlCtrl.detach()
 		}
 	})
@@ -343,6 +367,9 @@ func editTabView(
 		}
 	})
 	viewport.OnScroll(func(ev ui.ScrollEvent) bool {
+		if live != nil {
+			live.finishTableMotion()
+		}
 		if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
 			stopOutlineScroll()
 		}
@@ -408,21 +435,33 @@ func editTabView(
 					return onScroll(ev)
 				})
 			// 将留白附在最后一行之后，使它随正文滚动
-			ui.Watch(tab.Editor.Version, func(_, _ uint64) {
-				last := tab.Editor.Buffer.LineCount() - 1
-				blocks := tab.Editor.Blocks()
-				if len(blocks) > 0 && blocks[0].Line == last {
+			type paddingState struct {
+				version uint64
+				mode    app.ViewMode
+			}
+			ui.Watch(func() paddingState {
+				return paddingState{tab.Editor.Version(), a.ViewMode.Get()}
+			}, func(state, _ paddingState) {
+				if live != nil && state.mode == app.ModeLive {
 					return
 				}
-				tab.Editor.SetBlocks([]editor.Block{{
-					Line:   last,
-					Height: readerBottomPadding,
-					Content: func(el ui.Element, _ editor.Block) {
-						el.Children(func() { ui.Box().Style(s.Height(readerBottomPadding)) })
-					},
-				}})
+				last := tab.Editor.Buffer.LineCount() - 1
+				blocks := tab.Editor.Blocks()
+				if len(blocks) == 1 && blocks[0].Line == last {
+					return
+				}
+				tab.Editor.SetBlocks([]editor.Block{liveBottomPadding(last)})
 				edEl.Relayout()
 			})
+			if live != nil {
+				live.mountReaderMenus(wrap, edEl, func() bool { return a.ViewMode.Peek() == app.ModeLive }, func() {
+					stopOutlineScroll()
+					c.Post(func() { editScroll.Set(float32(tab.Editor.ScrollY())) })
+				})
+				ui.Show(func() bool { return a.ViewMode.Get() == app.ModeLive }, func() {
+					live.mount(c, edEl, readerWidth, immersive, editScroll)
+				})
+			}
 			advanceOutline := func(progress float32) {
 				if scrollOutline != nil {
 					scrollOutline(progress)
@@ -435,6 +474,9 @@ func editTabView(
 				advanceOutline(progress)
 			})
 			vb.editOutline = func(line int) {
+				if live != nil {
+					live.finishTableMotion()
+				}
 				stopOutlineScroll()
 				ed := tab.Editor
 				start := ed.ScrollY()
@@ -464,7 +506,16 @@ func editTabView(
 			}
 			if urlCtrl != nil {
 				urlCtrl.el = edEl
-				edEl.DrawOver(urlCtrl.drawUnderlines)
+				edEl.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
+					urlCtrl.drawUnderlines(p, bounds)
+					if live != nil && a.ViewMode.Peek() == app.ModeLive {
+						live.drawTableBorders(p, bounds)
+						live.drawQuoteRails(p, bounds)
+						live.drawCodeRails(p, bounds)
+						live.drawStrikes(p, bounds)
+						live.drawDragLine(p, bounds)
+					}
+				})
 			}
 		})
 	})
@@ -905,7 +956,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 				return true
 			case parser.Paragraph:
 				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
-					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink, ctx.onMediaLoad)
 					return true
 				}
 				if mdxmd.HasRichInlineHTML(d, i) {
@@ -926,7 +977,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx, shareSelection bool) *ma
 					return true
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {
-					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink)
+					imageBlockView(ctx.images, ctx.baseDir, blk, ctx.onLink, ctx.onMediaLoad)
 					return true
 				}
 			}

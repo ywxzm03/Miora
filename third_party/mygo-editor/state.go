@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -83,6 +84,9 @@ type State struct {
 	// new one over Duration, as VS Code's smooth caret animation. Nil or
 	// a non-positive Duration moves it at once.
 	CursorMotion *ui.Animation
+	// CursorTextHeight makes carets and selections as high as the line's
+	// glyph metrics, centered in the row, rather than filling the row.
+	CursorTextHeight bool
 	// FitContent makes the editor as high as its lines, to show in a
 	// scroll view or a list, rather than scrolling them itself. The
 	// containers around it scroll it: its find bar and go to line bring
@@ -150,12 +154,18 @@ type State struct {
 	// NoDefinitionLink shows no link under the pointer when the definition
 	// modifier is held, though clicking still goes to the definition.
 	NoDefinitionLink bool
+	// LinkRange returns the link range at offset that the definition
+	// modifier shows as a link. When nil, the word under the pointer is used.
+	LinkRange func(offset int) (start, end int, ok bool)
 	// OnGutterClick is called for a click on a line's number, as to set a
 	// breakpoint.
 	OnGutterClick func(line int)
 	// ContextMenu adds items to the editor's context menu, after its
 	// own.
 	ContextMenu func(m *ui.Menu)
+	// OnContextMenu handles a secondary press at a window point. Returning
+	// true leaves the menu to the caller for that press.
+	OnContextMenu func(at ui.Point) bool
 	// GutterMarks marks lines in the gutter, as breakpoints or
 	// bookmarks: a dot of their color.
 	GutterMarks []GutterMark
@@ -179,6 +189,8 @@ type State struct {
 	// of press and hold, goes to the editor alone. The key after the
 	// first of a chord of Bindings, as Cmd+K Cmd+0, is the chord's.
 	OnInput func(ev InputEvent) bool
+	// CompositionRange can narrow the byte range an input method starts replacing.
+	CompositionRange func(start, end int) (int, int)
 	// NoInputMethod turns the system's input methods off while the
 	// editor has the keyboard (ui's InputMethod): keys type the
 	// characters of the keyboard's layout, which come to OnInput as
@@ -272,13 +284,17 @@ type LineBackground struct {
 	Color       style.Color
 }
 
-// TextBackground fills bytes Start to End of the text with Color. Ranges
-// past the end of the text, as an edit leaves them until they are
-// computed again, are cut to it; empty ones fill nothing. A range across
-// lines fills the text of each, not past its end.
+// TextBackground fills bytes Start to End of the text with Color. Radius
+// rounds the fill; when Radius or padding is set, the fill hugs the
+// glyphs with PadX and PadY around them, centered in the row, rather than
+// filling it. Ranges past the end of the text, as an edit leaves them
+// until they are computed again, are cut to it; empty ones fill nothing.
+// A range across lines fills the text of each, not past its end.
 type TextBackground struct {
 	Start, End int
 	Color      style.Color
+	Radius     float32
+	PadX, PadY float32
 }
 
 func (st *State) options() options {
@@ -295,13 +311,16 @@ func (st *State) options() options {
 		scrollPastEnd: !st.NoScrollPastEnd && !st.FitContent, scrollMargin: scrollMargin,
 		keepScrollbars: st.KeepScrollbars, hideScrollbars: st.NoScrollbars, scrollbar: st.Scrollbar,
 		autoClose: !st.NoAutoClose, noCommentAtEnd: st.NoExtendCommentsAtEnd,
-		folding: !st.NoFolding, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, cursorMotion: st.CursorMotion, fitContent: st.FitContent,
+		folding: !st.NoFolding, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, cursorMotion: st.CursorMotion,
+		cursorTextHeight: st.CursorTextHeight, fitContent: st.FitContent,
 		placeholder: st.Placeholder, label: st.Label, theme: st.Theme, bindings: st.Bindings, multiCursorModifier: st.MultiCursorModifier, gutterMarks: st.GutterMarks,
 		backgrounds: st.LineBackgrounds, textBgs: st.TextBackgrounds, diffBase: st.DiffBase, onCompletion: st.OnCompletion, onHover: st.OnHover, onDefinition: st.OnDefinition,
+		linkRange:  st.LinkRange,
 		hoverDelay: st.HoverDelay, noPointerHover: st.NoPointerHover,
 		noDefinitionClick: st.NoDefinitionClick, noDefinitionLink: st.NoDefinitionLink,
 		onGutterClick: st.OnGutterClick, contextMenu: st.ContextMenu, onInput: st.OnInput, noInputMethod: st.NoInputMethod, minDigits: gutterDigits(st.GutterDigits),
-		renderFindBar: st.RenderFindBar, renderGoToLine: st.RenderGoToLine,
+		compositionRange: st.CompositionRange,
+		renderFindBar:    st.RenderFindBar, renderGoToLine: st.RenderGoToLine,
 		renderCompletions: st.RenderCompletions, renderHover: st.RenderHover,
 	}
 }
@@ -330,16 +349,17 @@ func (st *State) Selection() Selection {
 // SetSelections sets the selections, the last the newest, and scrolls
 // it into view.
 func (st *State) SetSelections(sels ...Selection) {
-	st.ensure()
 	if len(sels) == 0 {
 		return
 	}
+	st.syncState()
 	n := st.ed.view.text.Len()
 	out := make([]sel, len(sels))
 	for i, s := range sels {
 		out[i] = st.ed.newSel(max(0, min(s.Anchor, n)), max(0, min(s.Head, n)))
 	}
 	st.ed.setSels(out, revealFit)
+	st.ed.update()
 }
 
 // Select selects the text from start to end, a caret alone at end when
@@ -374,6 +394,80 @@ func (st *State) Insert(text string) {
 func (st *State) Run(cmd Command) bool {
 	st.ensure()
 	return st.ed.retry(func() bool { return st.ed.run(cmd) })
+}
+
+// InputCommand reports the editor action for a key or system edit command.
+func (st *State) InputCommand(ev InputEvent) Command {
+	if ev.Kind == InputCommand {
+		return editCommands[ev.Text]
+	}
+	if ev.Kind == InputKeyDown {
+		km := keymap{app: st.Bindings, def: defaultCodeBindings()}
+		if b, _ := km.lookup(nil, ev.Mods, ev.Key); b != nil {
+			return b.Command
+		}
+	}
+	return NoCommand
+}
+
+// DeletionRange returns the bytes a deletion command removes for one
+// selection or caret, including the hidden replacements next to it.
+func (st *State) DeletionRange(ev InputEvent) (start, end int, ok bool) {
+	st.ensure()
+	ed := &st.ed
+	if len(ed.sels) != 1 {
+		return 0, 0, false
+	}
+	cmd := st.InputCommand(ev)
+	s := ed.sels[0]
+	if !s.empty() {
+		switch cmd {
+		case Backspace, Delete, DeleteWordLeft, DeleteWordRight, DeleteSubwordLeft,
+			DeleteSubwordRight, DeleteToLineStart, DeleteToLineEnd:
+			return s.start(), s.end(), true
+		}
+		return 0, 0, false
+	}
+	r := &ed.view.text
+	extra := ed.wordChars()
+	var fn func(sel) int
+	switch cmd {
+	case Backspace:
+		fn = func(s sel) int {
+			if c, size := r.RuneBefore(s.head); text.IsCombiningMark(c) {
+				return s.head - size
+			}
+			return graphemeLeft(*r, s.head)
+		}
+	case Delete:
+		fn = func(s sel) int { return graphemeRight(*r, s.head) }
+	case DeleteWordLeft:
+		fn = func(s sel) int { return wordLeft(*r, s.head, extra, false) }
+	case DeleteWordRight:
+		fn = func(s sel) int { return wordRight(*r, s.head, extra, false) }
+	case DeleteSubwordLeft:
+		fn = func(s sel) int { return wordLeft(*r, s.head, extra, true) }
+	case DeleteSubwordRight:
+		fn = func(s sel) int { return wordRight(*r, s.head, extra, true) }
+	case DeleteToLineStart:
+		fn = func(s sel) int {
+			if s.head == r.LineStart(r.LineOf(s.head)) {
+				return graphemeLeft(*r, s.head)
+			}
+			return ed.smartHome(s.head)
+		}
+	case DeleteToLineEnd:
+		fn = func(s sel) int {
+			if s.head == r.LineEnd(r.LineOf(s.head)) {
+				return graphemeRight(*r, s.head)
+			}
+			return r.LineEnd(r.LineOf(s.head))
+		}
+	default:
+		return 0, 0, false
+	}
+	start, end = ed.deletion(s, fn)
+	return start, end, true
 }
 
 // GoTo puts the caret at a line and column, from 0, and scrolls it to
@@ -541,6 +635,9 @@ func (st *State) OffsetAt(p ui.Point) (int, bool) {
 		return standInHit(line)
 	}
 	l := v.line(line)
+	if off, ok := ed.editableOffset(l, line, cx, cy); ok {
+		return off, true
+	}
 	lh := l.rowHeight
 	rowTop := func(i int) float32 { return float32(g.rows+float64(i)*float64(lh)) - scrollY }
 	ri := max(0, min(int((cy-g.rows)/float64(lh)), len(l.rows)-1))
@@ -717,10 +814,11 @@ func (st *State) SetInlays(inlays []Inlay) {
 // when it shows something there; the line it ends in shows what follows
 // it.
 func (st *State) SetReplacements(rs []Replacement) {
-	st.ensure()
+	st.syncState()
 	st.ed.setReplacements(rs)
 	// Their elements are made again with the Content set now.
 	st.ed.dropElems(false)
+	st.ed.update()
 }
 
 // Replacements returns the replacements shown, where the edits since
@@ -782,6 +880,12 @@ func (st *State) LineStyles() []LineStyle {
 	return out
 }
 
+// TextWidth returns the effective width available to text.
+func (st *State) TextWidth() float32 {
+	st.syncState()
+	return st.ed.textWidth()
+}
+
 // SetSuggestion shows text at offset, muted, as an edit prediction:
 // Tab inserts it, and an edit or a move of the caret drops it. An empty
 // text takes it away.
@@ -792,7 +896,10 @@ func (st *State) SetSuggestion(offset int, text string) {
 
 // Focused reports whether the editor had the keyboard focus in the last
 // frame.
-func (st *State) Focused() bool { return st.ed.focused }
+func (st *State) Focused() bool {
+	st.ed.track()
+	return st.ed.focused
+}
 
 // VisibleLines returns the first and the last line, from 0, that the
 // last frame showed, those hidden by folds among them.

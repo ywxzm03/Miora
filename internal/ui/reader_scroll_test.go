@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/mdxeditor"
+	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
 )
@@ -37,7 +37,16 @@ func TestEditorStopsAtLastLine(t *testing.T) {
 			t.Fatalf("%s: editor bottom scroll offset = %g, want %g", stage, ed.ScrollY(), want)
 		}
 		last, ok := ed.Rect(ed.Buffer.Len())
-		gap := ed.ViewportHeight() - float64(last.Y+last.H)
+		lastLine := ed.Buffer.LineCount() - 1
+		rowHeight := float32(math.Round(float64(ed.Font.Size * ed.LineHeight)))
+		for _, style := range ed.LineStyles() {
+			if style.Line == lastLine {
+				rowHeight = float32(math.Round(float64(style.Font.Size * style.LineHeight)))
+				break
+			}
+		}
+		lastBottom := last.Y + (rowHeight+last.H)/2
+		gap := ed.ViewportHeight() - float64(lastBottom)
 		if !ok || math.Abs(gap-readerBottomPadding) > 1 {
 			t.Fatalf("%s: space below last line = %g, want %d", stage, gap, readerBottomPadding)
 		}
@@ -93,7 +102,7 @@ func TestReaderBottomEdgeInBothModes(t *testing.T) {
 			a.ToggleImmersiveMode()
 			tt.Advance(workspaceMotion.Duration)
 		}
-		if a.ViewMode.Peek() == app.ModePreview {
+		for a.ViewMode.Peek() != app.ModeEdit {
 			a.ToggleViewMode()
 			tt.Frame()
 		}
@@ -102,7 +111,7 @@ func TestReaderBottomEdgeInBothModes(t *testing.T) {
 			t.Errorf("immersive=%v: editor should reach the window bottom, got %+v", immersive, editor.Bounds)
 		}
 		for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
-			if mode == app.ModePreview {
+			for a.ViewMode.Peek() != mode {
 				a.ToggleViewMode()
 				tt.Frame()
 			}

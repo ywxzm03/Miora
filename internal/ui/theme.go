@@ -135,7 +135,7 @@ func markdownCodeColors() *markdown.CodeColors {
 func markdownTheme() *markdown.Theme {
 	headingInk := s.Hex("#2C2C32")
 	return &markdown.Theme{
-		FontSize:       16,
+		FontSize:       17,
 		LineHeight:     1.7,
 		CodeFont:       "monospace",
 		CodeLineHeight: 1.55,
@@ -145,7 +145,7 @@ func markdownTheme() *markdown.Theme {
 		Strong:         s.Hex("#29292E"),
 		StrongWeight:   s.Bold,
 		Code:           s.Hex("#3A3A40"),
-		CodeBackground: s.Hex("#F2F2F4"),
+		CodeBackground: s.Hex("#E6E6EB"),
 		CodeSize:       0.875,
 		InlineCodeSize: 0.88,
 		BlockSpacing:   0.9,
@@ -176,9 +176,9 @@ func markdownTheme() *markdown.Theme {
 			{Size: 2.75, Weight: s.Bold, Color: headingInk, Top: 0.9, Bottom: 0.65},
 			{Size: 2.15, Weight: s.Bold, Color: headingInk, Top: 1.4, Bottom: 0.55},
 			{Size: 1.75, Weight: s.Bold, Color: headingInk, Top: 1.25, Bottom: 0.45},
-			{Size: 1.45, Weight: s.Weight(600), Color: headingInk, Top: 1.1, Bottom: 0.38},
-			{Size: 1.25, Weight: s.Weight(600), Color: headingInk, Top: 1.0, Bottom: 0.32},
-			{Size: 1.12, Weight: s.Weight(600), Color: lightPalette.TextSecondary, Top: 0.95, Bottom: 0.28},
+			{Size: 1.55, Weight: s.Bold, Color: headingInk, Top: 1.15, Bottom: 0.4},
+			{Size: 1.34, Weight: s.Weight(650), Color: s.Hex("#45454B"), Top: 1.05, Bottom: 0.34},
+			{Size: 1.16, Weight: s.Weight(600), Color: lightPalette.TextSecondary, Top: 0.98, Bottom: 0.3},
 		},
 	}
 }
@@ -227,6 +227,7 @@ func editorTheme(base *ui.Theme) *editor.Theme {
 	set(editor.TokenPunctuation, s.Hex("#5E626A"))
 	set(editor.TokenHeading, editorDarkBlue)
 	set(editor.TokenLink, editorDarkBlue)
+	set(editor.TokenBoldLink, editorDarkBlue)
 	set(editor.TokenCode, editorDarkBlue)
 	set(editor.TokenInserted, s.Hex("#116329"))
 	set(editor.TokenDeleted, s.Hex("#A40E26"))
@@ -235,6 +236,7 @@ func editorTheme(base *ui.Theme) *editor.Theme {
 	set(editor.TokenInvalid, editorURLHoverColor)
 	th.Tokens[editor.TokenComment].Italic = true
 	th.Tokens[editor.TokenHeading].Bold = true
+	th.Tokens[editor.TokenBoldLink].Bold = true
 	th.Tokens[editor.TokenStrong].Bold = true
 	th.Tokens[editor.TokenEmphasis].Italic = true
 	return th

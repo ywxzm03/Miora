@@ -3,6 +3,7 @@ package ui
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -35,13 +36,16 @@ type richLink struct {
 
 type richPiece struct {
 	spans []ui.Span
-	link  *richLink
-	obj   *markdown.InlineObject
+	// sources maps each visible rune to its source byte, for live editing
+	sources []int
+	link    *richLink
+	obj     *markdown.InlineObject
 }
 
 type richBuilder struct {
 	th      *markdown.Theme
 	ctx     *previewRenderCtx
+	source  string
 	base    richStyle
 	html    []string
 	spans   []mdxmd.InlineSpanStyle
@@ -84,18 +88,19 @@ func richInlineBlockView(d *parser.Document, blockIdx int, ctx *previewRenderCtx
 		blockStyle = s.Of(blockStyle, s.TextColor(th.QuoteText))
 	}
 
-	pieces := buildRichPieces(d.Inlines(blockIdx), base, ctx)
+	pieces := buildRichPieces(d.Inlines(blockIdx), base, ctx, d.Source())
 	el := renderRichPieces(pieces, blockStyle, ctx)
 	if headingLevel > 0 {
 		el.Role(ui.RoleHeading).Level(headingLevel)
 	}
 }
 
-func buildRichPieces(in []parser.Inline, base richStyle, ctx *previewRenderCtx) []richPiece {
+func buildRichPieces(in []parser.Inline, base richStyle, ctx *previewRenderCtx, source string) []richPiece {
 	rb := &richBuilder{
-		th:   ctx.th,
-		ctx:  ctx,
-		base: base,
+		th:     ctx.th,
+		ctx:    ctx,
+		source: source,
+		base:   base,
 	}
 	rb.walk(in, 0, len(in), base, nil)
 	return rb.pieces
@@ -156,6 +161,21 @@ func attachRichLink(el ui.Element, link richLink, ctx *previewRenderCtx) {
 }
 
 func measureRichPieces(c *ui.Context, pieces []richPiece, th *markdown.Theme, weight s.Weight, maxW float32) (width, height float32) {
+	flat := flattenRichPieces(pieces, th)
+	if len(flat) == 0 {
+		return 0, th.FontSize * th.LineHeight
+	}
+	layout := c.ShapeRichText(flat, s.Of(
+		s.Font(th.Font),
+		s.FontSize(th.FontSize),
+		s.LineHeight(th.LineHeight),
+		s.FontWeight(weight),
+		s.LetterSpacing(markdownLetterSpacing),
+	), maxW)
+	return layout.Width, max(layout.Height, th.FontSize*th.LineHeight)
+}
+
+func flattenRichPieces(pieces []richPiece, th *markdown.Theme) []ui.Span {
 	var flat []ui.Span
 	for _, pc := range pieces {
 		if pc.obj != nil {
@@ -170,17 +190,15 @@ func measureRichPieces(c *ui.Context, pieces []richPiece, th *markdown.Theme, we
 		}
 		flat = append(flat, pc.spans...)
 	}
-	if len(flat) == 0 {
-		return 0, th.FontSize * th.LineHeight
+	return flat
+}
+
+func flattenRichSources(pieces []richPiece) []int {
+	var sources []int
+	for _, pc := range pieces {
+		sources = append(sources, pc.sources...)
 	}
-	layout := c.ShapeRichText(flat, s.Of(
-		s.Font(th.Font),
-		s.FontSize(th.FontSize),
-		s.LineHeight(th.LineHeight),
-		s.FontWeight(weight),
-		s.LetterSpacing(markdownLetterSpacing),
-	), maxW)
-	return layout.Width, max(layout.Height, th.FontSize*th.LineHeight)
+	return sources
 }
 
 func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, activeLink *richLink) {
@@ -188,15 +206,15 @@ func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, act
 		n := &in[k]
 		switch n.Kind {
 		case parser.Text:
-			rb.emitText(n.Text, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
+			rb.emitText(n.Text, n.Start, n.End, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
 		case parser.SoftBreak:
-			rb.emitText(" ", rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
+			rb.emitText(" ", n.Start, n.End, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
 		case parser.LineBreak:
-			rb.emitText("\n", rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
+			rb.emitText("\n", n.Start, n.End, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
 		case parser.Code:
 			cs := rb.effectiveStyle(cur)
 			cs.code = true
-			rb.emitText(n.Text, cs, rb.effectiveLink(activeLink))
+			rb.emitText(n.Text, n.Start, n.End, cs, rb.effectiveLink(activeLink))
 		case parser.Emphasis:
 			cs := cur
 			cs.italic = true
@@ -228,7 +246,7 @@ func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, act
 			if alt == "" {
 				alt = "image"
 			}
-			rb.emitText("["+alt+"]", cs, rb.effectiveLink(activeLink))
+			rb.emitText("["+alt+"]", n.Start, n.End, cs, rb.effectiveLink(activeLink))
 		case parser.Math:
 			eff := rb.effectiveStyle(cur)
 			size := eff.size
@@ -242,8 +260,9 @@ func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, act
 			if rb.ctx.math != nil {
 				if obj, ok := inlineMathObject(rb.ctx.math, ink, n.Text, size); ok {
 					rb.pieces = append(rb.pieces, richPiece{
-						link: rb.effectiveLink(activeLink),
-						obj:  &obj,
+						link:    rb.effectiveLink(activeLink),
+						sources: []int{n.Start},
+						obj:     &obj,
 					})
 					continue
 				}
@@ -251,7 +270,7 @@ func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, act
 			cs := eff
 			cs.code = true
 			cs.color = rb.th.Muted
-			rb.emitText(n.Text, cs, rb.effectiveLink(activeLink))
+			rb.emitText(n.Text, n.Start, n.End, cs, rb.effectiveLink(activeLink))
 		case parser.FootnoteRef:
 			cs := rb.effectiveStyle(cur)
 			cs.sub = true
@@ -263,14 +282,14 @@ func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, act
 				}
 			}
 			noteLink := &richLink{note: n.Text}
-			rb.emitText("["+label+"]", cs, noteLink)
+			rb.emitText("["+label+"]", n.Start, n.End, cs, noteLink)
 		case parser.HTML:
-			rb.handleHTML(n.Text, cur, activeLink)
+			rb.handleHTML(n.Text, n.Start, n.End, cur, activeLink)
 		}
 	}
 }
 
-func (rb *richBuilder) handleHTML(raw string, cur richStyle, activeLink *richLink) {
+func (rb *richBuilder) handleHTML(raw string, start, end int, cur richStyle, activeLink *richLink) {
 	if mdxmd.IsHTMLComment(raw) {
 		return
 	}
@@ -306,7 +325,7 @@ func (rb *richBuilder) handleHTML(raw string, cur richStyle, activeLink *richLin
 	closing := strings.HasPrefix(strings.TrimSpace(raw), "</")
 	switch t {
 	case "br":
-		rb.emitText("\n", rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
+		rb.emitText("\n", start, end, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
 		return
 	case "b", "strong", "i", "em", "u", "ins", "s", "del", "strike", "code", "kbd", "samp", "mark", "sub", "sup", "small":
 		if closing {
@@ -321,7 +340,7 @@ func (rb *richBuilder) handleHTML(raw string, cur richStyle, activeLink *richLin
 		}
 		return
 	}
-	rb.emitText(raw, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
+	rb.emitText(raw, start, end, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
 }
 
 func (rb *richBuilder) effectiveLink(mdLink *richLink) *richLink {
@@ -373,7 +392,7 @@ func (rb *richBuilder) effectiveStyle(base richStyle) richStyle {
 	return st
 }
 
-func (rb *richBuilder) emitText(text string, st richStyle, link *richLink) {
+func (rb *richBuilder) emitText(text string, start, end int, st richStyle, link *richLink) {
 	if text == "" {
 		return
 	}
@@ -442,15 +461,44 @@ func (rb *richBuilder) emitText(text string, st richStyle, link *richLink) {
 		attrs = append(attrs, s.TextColor(color))
 	}
 	span := ui.Span{Text: text, Style: s.Of(attrs...)}
+	sources := rb.sourceOffsets(text, start, end)
 
 	if n := len(rb.pieces); n > 0 && rb.pieces[n-1].obj == nil && sameRichLink(rb.pieces[n-1].link, link) {
 		rb.pieces[n-1].spans = append(rb.pieces[n-1].spans, span)
+		rb.pieces[n-1].sources = append(rb.pieces[n-1].sources, sources...)
 		return
 	}
 	rb.pieces = append(rb.pieces, richPiece{
-		spans: []ui.Span{span},
-		link:  link,
+		spans:   []ui.Span{span},
+		sources: sources,
+		link:    link,
 	})
+}
+
+func (rb *richBuilder) sourceOffsets(text string, start, end int) []int {
+	count := utf8.RuneCountInString(text)
+	if count == 0 {
+		return nil
+	}
+	sources := make([]int, 0, count)
+	cursor := max(0, start)
+	for _, r := range text {
+		at := -1
+		for i := cursor; i < min(end, len(rb.source)); {
+			next, size := utf8.DecodeRuneInString(rb.source[i:min(end, len(rb.source))])
+			if next == r {
+				at = i
+				cursor = i + size
+				break
+			}
+			i += size
+		}
+		if at < 0 {
+			at = min(cursor, max(0, end))
+		}
+		sources = append(sources, at)
+	}
+	return sources
 }
 
 func sameRichLink(a, b *richLink) bool {

@@ -77,7 +77,7 @@ func New(cfg Config) *App {
 	return &App{
 		Tabs:                   ui.NewSignalFunc([]*Tab(nil), nil),
 		ActiveTabID:            ui.NewSignal(""),
-		ViewMode:               ui.NewSignal(ModeEdit),
+		ViewMode:               ui.NewSignal(ModeLive),
 		ImmersiveMode:          ui.NewSignal(false),
 		SidebarMode:            ui.NewSignal(SidebarFiles),
 		SidebarOpen:            ui.NewSignal(true),
@@ -445,24 +445,28 @@ func (a *App) SetSearchQuery(q string) {
 	a.RebuildFileRows()
 }
 
-// ToggleViewMode switches between Edit and Preview modes and emits a brief status reminder.
+// ToggleViewMode cycles through the reader modes and announces the new mode.
 func (a *App) ToggleViewMode() {
 	tab := a.ActiveTab()
 	if tab == nil {
 		return
 	}
-	if a.ViewMode.Peek() == ModeEdit {
+	switch a.ViewMode.Peek() {
+	case ModeLive:
 		tab.PreviewText.Set(tab.Editor.Buffer.Snapshot().String())
 		a.ViewMode.Set(ModePreview)
 		a.NotifyStatus("已切换至预览模式")
-		return
+	case ModePreview:
+		items := tab.Outline.Peek().Items
+		if ord := tab.ActiveHeading.Peek(); ord >= 0 && ord < len(items) {
+			tab.Editor.GoTo(editor.Pos{Line: items[ord].SourceLine - 1})
+		}
+		a.ViewMode.Set(ModeEdit)
+		a.NotifyStatus("已切换至编辑模式")
+	case ModeEdit:
+		a.ViewMode.Set(ModeLive)
+		a.NotifyStatus("已切换至实时渲染")
 	}
-	items := tab.Outline.Peek().Items
-	if ord := tab.ActiveHeading.Peek(); ord >= 0 && ord < len(items) {
-		tab.Editor.GoTo(editor.Pos{Line: items[ord].SourceLine - 1})
-	}
-	a.ViewMode.Set(ModeEdit)
-	a.NotifyStatus("已切换至编辑模式")
 }
 
 // SelectOutlineHeading selects a heading on the active tab and returns its location.
@@ -529,7 +533,7 @@ func (a *App) SetCodeBlockLanguage(tab *Tab, sourceLine int, newLang string) boo
 }
 
 func (a *App) syncCursorHeading(tab *Tab) {
-	if a.ViewMode.Peek() != ModeEdit {
+	if a.ViewMode.Peek() == ModePreview {
 		return
 	}
 	line := tab.Editor.CursorPos().Line + 1

@@ -25,7 +25,7 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 	// 缩进代码块没有围栏行，只能在预览中本地切换语言
 	localLang := ui.NewSignal(initialLang)
 	selectLang := func(newLang string) {
-		if onChangeLang(b.SourceLine(), newLang) {
+		if onChangeLang != nil && onChangeLang(b.SourceLine(), newLang) {
 			return
 		}
 		localLang.Set(newLang)
@@ -51,7 +51,7 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 			s.LetterSpacing(0),
 		).
 		Children(func() {
-			codeBlockHeaderView(b, localLang, selectLang)
+			codeBlockHeaderView(b.Code, localLang, selectLang)
 			ui.DynamicOn(localLang.Get, func(rawLang string) {
 				_, synName := mdxmd.NormalizeCodeLanguage(rawLang)
 				resolved := resolveSyntaxLanguage(rawLang, synName)
@@ -86,7 +86,7 @@ func resolveSyntaxLanguage(raw, normalized string) *syntax.Language {
 	return nil
 }
 
-func codeBlockHeaderView(b *markdown.CodeBlockView, currentLang *ui.Signal[string], onSelectLang func(string)) {
+func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string], onSelectLang func(string)) {
 	c := ui.Current()
 	pickerOpen := ui.NewSignal(false)
 	filter := ui.NewSignal("")
@@ -189,7 +189,7 @@ func codeBlockHeaderView(b *markdown.CodeBlockView, currentLang *ui.Signal[strin
 							s.Hover(s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary)),
 						).
 						OnClick(func() {
-							c.WriteClipboard(b.Code())
+							c.WriteClipboard(readCode())
 							copied.Set(true)
 							if cancelCopy != nil {
 								cancelCopy()

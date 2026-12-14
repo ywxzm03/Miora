@@ -202,7 +202,7 @@ func (ed *editor) addCursor(dir int) bool {
 			goal = cr.X
 		}
 	}
-	to, _ := ed.verticalMove(from, goal, dir)
+	to, _ := ed.verticalMove(from, goal, dir, false)
 	s := ed.newSel(to, to)
 	s.goal = goal
 	ed.addStack = append(ed.addStack, s.id)

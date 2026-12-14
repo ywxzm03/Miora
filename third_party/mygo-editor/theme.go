@@ -128,9 +128,47 @@ func DefaultTheme(t *ui.Theme) *Theme {
 		tok(TokenInvalid, "#d1242f")
 	}
 	ct.Tokens[TokenHeading].Bold = true
+	ct.Tokens[TokenBoldLink].Bold = true
 	ct.Tokens[TokenStrong].Bold = true
 	ct.Tokens[TokenEmphasis].Italic = true
+	for flags := TokenKind(1); flags < 32; flags++ {
+		st := &ct.Tokens[TokenMarkdown+flags]
+		st.Bold = flags&mdTokenBold != 0
+		st.Italic = flags&mdTokenItalic != 0
+	}
 	return ct
+}
+
+// deriveMarkdownTokens sets the styles of combined Markdown token kinds
+// from the styles of their base kinds.
+func (ct *Theme) deriveMarkdownTokens() {
+	colorOf := func(k TokenKind) style.Color {
+		if c := ct.Tokens[k].Color; c.A > 0 {
+			return c
+		}
+		return ct.Text
+	}
+	link, code, strong := colorOf(TokenLink), colorOf(TokenCode), colorOf(TokenStrong)
+	deleted, emphasis := colorOf(TokenDeleted), colorOf(TokenEmphasis)
+	for flags := TokenKind(1); flags < 32; flags++ {
+		st := &ct.Tokens[TokenMarkdown+flags]
+		st.Bold = flags&mdTokenBold != 0
+		st.Italic = flags&mdTokenItalic != 0
+		switch {
+		case flags&mdTokenLink != 0:
+			st.Color = link
+		case flags&mdTokenCode != 0:
+			st.Color = code
+		case flags&mdTokenBold != 0:
+			st.Color = strong
+		case flags&mdTokenStrike != 0:
+			st.Color = deleted
+		case flags&mdTokenItalic != 0:
+			st.Color = emphasis
+		default:
+			st.Color = ct.Text
+		}
+	}
 }
 
 // resolve fills the zero colors of ct from the default theme for t, and
@@ -175,6 +213,7 @@ func (ct *Theme) resolve(t *ui.Theme) *Theme {
 	for k := range out.Tokens {
 		fill(&out.Tokens[k].Color, def.Tokens[k].Color)
 	}
+	out.deriveMarkdownTokens()
 	return &out
 }
 

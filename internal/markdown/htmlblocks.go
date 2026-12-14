@@ -36,6 +36,21 @@ type DetailsBlock struct {
 	BodyLineOffset int // 0-based line offset of BodyMarkdown relative to the <details> block start
 }
 
+// HTMLContainerEnd returns the closing offset of a details or table block.
+func HTMLContainerEnd(src string) (int, bool) {
+	tag := previewHTMLContainerTag(src)
+	if tag == "" {
+		return 0, false
+	}
+	start := strings.IndexByte(src, '<')
+	after := findTagClose(src, start)
+	if after < 0 {
+		return 0, false
+	}
+	_, end := findMatchingCloseTag(src, after, tag, 0)
+	return end, end > 0
+}
+
 func ParseDetailsBlock(raw string) (DetailsBlock, bool) {
 	src := RestoreBlankLines(raw)
 	trimmed := strings.TrimSpace(src)

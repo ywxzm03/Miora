@@ -32,6 +32,21 @@ type Block struct {
 	Interactive bool
 	// Label names Content's element for assistive technology.
 	Label string
+
+	owner *editor
+	id    int
+}
+
+// CurrentLine is the line of a mounted block after any intervening edits.
+func (b Block) CurrentLine() int {
+	if b.owner != nil {
+		for i := range b.owner.view.blocks {
+			if current := &b.owner.view.blocks[i]; current.id == b.id {
+				return current.Line
+			}
+		}
+	}
+	return b.Line
 }
 
 // appBlock is a block the app gave, with what the editor keeps of it.
@@ -261,18 +276,21 @@ func (ed *editor) standInBox(r Replacement) (top, bottom float64) {
 	return h.top(t.LineOf(r.Start)), h.top(t.LineOf(r.End))
 }
 
-// standInCaretRect returns the full caret cell in text-content coordinates.
+// standInCaretRect returns the caret cell in text-content coordinates.
 // Blocks stay fixed horizontally, so scrollX cancels the text's offset
 // when consumers place this cell in the viewport. Underlines paint only
 // the bottom of the cell; IME anchors and reveal still use its full height.
 // Keep the whole cell in the margin, with a pixel before opaque content.
 func (ed *editor) standInCaretRect(r Replacement) ui.Rect {
 	top, bottom := ed.standInBox(r)
+	height := float32(bottom - top)
 	width := float32(2)
 	if ed.o.cursorShape == CursorBlock || ed.o.cursorShape == CursorUnderline {
 		width = min(ed.view.charWidth, max(0, ed.textX-ed.gutterW-1))
+	} else if ed.o.cursorTextHeight {
+		height = ed.caretHeight(min(height, ed.view.lineHeight), ed.view.ascent, ed.view.descent)
 	}
-	return ui.Rect{X: ed.scrollX - 1 - width, Y: float32(top), W: width, H: float32(bottom - top)}
+	return ui.Rect{X: ed.scrollX - 1 - width, Y: float32(top), W: width, H: height}
 }
 
 // placeBlocks appends to dst the blocks of the lines from y0 to y1 of the

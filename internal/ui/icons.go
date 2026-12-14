@@ -25,6 +25,7 @@ var (
 
 	iconModePreview = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 10s2.8-5 7.4-5 7.4 5 7.4 5-2.8 5-7.4 5-7.4-5-7.4-5Z"/><circle cx="10" cy="10" r="2.2"/></svg>`))
 	iconModeEdit    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M13.6 3.7a1.8 1.8 0 0 1 2.6 2.6L7.6 14.9l-3.4.9.9-3.4 8.5-8.7Z"/><line x1="11.8" y1="5.5" x2="14.4" y2="8.1"/></svg>`))
+	iconModeLive    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.2h7.8M3.5 9.6h6M3.5 14h4.2m6-8.2 2.6 2.6-5.7 5.7-2.9.4.4-2.9 5.6-5.8Z"/></svg>`))
 
 	iconSidebarToggle = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="3.5" width="13.6" height="13" rx="2.6"/><line x1="7.4" y1="3.5" x2="7.4" y2="16.5"/></svg>`))
 
@@ -35,4 +36,10 @@ var (
 
 	iconImage       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4"/><circle cx="7.4" cy="8.1" r="1.3"/><path d="M3.4 14.3 7.6 10.6a1.1 1.1 0 0 1 1.5.1l2.2 2.2 1.8-1.6a1.1 1.1 0 0 1 1.5.1l2 2.2"/></svg>`))
 	iconImageBroken = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15.4 16.2H5.2a2.4 2.4 0 0 1-2.4-2.4V6.2c0-.5.2-1 .5-1.4"/><path d="M7.2 3.8h7.6a2.4 2.4 0 0 1 2.4 2.4v7.2"/><line x1="2.8" y1="2.8" x2="17.2" y2="17.2"/><path d="M3.6 13.9 7.2 10.7a1 1 0 0 1 1.4.1l1.7 1.7"/></svg>`))
+
+	// 选区格式工具条图标，形状与 Lucide 一致
+	iconFormatBold   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/></svg>`))
+	iconFormatItalic = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/></svg>`))
+	iconFormatCode   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`))
+	iconFormatStrike = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/></svg>`))
 )

@@ -1,0 +1,725 @@
+package ui
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/mdxeditor"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+
+	"mdx/internal/app"
+	mdxmd "mdx/internal/markdown"
+	"mdx/internal/media"
+)
+
+func TestLiveImageViewerOpensFromMenuAndDoubleClick(t *testing.T) {
+	const source = "![测试图片](fixture.png)"
+	live := &liveReader{
+		st:  &editor.State{Buffer: editor.NewBuffer(source)},
+		ctx: &previewRenderCtx{th: markdownTheme()},
+	}
+	pixels, err := png.Decode(bytes.NewReader(makeTestPNGBytes(t, 160, 80, liveImageFixtureColor)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bitmap := ui.NewBitmap(pixels)
+	opened := 0
+	tt := ui.NewTester(func() {
+		live.liveImageItem(mdxmd.ImageItem{Src: "fixture.png", Alt: "测试图片", End: len(source)},
+			liveRange{0, len(source)}, 640, imageLoadResult{status: imgReady, src: bitmap}, nil,
+			func(title string, src ui.ImageSource) {
+				if title != "测试图片" || src != bitmap {
+					t.Errorf("viewer got the wrong image: %q, %v", title, src)
+				}
+				opened++
+			})
+	}, 640, 480)
+	t.Cleanup(tt.Close)
+	picture, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("rendered image is missing")
+	}
+	tt.ClickAt(picture.Center())
+	if opened != 0 {
+		t.Fatal("a single click opened the viewer")
+	}
+	tt.ClickCount(picture.Center(), 2)
+	waitApp(t, tt, func() bool { return opened == 1 })
+	if _, open := tt.AccessByRole(ui.RoleMenu, ""); open {
+		t.Fatal("double click opened the image menu")
+	}
+	openLiveImageMenu(t, tt)
+	if err := tt.Click("查看图片"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return opened == 2 })
+}
+
+func TestLiveImageViewerZoomsWithPinchAndWheel(t *testing.T) {
+	bitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 80)))
+	tt := ui.NewTester(func() { liveImageViewer("查看图片", bitmap) }, 400, 300)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	picture, ok := tt.Find("查看图片")
+	if !ok {
+		t.Fatal("viewer has no image")
+	}
+	tt.Pinch(picture.Center(), 1.5)
+	pinched, _ := tt.Find("查看图片")
+	if abs(pinched.W-picture.W*1.5) > 1 || abs(pinched.H-picture.H*1.5) > 1 {
+		t.Fatalf("pinch resized the image from %+v to %+v", picture, pinched)
+	}
+	tt.Scroll(pinched.Center(), 0, 40)
+	scrolled, _ := tt.Find("查看图片")
+	if scrolled.W >= pinched.W || scrolled.H >= pinched.H {
+		t.Fatalf("scroll down did not zoom out: %+v to %+v", pinched, scrolled)
+	}
+	tt.Scroll(scrolled.Center(), 0, -40)
+	zoomed, _ := tt.Find("查看图片")
+	if abs(zoomed.W-pinched.W) > 1 || abs(zoomed.H-pinched.H) > 1 {
+		t.Fatalf("opposite wheel steps did not restore zoom: %+v, want %+v", zoomed, pinched)
+	}
+}
+
+func TestLiveImageMenuDeletesOnlyTheImage(t *testing.T) {
+	a, tt, source := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	before := st.Buffer.String()
+	openLiveImageMenu(t, tt)
+	assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "查看源码", "删除图片"})
+	if _, ok := tt.AccessByRole(ui.RoleSeparator, ""); !ok {
+		t.Fatal("the deletion group has no separator")
+	}
+	if err := tt.Click("删除图片"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := st.Buffer.String(), strings.Replace(before, source, "", 1); got != want {
+		t.Fatalf("menu deletion = %q, want %q", got, want)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if got := st.Buffer.String(); got != before {
+		t.Fatalf("undo = %q, want %q", got, before)
+	}
+}
+
+func TestLiveImageNavigationHasNoSideCarets(t *testing.T) {
+	a, tt, source := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	text := st.Buffer.String()
+	imageEnd := strings.Index(text, source) + len(source)
+	before := strings.IndexByte(text, '\n')
+	after := strings.Index(text, "后续正文")
+	picture, _ := tt.Find("测试图片")
+	tt.ClickAt(picture.Center())
+	for _, step := range []struct {
+		key  ui.Key
+		want int
+	}{
+		{ui.KeyLeft, before}, {ui.KeyRight, imageEnd},
+		{ui.KeyRight, after}, {ui.KeyLeft, imageEnd},
+	} {
+		tt.Key(0, step.key)
+		tt.Advance(250 * time.Millisecond)
+		if got := st.Cursor(); got != step.want {
+			t.Fatalf("%v placed caret at %d, want %d", step.key, got, step.want)
+		}
+	}
+	tt.ClickAt(ui.Point{X: picture.X + picture.W + 20, Y: picture.Center().Y})
+	if st.Cursor() != imageEnd {
+		t.Fatalf("click beside the image placed caret at %d, want image selection %d", st.Cursor(), imageEnd)
+	}
+	if st.CursorShape != editor.CursorNone {
+		t.Fatal("selected image leaves the editor caret visible")
+	}
+}
+
+func TestLiveImageSelectionAndDelete(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		click  bool
+		key    ui.Key
+		remote bool
+	}{
+		{"clicked local image", true, ui.KeyBackspace, false},
+		{"caret after remote image", false, ui.KeyDelete, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt, source := openLiveImageFixture(t, tc.remote)
+			st := a.ActiveTab().Editor
+			before := st.Buffer.String()
+			end := strings.Index(before, source) + len(source)
+			picture, _ := tt.Find("测试图片")
+			rest := tt.Image()
+			if tc.click {
+				tt.ClickAt(picture.Center())
+			} else {
+				st.Select(end+1, end+1)
+				tt.Frame()
+				tt.Key(0, ui.KeyUp)
+			}
+			if got := st.Cursor(); got != end {
+				t.Errorf("image caret = %d, want %d", got, end)
+			}
+			selected := tt.Image()
+			x, y := int(picture.Center().X), int(picture.Y)
+			blueBorder := false
+			for row := y - 1; row <= y+2; row++ {
+				pixel := selected.RGBAAt(x, row)
+				if pixel != rest.RGBAAt(x, row) && pixel.B > 190 && int(pixel.B)-int(pixel.R) > 130 {
+					blueBorder = true
+				}
+			}
+			if !blueBorder {
+				t.Error("selected image has no blue border")
+			}
+			tt.Key(0, tc.key)
+			if got, want := st.Buffer.String(), strings.Replace(before, source, "", 1); got != want {
+				t.Fatalf("delete = %q, want %q (caret before Delete should be at %d)", got, want, end)
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if got := st.Buffer.String(); got != before {
+				t.Fatalf("undo = %q, want %q", got, before)
+			}
+		})
+	}
+}
+
+func TestLiveImageSelectionFramesDisplayedPixels(t *testing.T) {
+	a, tt, source := openLiveImageFixtureSize(t, false, 1764, 374)
+	st := a.ActiveTab().Editor
+	tt.SetScale(2)
+	tt.Advance(250 * time.Millisecond)
+	picture, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("wide image is missing")
+	}
+	before := tt.Image()
+	var content image.Rectangle
+	for y := before.Bounds().Min.Y; y < before.Bounds().Max.Y; y++ {
+		for x := before.Bounds().Min.X; x < before.Bounds().Max.X; x++ {
+			if before.RGBAAt(x, y) == liveImageFixtureColor {
+				content = content.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	if content.Empty() {
+		t.Fatal("wide image has no displayed pixels")
+	}
+	center := content.Min.Add(content.Size().Div(2))
+	tt.ClickAt(ui.Point{X: float32(center.X) / 2, Y: float32(center.Y) / 2})
+	end := strings.Index(st.Buffer.String(), source) + len(source)
+	if st.Cursor() != end {
+		t.Fatalf("click placed caret at %d, want image end %d", st.Cursor(), end)
+	}
+	tt.Advance(250 * time.Millisecond)
+	after := tt.Image()
+	for _, probe := range []struct {
+		name string
+		at   image.Point
+		step image.Point
+	}{
+		{"top", image.Pt(center.X, content.Min.Y), image.Pt(0, 1)},
+		{"bottom", image.Pt(center.X, content.Max.Y-1), image.Pt(0, 1)},
+		{"left", image.Pt(content.Min.X, center.Y), image.Pt(1, 0)},
+		{"right", image.Pt(content.Max.X-1, center.Y), image.Pt(1, 0)},
+	} {
+		found := false
+		for delta := -2; delta <= 2; delta++ {
+			pos := probe.at.Add(probe.step.Mul(delta))
+			if pixel := after.RGBAAt(pos.X, pos.Y); pixel != before.RGBAAt(pos.X, pos.Y) &&
+				pixel.B > 190 && int(pixel.B)-int(pixel.R) > 130 {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing thin blue border on %s of displayed image at %v (image %v, element %+v)", probe.name, probe.at, content, picture)
+		}
+	}
+}
+
+func TestLiveImageMenuOpensAndClosesWithoutAnimation(t *testing.T) {
+	_, tt, _ := openLiveImageFixture(t, false)
+	rest := tt.Image()
+	picture, _ := tt.Find("测试图片")
+	tt.RightClickAt(picture.Center())
+	row, ok := tt.Find("查看源码")
+	if !ok {
+		t.Fatal("source menu item is missing")
+	}
+	area := image.Rect(int(row.X+10), int(row.Y+4), int(row.X+75), int(row.Y+row.H-4))
+	opened := tt.Image()
+	tt.Advance(200 * time.Millisecond)
+	if !bytes.Equal(opened.SubImage(area).(*image.RGBA).Pix, tt.Image().SubImage(area).(*image.RGBA).Pix) {
+		t.Error("the first menu frame differs from the settled frame")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if !bytes.Equal(rest.SubImage(area).(*image.RGBA).Pix, tt.Image().SubImage(area).(*image.RGBA).Pix) {
+		t.Error("menu pixels remain in the frame after closing")
+	}
+}
+
+func TestLiveImageMenuCopiesLocalAndRemoteImage(t *testing.T) {
+	for _, kind := range []string{"local", "remote"} {
+		t.Run(kind, func(t *testing.T) {
+			_, tt, _ := openLiveImageFixture(t, kind == "remote")
+			openLiveImageMenu(t, tt)
+			assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "查看源码", "删除图片"})
+			if _, ok := tt.Find("50%"); ok {
+				t.Fatal("zoom presets should only appear in the zoom submenu")
+			}
+			if err := tt.Click("复制图片"); err != nil {
+				t.Fatal(err)
+			}
+			waitApp(t, tt, func() bool {
+				_, ok := tt.ClipboardData().Preferred(transfer.PNG)
+				return ok
+			})
+			data, err := tt.ClipboardData().Read(transfer.PNG)
+			if err != nil {
+				t.Fatal(err)
+			}
+			picture, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bounds := picture.Bounds(); bounds.Dx() != 160 || bounds.Dy() != 80 {
+				t.Fatalf("copied image is %v, want the original 160×80 pixels", bounds)
+			}
+			if got := color.RGBAModel.Convert(picture.At(10, 10)); got != liveImageFixtureColor {
+				t.Fatalf("copied image pixel = %v, want %v", got, liveImageFixtureColor)
+			}
+			if _, _, _, alpha := picture.At(0, 0).RGBA(); alpha != 0 {
+				t.Fatalf("copied image lost transparency: alpha = %d", alpha)
+			}
+		})
+	}
+}
+
+func TestLiveImageZoomUsesSubmenuAndCustomInput(t *testing.T) {
+	a, tt, _ := openLiveImageFixture(t, false)
+	openZoom := func() {
+		openLiveImageMenu(t, tt)
+		if err := tt.Hover("缩放图片"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(500 * time.Millisecond)
+	}
+	openZoom()
+	for _, label := range []string{"25%", "33%", "50%", "67%", "100%", "150%", "200%", "自定义"} {
+		role := ui.RoleMenuItemRadio
+		if label == "自定义" {
+			role = ui.RoleMenuItem
+		}
+		if _, ok := tt.AccessByRole(role, label); !ok {
+			t.Errorf("zoom submenu is missing %q", label)
+		}
+	}
+	if err := tt.Click("50%"); err != nil {
+		t.Fatal(err)
+	}
+	assertLiveImageWidth(t, tt, 80)
+	const zoomed = `<img src="fixture.png" alt="测试图片" style="zoom: 50%;">`
+	if got, want := a.ActiveTab().Editor.Buffer.String(), "# 图片验收\n\n"+zoomed+"\n\n后续正文\n"; got != want {
+		t.Fatalf("zoom source = %q, want %q", got, want)
+	}
+	openLiveImageMenu(t, tt)
+	if err := tt.Click("查看源码"); err != nil {
+		t.Fatal(err)
+	}
+	if field, ok := tt.AccessByRole(ui.RoleTextField, "图片源码"); !ok || field.Value != zoomed {
+		t.Fatalf("image source after zoom = %+v, want %q", field, zoomed)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(250 * time.Millisecond)
+	openZoom()
+	if err := tt.Click("自定义"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "自定义缩放"); !ok {
+		t.Fatal("custom zoom input is missing")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("75")
+	tt.Key(0, ui.KeyEnter)
+	assertLiveImageWidth(t, tt, 120)
+	if got := a.ActiveTab().Editor.Buffer.String(); !strings.Contains(got, `style="zoom: 75%;"`) {
+		t.Fatalf("custom zoom source = %q, want zoom: 75%%", got)
+	}
+}
+
+func TestLiveImageZoomRewritesSource(t *testing.T) {
+	for _, tc := range []struct {
+		name, markup, want string
+		width              float32
+		textDiv            float32
+	}{
+		{
+			name:   "HTML width",
+			markup: `<img src="fixture.png" alt="测试图片" width="300">`,
+			want:   `<img src="fixture.png" alt="测试图片" width="300" style="zoom: 50%;">`,
+			width:  150,
+		},
+		{
+			name:    "CSS keeps width and height",
+			markup:  `<img src="fixture.png" alt="测试图片" style="width: 50%; height: auto;">`,
+			want:    `<img src="fixture.png" alt="测试图片" style="width: 50%; height: auto; zoom: 50%;">`,
+			textDiv: 4,
+		},
+		{
+			name:    "CSS replaces existing zoom",
+			markup:  `<img src="fixture.png" alt="测试图片" style="width: 50%; zoom: 25%; height: auto;">`,
+			want:    `<img src="fixture.png" alt="测试图片" style="width: 50%; zoom: 50%; height: auto;">`,
+			textDiv: 4,
+		},
+		{
+			name:   "Markdown image",
+			markup: `![测试图片](fixture.png)`,
+			want:   `<img src="fixture.png" alt="测试图片" style="zoom: 50%;">`,
+			width:  80,
+		},
+		{
+			name:   "linked Markdown image",
+			markup: `[![测试图片](fixture.png)](https://example.org)`,
+			want:   `<a href="https://example.org"><img src="fixture.png" alt="测试图片" style="zoom: 50%;"></a>`,
+			width:  80,
+		},
+		{
+			name:   "Markdown badge row",
+			markup: `[![测试图片](fixture.png)](https://example.org) [![第二张](fixture.png)](https://example.org)`,
+			want:   `<a href="https://example.org"><img src="fixture.png" alt="测试图片" style="zoom: 50%;"></a> <a href="https://example.org"><img src="fixture.png" alt="第二张"></a>`,
+			width:  80,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt, _ := openLiveImageFixture(t, false)
+			st := a.ActiveTab().Editor
+			const before = "# 图片验收\n\n"
+			const after = "\n\n后续正文\n"
+			st.Buffer.Edit(editor.Edit{Start: len(before), End: st.Buffer.Snapshot().LineEnd(2), Text: tc.markup})
+			tt.Advance(250 * time.Millisecond)
+			openLiveImageMenu(t, tt)
+			if err := tt.Hover("缩放图片"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(500 * time.Millisecond)
+			if err := tt.Click("50%"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(250 * time.Millisecond)
+			if got, want := st.Buffer.String(), before+tc.want+after; got != want {
+				t.Fatalf("zoomed source = %q, want %q", got, want)
+			}
+			wantWidth := tc.width
+			if tc.textDiv > 0 {
+				wantWidth = st.TextWidth() / tc.textDiv
+			}
+			assertLiveImageWidth(t, tt, wantWidth)
+		})
+	}
+}
+
+func TestLiveImageZoomSurvivesEditsBeforeImage(t *testing.T) {
+	a, tt, _ := openLiveImageFixture(t, false)
+	openZoom := func() {
+		openLiveImageMenu(t, tt)
+		if err := tt.Hover("缩放图片"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(500 * time.Millisecond)
+	}
+	openZoom()
+	if err := tt.Click("50%"); err != nil {
+		t.Fatal(err)
+	}
+	assertLiveImageWidth(t, tt, 80)
+
+	a.ActiveTab().Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "# 上方新增\n\n"})
+	assertLiveImageWidth(t, tt, 80)
+}
+
+func TestLiveImageZoomPreservesSelection(t *testing.T) {
+	a, tt, _ := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	picture, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("rendered image is missing")
+	}
+	tt.ClickAt(picture.Center())
+	tt.Advance(250 * time.Millisecond)
+	openLiveImageMenu(t, tt)
+	if err := tt.Hover("缩放图片"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(500 * time.Millisecond)
+	if err := tt.Click("50%"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	if got := st.Buffer.String(); !strings.Contains(got, `style="zoom: 50%;"`) {
+		t.Fatalf("zoomed source = %q", got)
+	}
+	tt.Key(0, ui.KeyDelete)
+	if got := st.Buffer.String(); strings.Contains(got, "<img") {
+		t.Fatalf("selected zoomed image was not deleted: %q", got)
+	}
+}
+
+func TestLiveImagesRenderMarkdownHTMLAndCSS(t *testing.T) {
+	a, tt, _ := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	const label = `alt="测试图片"`
+	for _, tc := range []struct {
+		name, markup string
+		width, ratio float32
+	}{
+		{"Markdown", `![测试图片](fixture.png)`, 160, 2},
+		{"HTML width", `<img src="fixture.png" ` + label + ` width="300">`, 300, 2},
+		{"CSS percent", `<img src="fixture.png" ` + label + ` style="width: 50%; height: auto;">`, 0, 2},
+		{"CSS overrides HTML", `<img src="fixture.png" ` + label + ` width="300" height="100" style="width: 50%; height: auto;">`, 0, 2},
+		{"CSS restores natural size", `<img src="fixture.png" ` + label + ` width="300" height="100" style="width: auto; height: auto;">`, 160, 2},
+		{"CSS zoom and HTML width", `<img src="fixture.png" ` + label + ` width="300" style="zoom: 50%;">`, 150, 2},
+		{"CSS zoom and percent width", `<img src="fixture.png" ` + label + ` style="width: 50%; zoom: 50%;">`, -1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := st.Buffer.Snapshot()
+			st.Buffer.Edit(editor.Edit{Start: snap.LineStart(2), End: snap.LineEnd(2), Text: tc.markup})
+			tt.Advance(250 * time.Millisecond)
+			picture, ok := tt.Find("测试图片")
+			if !ok {
+				t.Fatalf("image did not render from %q", tc.markup)
+			}
+			want := tc.width
+			if want == 0 {
+				want = st.TextWidth() / 2
+			} else if want < 0 {
+				want = st.TextWidth() / 4
+			}
+			if abs(picture.W-want) > 1 || abs(picture.H-want/tc.ratio) > 1 {
+				t.Fatalf("image = %gx%g, want %gx%g", picture.W, picture.H, want, want/tc.ratio)
+			}
+		})
+	}
+}
+
+func TestLiveImagePercentWidthReservesItsHeightAfterResize(t *testing.T) {
+	a, tt, _ := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	const source = `<img src="fixture.png" alt="百分比图片" style="width: 50%; height: auto;">` +
+		"\n\n![后续图片](fixture.png)\n"
+	st.Buffer.Edit(editor.Edit{Start: 0, End: st.Buffer.Snapshot().Len(), Text: source})
+	for _, width := range []float32{1080, 920} {
+		tt.Resize(width, 700)
+		tt.Advance(250 * time.Millisecond)
+		picture, ok := tt.Find("百分比图片")
+		following, next := tt.Find("后续图片")
+		if !ok || !next || abs(picture.W-st.TextWidth()/2) > 1 || following.Y < picture.Y+picture.H {
+			t.Fatalf("at window width %g: image %+v and next image %+v, editor text width %g", width, picture, following, st.TextWidth())
+		}
+	}
+}
+
+func TestLiveHTMLAndCSSImagesUseImageContextMenu(t *testing.T) {
+	for _, markup := range []string{
+		`<img src="fixture.png" width="300">`,
+		`<img src="fixture.png" style="width: 50%; height: auto;">`,
+	} {
+		t.Run(markup, func(t *testing.T) {
+			a, tt, _ := openLiveImageFixture(t, false)
+			st := a.ActiveTab().Editor
+			const before = "# 图片验收\n\n"
+			const after = "\n\n后续正文\n"
+			st.Buffer.Edit(editor.Edit{Start: len(before), End: st.Buffer.Snapshot().LineEnd(2), Text: markup})
+			waitApp(t, tt, func() bool {
+				_, ok := tt.AccessByRole(ui.RoleImage, "图片")
+				return ok
+			})
+			openMenu := func() {
+				t.Helper()
+				picture, ok := tt.AccessByRole(ui.RoleImage, "图片")
+				if !ok {
+					t.Fatal("HTML image is missing")
+				}
+				tt.RightClickAt(picture.Bounds.Center())
+				assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "查看源码", "删除图片"})
+			}
+			openMenu()
+			if err := tt.Click("查看源码"); err != nil {
+				t.Fatal(err)
+			}
+			field, ok := tt.AccessByRole(ui.RoleTextField, "图片源码")
+			if !ok || field.ReadOnly || field.Value != markup {
+				t.Fatalf("image source field = %+v, want editable %q", field, markup)
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(250 * time.Millisecond)
+			openMenu()
+			if err := tt.Click("删除图片"); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.Buffer.String(); got != before+after {
+				t.Fatalf("delete affected other content: %q", got)
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if got := st.Buffer.String(); got != before+markup+after {
+				t.Fatalf("undo restored %q", got)
+			}
+		})
+	}
+}
+
+func TestLivePastedImageUsesImageContextMenu(t *testing.T) {
+	a, tt := openLiveReader(t, "# 图片验收\n\n后续正文\n")
+	st := a.ActiveTab().Editor
+	before := strings.TrimSpace(st.Buffer.String())
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 160, 80))); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, encoded.Bytes()))))
+	end := st.Buffer.Snapshot().Len()
+	st.Select(end, end)
+	tt.Key(ui.Cmd, ui.KeyV)
+	waitApp(t, tt, func() bool {
+		_, ok := tt.AccessByRole(ui.RoleImage, "图片")
+		return ok
+	})
+	picture, ok := tt.AccessByRole(ui.RoleImage, "图片")
+	if !ok {
+		t.Fatal("pasted image is missing")
+	}
+	tt.RightClickAt(picture.Bounds.Center())
+	assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "查看源码", "删除图片"})
+	if err := tt.Click("删除图片"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(st.Buffer.String()); got != before {
+		t.Fatalf("deleting pasted image left %q, want %q", got, before)
+	}
+}
+
+func TestLiveImageMarkdownSourceIsEditableInPopover(t *testing.T) {
+	a, tt, source := openLiveImageFixture(t, true)
+	openLiveImageMenu(t, tt)
+	if err := tt.Click("查看源码"); err != nil {
+		t.Fatal(err)
+	}
+	field, ok := tt.AccessByRole(ui.RoleTextField, "图片源码")
+	if !ok || field.ReadOnly || field.Value != source {
+		t.Fatalf("source popover field = %+v, want editable %q", field, source)
+	}
+	for _, label := range []string{"确认", "取消"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, label); ok {
+			t.Errorf("source popover has a %q button", label)
+		}
+	}
+	updated := strings.Replace(source, "测试图片", "更新图片", 1)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(updated)
+	tt.ClickAt(ui.Point{X: 1040, Y: 620})
+	if got, want := a.ActiveTab().Editor.Buffer.String(), "# 图片验收\n\n"+updated+"\n\n后续正文\n"; got != want {
+		t.Fatalf("source after editing the image = %q, want %q", got, want)
+	}
+}
+
+func TestLiveImageSourceShowsFullLinkedMarkup(t *testing.T) {
+	source := `[![测试图片](fixture.png "图片标题")](https://example.org/` + strings.Repeat("long-path/", 30) + ` "链接标题")`
+	a, tt, _ := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	const before = "# 图片验收\n\n"
+	const after = "\n\n后续正文\n"
+	st.Buffer.Edit(editor.Edit{Start: len(before), End: st.Buffer.Snapshot().LineEnd(2), Text: source})
+	tt.Advance(250 * time.Millisecond)
+	openLiveImageMenu(t, tt)
+	if err := tt.Click("查看源码"); err != nil {
+		t.Fatal(err)
+	}
+	field, ok := tt.AccessByRole(ui.RoleTextField, "图片源码")
+	if !ok || field.Value != source {
+		t.Fatalf("displayed source = %q, want %q", field.Value, source)
+	}
+	if field.Bounds.H < 100 {
+		t.Errorf("long source field too short: %+v", field.Bounds)
+	}
+	updated := strings.Replace(source, "链接标题", "更新链接", 1)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(updated)
+	tt.Key(0, ui.KeyEscape)
+	if got := st.Buffer.String(); got != before+updated+after {
+		t.Fatalf("editing the whole source produced %q", got)
+	}
+}
+
+var liveImageFixtureColor = color.RGBA{R: 25, G: 120, B: 185, A: 255}
+
+func openLiveImageFixture(t *testing.T, remote bool) (*app.App, *ui.Tester, string) {
+	t.Helper()
+	return openLiveImageFixtureSize(t, remote, 160, 80)
+}
+
+func openLiveImageFixtureSize(t *testing.T, remote bool, width, height int) (*app.App, *ui.Tester, string) {
+	t.Helper()
+	dir := t.TempDir()
+	picture := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(picture, picture.Bounds(), image.NewUniform(liveImageFixtureColor), image.Point{}, draw.Src)
+	picture.SetRGBA(0, 0, color.RGBA{})
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, picture); err != nil {
+		t.Fatal(err)
+	}
+	fixture := encoded.Bytes()
+	src := "fixture.png"
+	if remote {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(fixture)
+		}))
+		t.Cleanup(server.Close)
+		src = server.URL + "/fixture.png"
+	} else if err := os.WriteFile(filepath.Join(dir, src), fixture, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	imageSource := "![测试图片](" + src + ")"
+	file := filepath.Join(dir, "images.md")
+	if err := os.WriteFile(file, []byte("# 图片验收\n\n"+imageSource+"\n\n后续正文\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(newViewWithMedia(a, media.NewLoader(media.Options{DisableDiskCache: true})), 1080, 700)
+	t.Cleanup(tt.Close)
+	a.OpenFile(file)
+	waitApp(t, tt, func() bool {
+		_, ok := tt.Find("测试图片")
+		return ok
+	})
+	return a, tt, imageSource
+}
+
+func openLiveImageMenu(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	picture, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("rendered image is missing")
+	}
+	tt.RightClickAt(picture.Center())
+	tt.Advance(250 * time.Millisecond)
+}
+
+func assertLiveImageWidth(t *testing.T, tt *ui.Tester, want float32) {
+	t.Helper()
+	waitApp(t, tt, func() bool {
+		picture, ok := tt.Find("测试图片")
+		return ok && abs(picture.W-want) <= 1
+	})
+}

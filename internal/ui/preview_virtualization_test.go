@@ -418,6 +418,8 @@ func TestVirtualPreviewModeSwitchRestoresOutlinePosition(t *testing.T) {
 	}
 	a.ToggleViewMode()
 	tt.Frame()
+	a.ToggleViewMode()
+	tt.Frame()
 	for range 30 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()

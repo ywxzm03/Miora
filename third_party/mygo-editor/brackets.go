@@ -37,7 +37,7 @@ func (ed *editor) bracketPairs() (opens, closes string) {
 }
 
 func bracketToken(k TokenKind) bool {
-	return k != TokenString && k != TokenComment && k != TokenRegexp && k != TokenEscape && k != TokenCode
+	return k != TokenString && k != TokenComment && k != TokenRegexp && k != TokenEscape && !markdownTokenHasCode(k)
 }
 
 // matchBracket finds the bracket matching the one at off.

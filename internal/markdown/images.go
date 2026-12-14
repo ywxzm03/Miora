@@ -21,14 +21,19 @@ const (
 
 // ImageItem describes a single image extracted from Markdown or HTML block syntax.
 type ImageItem struct {
-	Src      string
-	Alt      string
-	Title    string
-	Link     string
-	Width    float32 // explicit DIP width (> 0 when set)
-	Height   float32 // explicit DIP height (> 0 when set)
-	WidthPct float32 // percentage width in (0, 100] when set
-	Zoom     float32 // CSS zoom multiplier (e.g. 0.5 for 50%) when set
+	Src       string
+	Alt       string
+	Title     string
+	Link      string
+	LinkTitle string
+	LinkStart int // Markdown link wrapper source range, zero when not wrapped
+	LinkEnd   int
+	Width     float32 // explicit DIP width (> 0 when set)
+	Height    float32 // explicit DIP height (> 0 when set)
+	WidthPct  float32 // percentage width in (0, 100] when set
+	Zoom      float32 // CSS zoom multiplier (e.g. 0.5 for 50%) when set
+	Start     int     // source byte range, including the image syntax
+	End       int
 }
 
 // ImageBlock is a standalone Markdown or HTML block composed solely of images (optionally wrapped in links).
@@ -43,7 +48,7 @@ func ExtractImageBlock(d *parser.Document, blockIdx int) (ImageBlock, bool) {
 	b := d.Block(blockIdx)
 	switch b.Kind {
 	case parser.HTMLBlock:
-		return parseHTMLImageBlock(d.Lines(blockIdx))
+		return extractHTMLImages(d, blockIdx)
 	case parser.Paragraph:
 		return extractParagraphImages(d, blockIdx)
 	default:
@@ -77,7 +82,7 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 		}
 	}
 	if hasHTML && onlyHTML {
-		return parseHTMLImageBlock(d.Lines(blockIdx))
+		return extractHTMLImages(d, blockIdx)
 	}
 
 	var items []ImageItem
@@ -93,12 +98,14 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 				Src:   n.Dest,
 				Alt:   parser.PlainText(in[k+1 : n.Next]),
 				Title: n.Title,
+				Start: n.Start,
+				End:   n.End,
 			})
 		case parser.Link:
 			if n.Pending {
 				return ImageBlock{}, false
 			}
-			linkImgs, ok := extractLinkImages(in, k+1, n.Next, n.Dest, n.Title)
+			linkImgs, ok := extractLinkImages(in, k+1, n.Next, n.Dest, n.Title, n.Start, n.End)
 			if !ok {
 				return ImageBlock{}, false
 			}
@@ -125,7 +132,75 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 	}, true
 }
 
-func extractLinkImages(in []parser.Inline, from, to int, href, linkTitle string) ([]ImageItem, bool) {
+// ExtractLeadingImageBlock 提取段落开头独占若干行的图片，返回最后一张图片源码的结束位置
+func ExtractLeadingImageBlock(d *parser.Document, blockIdx int) (ImageBlock, int, bool) {
+	b := d.Block(blockIdx)
+	if b.Kind != parser.Paragraph {
+		return ImageBlock{}, 0, false
+	}
+	in := d.Inlines(blockIdx)
+	if len(in) == 0 {
+		return ImageBlock{}, 0, false
+	}
+	var items []ImageItem
+	lineBreak, sawBreak := false, false
+	end := 0
+	for k := 0; k < len(in); k = in[k].Next {
+		n := &in[k]
+		switch n.Kind {
+		case parser.Image:
+			if n.Pending {
+				return ImageBlock{}, 0, false
+			}
+			if lineBreak {
+				sawBreak = true
+			}
+			items = append(items, ImageItem{
+				Src:   n.Dest,
+				Alt:   parser.PlainText(in[k+1 : n.Next]),
+				Title: n.Title,
+				Start: n.Start,
+				End:   n.End,
+			})
+			lineBreak = false
+			end = n.End
+		case parser.Link:
+			if n.Pending {
+				return ImageBlock{}, 0, false
+			}
+			linkImgs, ok := extractLinkImages(in, k+1, n.Next, n.Dest, n.Title, n.Start, n.End)
+			if !ok {
+				return ImageBlock{}, 0, false
+			}
+			if lineBreak {
+				sawBreak = true
+			}
+			items = append(items, linkImgs...)
+			lineBreak = false
+			end = n.End
+		case parser.SoftBreak, parser.LineBreak:
+			if len(items) == 0 {
+				return ImageBlock{}, 0, false
+			}
+			lineBreak = true
+		case parser.Text:
+			if strings.TrimSpace(n.Text) != "" {
+				if lineBreak && len(items) > 0 {
+					return ImageBlock{Items: items, Align: ImageAlignStart, Inline: len(items) > 1 && !sawBreak}, end, true
+				}
+				return ImageBlock{}, 0, false
+			}
+		default:
+			if lineBreak && len(items) > 0 {
+				return ImageBlock{Items: items, Align: ImageAlignStart, Inline: len(items) > 1 && !sawBreak}, end, true
+			}
+			return ImageBlock{}, 0, false
+		}
+	}
+	return ImageBlock{}, 0, false
+}
+
+func extractLinkImages(in []parser.Inline, from, to int, href, linkTitle string, linkStart, linkEnd int) ([]ImageItem, bool) {
 	var items []ImageItem
 	for k := from; k < to; k = in[k].Next {
 		n := &in[k]
@@ -139,10 +214,15 @@ func extractLinkImages(in []parser.Inline, from, to int, href, linkTitle string)
 				title = linkTitle
 			}
 			items = append(items, ImageItem{
-				Src:   n.Dest,
-				Alt:   parser.PlainText(in[k+1 : n.Next]),
-				Title: title,
-				Link:  href,
+				Src:       n.Dest,
+				Alt:       parser.PlainText(in[k+1 : n.Next]),
+				Title:     title,
+				Link:      href,
+				LinkTitle: linkTitle,
+				LinkStart: linkStart,
+				LinkEnd:   linkEnd,
+				Start:     n.Start,
+				End:       n.End,
 			})
 		case parser.SoftBreak, parser.LineBreak:
 		case parser.Text:
@@ -156,6 +236,29 @@ func extractLinkImages(in []parser.Inline, from, to int, href, linkTitle string)
 	return items, len(items) > 0
 }
 
+func extractHTMLImages(d *parser.Document, blockIdx int) (ImageBlock, bool) {
+	raw := d.Lines(blockIdx)
+	block, ok := parseHTMLImageBlock(raw)
+	if !ok {
+		return block, false
+	}
+	b := d.Block(blockIdx)
+	remaining := d.Source()[b.Start:b.End]
+	offset := b.Start
+	for i := range block.Items {
+		item := &block.Items[i]
+		tag := raw[item.Start:item.End]
+		at := strings.Index(remaining, tag)
+		item.Start, item.End = 0, 0
+		if at >= 0 {
+			item.Start, item.End = offset+at, offset+at+len(tag)
+			offset = item.End
+			remaining = remaining[at+len(tag):]
+		}
+	}
+	return block, true
+}
+
 func parseHTMLImageBlock(raw string) (ImageBlock, bool) {
 	z := html.NewTokenizer(strings.NewReader(raw))
 	var (
@@ -163,10 +266,13 @@ func parseHTMLImageBlock(raw string) (ImageBlock, bool) {
 		alignSet  bool
 		linkStack []string
 		sawBreak  bool
+		offset    int
 	)
 
 	for {
 		tt := z.Next()
+		start := offset
+		offset += len(z.Raw())
 		switch tt {
 		case html.ErrorToken:
 			if z.Err() == io.EOF && len(block.Items) > 0 {
@@ -226,6 +332,8 @@ func parseHTMLImageBlock(raw string) (ImageBlock, bool) {
 					Src:   src,
 					Alt:   attrs["alt"],
 					Title: attrs["title"],
+					Start: start,
+					End:   offset,
 				}
 				if len(linkStack) > 0 {
 					item.Link = linkStack[len(linkStack)-1]
@@ -307,15 +415,11 @@ func applyImageSizing(item *ImageItem, widthAttr, heightAttr, styleAttr string) 
 		val := strings.TrimSpace(v)
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "width":
-			if px, pct := parseDimension(val); px > 0 {
-				item.Width = px
-				item.WidthPct = 0
-			} else if pct > 0 {
-				item.WidthPct = pct
-				item.Width = 0
+			if px, pct := parseDimension(val); px > 0 || pct > 0 || strings.EqualFold(val, "auto") {
+				item.Width, item.WidthPct = px, pct
 			}
 		case "height":
-			if px, _ := parseDimension(val); px > 0 {
+			if px, _ := parseDimension(val); px > 0 || strings.EqualFold(val, "auto") {
 				item.Height = px
 			}
 		case "zoom":
