@@ -58,6 +58,39 @@ func TestLiveReaderTripleClickDragSelectsToParagraphEnd(t *testing.T) {
 	}
 }
 
+func TestLiveReaderSelectionDoesNotPaintGrayBehindHeading(t *testing.T) {
+	const heading = "HTML / CSS 图片菜单验收"
+	const source = "# " + heading + "\n\n正文\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	st.Select(len(source), len(source))
+	tt.Frame()
+	before := tt.Image()
+
+	start, end := len("# "), len("# "+heading)
+	st.Select(start, end)
+	tt.Advance(250 * time.Millisecond)
+	field, fieldOK := tt.AccessByRole(ui.RoleTextField, "")
+	left, leftOK := st.Rect(start)
+	right, rightOK := st.Rect(end)
+	if !fieldOK || !leftOK || !rightOK {
+		t.Fatal("selected heading is missing its layout")
+	}
+	x := int(field.Bounds.X + (left.X+right.X)/2)
+	top := int(field.Bounds.Y + left.Y)
+	bottom := int(field.Bounds.Y + left.Y + left.H)
+	after := tt.Image()
+	for _, y := range []int{top - 4, bottom + 4} {
+		if got, want := after.RGBAAt(x, y), before.RGBAAt(x, y); got != want {
+			t.Errorf("highlight outside text at (%d, %d) = %v, want %v", x, y, got, want)
+		}
+	}
+	pixel := after.RGBAAt(x, top+2)
+	if int(pixel.B)-int(pixel.R) < 10 {
+		t.Errorf("selection is not blue: %v", pixel)
+	}
+}
+
 func TestLiveReaderTableCaretUsesCells(t *testing.T) {
 	const source = "Before\n\n| HeaderA | HeaderB |\n| :--- | ---: |\n| AlphaCC | BravoDD |\n| AlphaEE | DeltaFF |\n| | EmptyLeft |\n| EmptyRight | |\n\nAfter\n"
 	a, tt := openLiveReader(t, source)

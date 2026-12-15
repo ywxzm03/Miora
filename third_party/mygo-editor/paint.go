@@ -515,6 +515,11 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 				}
 				a := at + i
 				at = a + len(f.occurrence)
+				if slices.ContainsFunc(ed.sels, func(s sel) bool {
+					return s.start() <= l.start+a && l.start+at <= s.end()
+				}) {
+					continue
+				}
 				if isWholeWord(l.text, a, at, "") || !isWordRune(firstRune(f.occurrence)) {
 					ed.fillRange(p, f, l, row, ox, y, l.toDisp(a, false), l.toDisp(at, false), ct.Occurrence, 2)
 				}
