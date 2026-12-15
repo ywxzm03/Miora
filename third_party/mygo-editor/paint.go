@@ -859,6 +859,9 @@ func (ed *editor) paintMarked(p *ui.Painter, f *frame, l *lineLayout, row *rowLa
 	if !ed.markedActive {
 		return
 	}
+	if lineStyle := ed.view.lineStyle(l.n); lineStyle != nil && lineStyle.NoCompositionUnderline {
+		return
+	}
 	for _, m := range ed.marked {
 		if m.End <= l.start || m.Start >= l.start+len(l.text) {
 			continue

@@ -22,6 +22,8 @@ type LineStyle struct {
 	Inset float32
 	// NoWrap keeps this line in a single display row.
 	NoWrap bool
+	// NoCompositionUnderline hides the input method's underline on this line.
+	NoCompositionUnderline bool
 	// Color overrides the line's text and caret color when set.
 	Color style.Color
 	// Background fills the text column from BackgroundInset to its right edge.

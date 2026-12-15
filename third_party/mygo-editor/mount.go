@@ -753,7 +753,8 @@ func (ed *editor) rowKey(line int, g lineGeometry) uint64 {
 		h.int(int(t.Kind))
 	}
 	h.f32(l.rowHeight)
-	if s := v.lineStyle(line); s != nil && s.Background.A > 0 {
+	lineStyle := v.lineStyle(line)
+	if s := lineStyle; s != nil && s.Background.A > 0 {
 		h.color(s.Background)
 		h.f32(s.BackgroundInset)
 		h.f32(ed.textWidth())
@@ -821,7 +822,7 @@ func (ed *editor) rowKey(line int, g lineGeometry) uint64 {
 			}
 		}
 	}
-	if ed.markedActive {
+	if ed.markedActive && (lineStyle == nil || !lineStyle.NoCompositionUnderline) {
 		for _, m := range ed.marked {
 			if m.End > a && m.Start < z {
 				h.int(m.Start - a)

@@ -610,3 +610,38 @@ func TestLiveReaderTableCompositionPreservesDelimiters(t *testing.T) {
 		t.Errorf("undoing composition = %q, want %q", got, source)
 	}
 }
+
+func TestLiveReaderTableCompositionDoesNotUnderlineCell(t *testing.T) {
+	const source = "| 表头的 | 表头 |\n| --- | --- |\n| 发 | 发发 |\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	at := strings.Index(source, "表头的") + len("表头的")
+	st.Select(at, at)
+	tt.Frame()
+	cells := liveTableCells(tt)
+	if len(cells) != 4 {
+		t.Fatalf("table has %d accessible cells, want 4", len(cells))
+	}
+	cell := cells[0].Bounds
+	before := tt.Image()
+	tt.Compose("f", 1)
+	input := tt.TextInputState()
+	if !input.Active || input.Client == nil {
+		t.Fatal("editor no longer accepts IME input")
+	}
+	if _, marked := input.Client.MarkedRange(); !marked {
+		t.Fatal("pinyin is not being composed")
+	}
+	during := tt.Image()
+	for row := int(cell.Y+cell.H) - 5; row < int(cell.Y+cell.H); row++ {
+		for column := int(cell.X + cell.W/2); column < int(cell.X+cell.W)-4; column++ {
+			if got, want := during.RGBAAt(column, row), before.RGBAAt(column, row); got != want {
+				t.Fatalf("composition changed the cell's lower edge at (%d, %d): got %v, want %v", column, row, got, want)
+			}
+		}
+	}
+	tt.Type("发")
+	if got, want := st.Buffer.String(), strings.Replace(source, "表头的", "表头的发", 1); got != want {
+		t.Fatalf("committing the pinyin produced %q, want %q", got, want)
+	}
+}

@@ -476,10 +476,11 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 			font.Weight = int(l.ctx.th.StrongWeight)
 		}
 		styles = append(styles, editor.LineStyle{
-			Line:       row.line,
-			Font:       font,
-			LineHeight: row.height / l.ctx.th.FontSize,
-			NoWrap:     true,
+			Line:                   row.line,
+			Font:                   font,
+			LineHeight:             row.height / l.ctx.th.FontSize,
+			NoWrap:                 true,
+			NoCompositionUnderline: true,
 		})
 	}
 	styleAt := make(map[int]int, len(styles))
