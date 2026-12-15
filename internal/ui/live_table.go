@@ -419,7 +419,7 @@ func (cell *liveGridCell) layoutSource(c *ui.Context, source string, th *markdow
 		InsetY:        padY,
 		Color:         th.Text,
 	}
-	cell.sourceCarets = liveTableCaretsFromLayout(cell.sourceBox, width, cell.align)
+	cell.sourceCarets = liveTableCaretsFromLayout(cell.sourceBox)
 }
 
 func liveTableRichSourceOffsets(start int, source string, spans []ui.Span, sources []int) []int {
@@ -441,22 +441,12 @@ func liveTableRichSourceOffsets(start int, source string, spans []ui.Span, sourc
 	return offsets
 }
 
-func liveTableCaretsFromLayout(box *editor.ReplacementText, width float32, align parser.Align) []liveTableCellCaret {
+func liveTableCaretsFromLayout(box *editor.ReplacementText) []liveTableCellCaret {
 	layout := box.Layout
 	carets := make([]liveTableCellCaret, 0, len(layout.Runes)+1)
 	for i := range len(layout.Runes) + 1 {
 		pos := ui.TextCaretPosition{Index: i}
 		x, y, height := layout.CaretAt(pos)
-		line := layout.CaretLine(pos)
-		if line >= 0 && line < len(layout.Lines) {
-			lineWidth := layout.Lines[line].Width
-			switch align {
-			case parser.AlignCenter:
-				x += max(float32(0), width-lineWidth) / 2
-			case parser.AlignRight:
-				x += max(float32(0), width-lineWidth)
-			}
-		}
 		carets = append(carets, liveTableCellCaret{x: x, y: y, height: height, source: box.SourceOffsets[i]})
 	}
 	return carets

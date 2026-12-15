@@ -1275,20 +1275,34 @@ func (l *liveReader) navigateInactiveTableCell(ev editor.InputEvent) bool {
 	if ev.Kind != editor.InputPointerDown || ev.Button != 0 || ev.Clicks != 1 || ev.Mods != 0 {
 		return false
 	}
-	for _, row := range l.grid {
+	for index, row := range l.grid {
+		if len(row.cells) == 0 {
+			continue
+		}
+		headerIndex := index - row.index
+		if headerIndex < 0 || headerIndex >= len(l.grid) {
+			continue
+		}
+		header := l.grid[headerIndex]
+		caret, ok := l.st.Rect(header.cells[0].start)
+		if !ok {
+			continue
+		}
+		top := caret.Y - (header.height-caret.H)/2
+		for i := headerIndex; i < index; i++ {
+			top += l.grid[i].height
+		}
+		left := caret.X
 		for _, cell := range row.cells {
 			if l.cell.start == cell.start && l.cell.end == cell.end && cell.start != cell.end {
+				left += cell.width
 				continue
 			}
-			caret, ok := l.st.Rect(cell.start)
-			if !ok {
+			if ev.X < left || ev.X >= left+cell.width || ev.Y < top || ev.Y >= top+row.height {
+				left += cell.width
 				continue
 			}
-			top := caret.Y - (row.height-caret.H)/2
-			if ev.X < caret.X || ev.X >= caret.X+cell.width || ev.Y < top || ev.Y >= top+row.height {
-				continue
-			}
-			at := cell.caretAt(ev.X-caret.X-row.padX, ev.Y-top-row.padY)
+			at := cell.caretAt(ev.X-left-row.padX, ev.Y-top-row.padY)
 			l.st.Select(at, at)
 			return true
 		}

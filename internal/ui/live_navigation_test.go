@@ -108,6 +108,102 @@ func TestLiveReaderTableCaretKeepsHorizontalGoal(t *testing.T) {
 	}
 }
 
+func TestLiveReaderTableCaretKeepsGoalAcrossAlignedCells(t *testing.T) {
+	const source = "| 左 | 中 | 右 |\n| :--- | :---: | ---: |\n| AlphaCC | BravoDD | CharlieFF |\n| 短 | 一段比较长的文字用来测试折行 | 尾 |\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	at := strings.Index(source, "BravoDD") + len("BravoDD")
+	st.Select(at, at)
+	tt.Frame()
+	from, ok := st.Rect(at)
+	if !ok {
+		t.Fatal("source caret has no layout")
+	}
+	tt.Key(0, ui.KeyDown)
+	to, ok := st.Rect(st.Cursor())
+	if !ok {
+		t.Fatal("target caret has no layout")
+	}
+	if abs(to.X-from.X) > 2 {
+		t.Errorf("caret moved from x %.1f to %.1f", from.X, to.X)
+	}
+}
+
+func TestLiveReaderTableClickUsesClickedColumn(t *testing.T) {
+	const source = "| 左 | 中 | 右 |\n| --- | :---: | ---: |\n| alpha | BravoDD | CharlieFF |\n| alpha | DeltaEE | EchoGG |\n"
+	for _, word := range []string{"BravoDD", "DeltaEE"} {
+		t.Run(word, func(t *testing.T) {
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			st.Select(0, 0)
+			tt.Frame()
+			field, ok := tt.AccessByRole(ui.RoleTextField, "")
+			if !ok {
+				t.Fatal("editor is missing")
+			}
+			text, ok := tt.Find(word)
+			if !ok {
+				t.Fatal("middle cell is missing")
+			}
+			point := ui.Point{X: text.X + text.W/2, Y: text.Y + text.H/2}
+			tt.ClickAt(point)
+			got := st.Cursor()
+			start := strings.Index(source, word)
+			if got < start || got > start+len(word) {
+				t.Fatalf("click placed the caret at %d, outside %s", got, word)
+			}
+			rect, ok := st.Rect(got)
+			if !ok {
+				t.Fatal("clicked caret has no layout")
+			}
+			if x := field.Bounds.X + rect.X; abs(x-point.X) > 18 {
+				t.Errorf("caret x %.1f after clicking %.1f", x, point.X)
+			}
+		})
+	}
+}
+
+func TestLiveReaderTableVerticalEntersCaretColumn(t *testing.T) {
+	const prose = "前文前文前文前文前文前文前文前文前文前文前文前文前文前文前文前文"
+	const source = prose + "\n\n| C1 | C2 | C3 |\n| --- | --- | --- |\n| a | b | c |\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	field, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatal("editor is missing")
+	}
+	cells := liveTableCells(tt)
+	if len(cells) < 3 {
+		t.Fatal("table cells are missing")
+	}
+	at := len(prose) - 1
+	st.Select(at, at)
+	tt.Frame()
+	rect, ok := st.Rect(at)
+	if !ok || field.Bounds.X+rect.X < cells[2].Bounds.X {
+		t.Fatalf("prose caret x %.1f is not over column 3 at %.1f", field.Bounds.X+rect.X, cells[2].Bounds.X)
+	}
+	tt.Key(0, ui.KeyDown)
+	got := st.Cursor()
+	if start := strings.Index(source, "C3"); got < start || got > start+len("C3") {
+		t.Errorf("entering the table placed the caret at %d, outside C3", got)
+	}
+}
+
+func TestLiveReaderTableVerticalExitsIntoProseAtGoalX(t *testing.T) {
+	const prose = "表格后的正文"
+	const source = "| A | B |\n| --- | --- |\n| a | 尾 |\n\n" + prose + "\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	at := strings.Index(source, "尾") + len("尾")
+	st.Select(at, at)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	if got, want := st.Cursor(), strings.Index(source, prose)+len(prose); got != want {
+		t.Errorf("leaving table placed the caret at %d, want line end %d", got, want)
+	}
+}
+
 func TestLiveReaderTableCaretClampsToCells(t *testing.T) {
 	const source = "| 1 | 1 |\n| --- | --- |\n|  |  |\n"
 	a, tt := openLiveReader(t, source)

@@ -3103,7 +3103,7 @@ func TestLiveReaderFormatToggleWithNestedBoldAndStrike(t *testing.T) {
 func TestLiveReaderInsertContextMenu(t *testing.T) {
 	const before = "前文\n\n"
 	const after = "后文\n"
-	table := "| 表头 | 表头 |\n| --- | --- |\n" + emptyLiveTableRow(2)
+	table := "|  |  |\n| --- | --- |\n" + emptyLiveTableRow(2)
 	for _, tc := range []struct {
 		label, want string
 	}{
