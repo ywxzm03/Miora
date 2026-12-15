@@ -100,6 +100,13 @@ func (l *liveReader) tableInput(ev editor.InputEvent, previousDelete liveTableDe
 		if ev.Mods == ui.Shift {
 			return l.replaceTableSelection(sel, "<br>")
 		}
+		if row >= 0 {
+			current := l.grid[row]
+			if current.index+1 == current.rowCount {
+				l.exitTableOnEnter(snap, current)
+				return true
+			}
+		}
 		return l.navigateTable(snap, sel, row, editor.MoveDown, 0)
 	case editor.Copy:
 		if sel.Anchor != sel.Head || row < 0 {
@@ -174,6 +181,33 @@ func (l *liveReader) tableInput(ev editor.InputEvent, previousDelete liveTableDe
 		}
 	}
 	return false
+}
+
+func (l *liveReader) exitTableOnEnter(snap editor.Snapshot, row liveGridRow) {
+	next := row.line + 1
+	if row.header {
+		next++
+	}
+	// 保留 Markdown 分隔空行，让随后输入的文字留在表格之外
+	newlines := "\n\n"
+	if next < snap.LineCount() && strings.Trim(snap.Line(next), " \t") == "" {
+		next++
+		newlines = "\n"
+	}
+	if next < snap.LineCount() {
+		at := snap.LineStart(next)
+		if l.tableRowAt(next) >= 0 {
+			l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n\n"})
+		} else {
+			at += l.headingNavigation(next).TextStart
+		}
+		l.st.Select(at, at)
+		return
+	}
+	at := snap.Len()
+	l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: newlines})
+	at += len(newlines)
+	l.st.Select(at, at)
 }
 
 func (l *liveReader) deleteTableSelection(sel editor.Selection) bool {
