@@ -469,11 +469,12 @@ func openLiveImageWindow(title string, src ui.ImageSource) {
 	if strings.TrimSpace(title) == "" {
 		title = l10n.T("查看图片")
 	}
-	w, h := imageNaturalSize(src)
 	var window *mygo.Window
 	closeWindow := func() { window.Close() }
 	window = mygo.NewWindow(mygo.WindowOptions{
-		Title: title, Width: max(360, min(1060, int(w)+32)), Height: max(260, min(760, int(h)+64)),
+		Title:           title,
+		Width:           1100,
+		Height:          760,
 		BackgroundColor: "#FFFFFF",
 		Content: ui.View(func() {
 			ui.Shortcut(ui.Cmd, ui.KeyW, closeWindow)
