@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/settings"
 )
 
 func waitApp(t *testing.T, tt *ui.Tester, cond func() bool) {
@@ -575,6 +576,43 @@ func TestEmptyViewDirectUnifiedOpenOnMac(t *testing.T) {
 		return tt.HasText("Notes") && tt.HasText("Intro.md") && a.ActiveTab() != nil
 	})
 	assertNoReactiveIssues(t, tt)
+}
+
+func TestModeSwitchToastsKeepLightBackground(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "doc.md")
+	if err := os.WriteFile(path, []byte("# 正文\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	a.UpdateGeneralConfig(func(c *settings.GeneralConfig) { c.Theme = settings.ThemeLight })
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	t.Cleanup(tt.Close)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+
+	light := color.RGBA{R: 244, G: 244, B: 245, A: 255}
+	for _, step := range []struct {
+		change func()
+		title  string
+		color  color.RGBA
+	}{
+		{a.ToggleImmersiveMode, "已进入沉浸状态", light},
+		{a.ToggleTypewriterMode, "已开启打字机模式", light},
+		{a.ToggleImmersiveMode, "已退出沉浸模式", light},
+		{a.ToggleTypewriterMode, "已关闭打字机模式", light},
+		{func() { a.NotifyStatus("已保存") }, "已保存", color.RGBA{R: 29, G: 29, B: 31, A: 255}},
+	} {
+		step.change()
+		tt.Frame()
+		toast, ok := tt.AccessByRole(ui.RoleStatus, step.title)
+		if !ok {
+			t.Fatalf("toast %q is missing", step.title)
+		}
+		if got := tt.Image().RGBAAt(int(toast.Bounds.X)+6, int(toast.Bounds.Center().Y)); got != step.color {
+			t.Fatalf("toast %q background = %v, want %v", step.title, got, step.color)
+		}
+	}
 }
 
 func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {

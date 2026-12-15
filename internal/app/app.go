@@ -43,6 +43,7 @@ type App struct {
 	RecentDirs        *ui.Signal[[]string]
 	ScanTruncated     *ui.Signal[bool]
 	StatusMessage     *ui.Signal[string]
+	StatusModeChange  *ui.Signal[bool]
 	StatusSeq         *ui.Signal[uint64]
 	SettingsOpen      *ui.Signal[bool]
 	SettingsSection   *ui.Signal[settings.Section]
@@ -129,6 +130,7 @@ func New(cfg Config) *App {
 		RecentDirs:              ui.NewSignalFunc(initialRecent, nil),
 		ScanTruncated:           ui.NewSignal(false),
 		StatusMessage:           ui.NewSignal(""),
+		StatusModeChange:        ui.NewSignal(false),
 		StatusSeq:               ui.NewSignal[uint64](0),
 		SettingsOpen:            ui.NewSignal(false),
 		SettingsSection:         ui.NewSignal(settings.SectionGeneral),
@@ -226,7 +228,12 @@ func (a *App) TabByID(id string) *Tab {
 }
 
 func (a *App) NotifyStatus(msg string) {
+	a.notifyStatus(msg, false)
+}
+
+func (a *App) notifyStatus(msg string, modeChange bool) {
 	a.StatusMessage.Set(msg)
+	a.StatusModeChange.Set(modeChange)
 	a.StatusSeq.Update(func(n uint64) uint64 { return n + 1 })
 }
 
@@ -464,14 +471,14 @@ func (a *App) ToggleSidebarOpen() {
 func (a *App) ToggleImmersiveMode() {
 	if a.ImmersiveMode.Peek() {
 		a.setImmersiveMode(false)
-		a.NotifyStatus(l10n.T("已退出沉浸模式"))
+		a.notifyStatus(l10n.T("已退出沉浸模式"), true)
 		return
 	}
 	if a.ActiveTabID.Peek() == "" {
 		return
 	}
 	a.setImmersiveMode(true)
-	a.NotifyStatus(l10n.T("已进入沉浸状态"))
+	a.notifyStatus(l10n.T("已进入沉浸状态"), true)
 }
 
 func (a *App) setImmersiveMode(active bool) {
@@ -488,14 +495,14 @@ func (a *App) setImmersiveMode(active bool) {
 func (a *App) ToggleTypewriterMode() {
 	if a.TypewriterMode.Peek() {
 		a.TypewriterMode.Set(false)
-		a.NotifyStatus(l10n.T("已关闭打字机模式"))
+		a.notifyStatus(l10n.T("已关闭打字机模式"), true)
 		return
 	}
 	if a.ActiveTabID.Peek() == "" {
 		return
 	}
 	a.TypewriterMode.Set(true)
-	a.NotifyStatus(l10n.T("已开启打字机模式"))
+	a.notifyStatus(l10n.T("已开启打字机模式"), true)
 }
 
 // ToggleSearchOpen shows or hides the sidebar search field, clearing the query when closed.

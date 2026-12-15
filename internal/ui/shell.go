@@ -25,6 +25,21 @@ var (
 	)
 )
 
+const modeChangeToast = "mode-change"
+
+func renderWorkspaceToast(t ui.ToastParts) {
+	background, foreground := s.Palette.Inverse, s.Palette.InverseText
+	if t.Type == modeChangeToast {
+		background, foreground = s.Hex("#F4F4F5"), s.Hex("#18181B")
+	}
+	t.Root.Style(
+		s.Padding(8, 14), s.Radius(8), s.MaxWidth(480),
+		s.Background(background), s.TextColor(foreground),
+		s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.2)}),
+	)
+	ui.Text(t.Title).Style(s.FontWeight(s.Medium))
+}
+
 // viewBridge coordinates reader and sidebar actions and shared document renderers.
 type viewBridge struct {
 	editOutline  func(line int)
@@ -69,9 +84,9 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 
 		vb := newViewBridge(loader)
 
-		ui.ToastViewport(func(v ui.Element) {
-			v.Style(s.AlignSelf(s.Center), s.Margin(s.AutoMargin, 16, 28, 16))
-		})
+		ui.ToastViewportBase(func(v ui.Element) {
+			v.Style(s.Gap(8), s.Align(s.Center), s.AlignSelf(s.Center), s.Margin(s.AutoMargin, 16, 28, 16))
+		}, renderWorkspaceToast)
 
 		ui.Watch(a.StatusSeq.Get, func(seq, prev uint64) {
 			if seq == 0 || seq == prev {
@@ -81,11 +96,15 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 			if msg == "" {
 				return
 			}
-			c.AddToast(ui.Toast{
+			toast := ui.Toast{
 				ID:      "mdx-status",
 				Title:   msg,
 				Timeout: 2200 * time.Millisecond,
-			})
+			}
+			if a.StatusModeChange.Peek() {
+				toast.Type = modeChangeToast
+			}
+			c.AddToast(toast)
 		})
 
 		// Cross-platform shortcuts (ui.Cmd maps to Command on macOS and Ctrl on Windows/Linux).
