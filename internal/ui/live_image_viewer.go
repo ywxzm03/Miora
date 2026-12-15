@@ -13,7 +13,7 @@ type liveImagePose struct {
 }
 
 func liveImageViewer(title string, src ui.ImageSource) {
-	const margin = 16
+	const fitFraction = 0.88
 	naturalW, naturalH := imageNaturalSize(src)
 	pose := ui.NewSignal(liveImagePose{scale: 1})
 	viewport := ui.Box().Style(
@@ -21,9 +21,9 @@ func liveImageViewer(title string, src ui.ImageSource) {
 	)
 	size := viewport.Size()
 	bounds := func(view ui.Size, state liveImagePose) ui.Rect {
-		width, height := max(1, view.Width-2*margin), max(1, view.Height-2*margin)
+		width, height := max(1, view.Width*fitFraction), max(1, view.Height*fitFraction)
 		if naturalW > 0 && naturalH > 0 {
-			fit := min(1, width/naturalW, height/naturalH)
+			fit := min(width/naturalW, height/naturalH)
 			width, height = naturalW*fit, naturalH*fit
 		}
 		width, height = width*state.scale, height*state.scale

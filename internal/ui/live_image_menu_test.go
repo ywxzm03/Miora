@@ -66,6 +66,41 @@ func TestLiveImageViewerOpensFromMenuAndDoubleClick(t *testing.T) {
 	waitApp(t, tt, func() bool { return opened == 2 })
 }
 
+func TestLiveImageViewerFitsImageWithMargin(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		width, height int
+		initial       ui.Rect
+		resized       ui.Rect
+	}{
+		{"wide", 160, 80, ui.Rect{X: 24, Y: 62, W: 352, H: 176}, ui.Rect{X: 18, Y: 144, W: 264, H: 132}},
+		{"tall", 240, 480, ui.Rect{X: 134, Y: 18, W: 132, H: 264}, ui.Rect{X: 57.6, Y: 25.2, W: 184.8, H: 369.6}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pixels := image.NewRGBA(image.Rect(0, 0, tc.width, tc.height))
+			draw.Draw(pixels, pixels.Bounds(), image.NewUniform(liveImageFixtureColor), image.Point{}, draw.Src)
+			bitmap := ui.NewBitmap(pixels)
+			tt := ui.NewTester(func() { liveImageViewer("查看图片", bitmap) }, 400, 300)
+			t.Cleanup(tt.Close)
+			assertFit := func(want ui.Rect) {
+				t.Helper()
+				got, ok := tt.Find("查看图片")
+				if !ok || abs(got.X-want.X) > 1 || abs(got.Y-want.Y) > 1 || abs(got.W-want.W) > 1 || abs(got.H-want.H) > 1 {
+					t.Fatalf("image bounds = %+v, want %+v", got, want)
+				}
+				if pixel := tt.Image().RGBAAt(int(want.X)+3, int(want.Center().Y)); pixel != liveImageFixtureColor {
+					t.Fatalf("image did not fill its fitted bounds: got pixel %v", pixel)
+				}
+			}
+			tt.Frame()
+			assertFit(tc.initial)
+			tt.Resize(300, 420)
+			tt.Frame()
+			assertFit(tc.resized)
+		})
+	}
+}
+
 func TestLiveImageViewerZoomsWithPinchAndWheel(t *testing.T) {
 	bitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 80)))
 	tt := ui.NewTester(func() { liveImageViewer("查看图片", bitmap) }, 400, 300)
