@@ -141,13 +141,13 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 		s.Padding(2, 6),
 		s.Radius(5),
 		s.Overflow(s.Clip),
-		s.Background(s.Hex("#FFFFFF")),
+		s.Background(appPalette.SurfaceElevated),
 		s.BorderWidth(1.5),
 		s.BorderColor(popoverMenuAccentBlue),
 		s.FontSize(14),
 		s.FontWeight(s.Weight(400)),
-		s.TextColor(lightPalette.TextPrimary),
-		s.CaretColor(lightPalette.TextPrimary),
+		s.TextColor(appPalette.TextPrimary),
+		s.CaretColor(appPalette.TextPrimary),
 	).OnPressOutside(commit)
 	in.Focus()
 	in.SetTextSelection(0, renameSelectionEnd(row.Name, row.IsDir))
@@ -209,9 +209,9 @@ func workspaceDeleteDialog(a *app.App, deleting *ui.Signal[fileActionTarget], ta
 
 	panel.Label(title).Style(s.Width(360), s.Padding(18), s.Gap(12)).Children(func() {
 		ui.Text(title).Style(s.FontSize(16), s.FontWeight(s.Semibold))
-		ui.Text(message).Style(s.FontSize(13.5), s.TextColor(lightPalette.TextSecondary), s.LineHeight(1.5))
+		ui.Text(message).Style(s.FontSize(13.5), s.TextColor(appPalette.TextSecondary), s.LineHeight(1.5))
 		ui.Show(func() bool { return failure.Get() != "" }, func() {
-			ui.Text(failure).Style(s.TextColor(s.Hex("#B91C1C")), s.FontSize(12))
+			ui.Text(failure).Style(s.TextColor(appPalette.DangerText), s.FontSize(12))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
 			ui.Button(l10n.T("取消")).Disabled(busy).OnClick(func() { deleting.Set(fileActionTarget{}) })

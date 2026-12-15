@@ -625,7 +625,7 @@ func TestImmersiveModeToggleButtonAndShortcut(t *testing.T) {
 	frame := tt.Image()
 	x := frame.Bounds().Dx() / 2
 	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
-	for y := 0; y < int(lightPalette.TopBarMinHeight); y++ {
+	for y := 0; y < int(appPalette.TopBarMinHeight); y++ {
 		if pixel := frame.RGBAAt(x, y); pixel != white {
 			t.Fatalf("immersive header pixel at y=%d = %v, want white", y, pixel)
 		}

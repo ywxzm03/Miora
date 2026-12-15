@@ -65,6 +65,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 	return func() {
 		c := ui.Current()
 		a.SetPost(c.Post)
+		bindWindowTheme(c, a)
 
 		vb := newViewBridge(loader)
 
@@ -125,7 +126,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
-			s.Background(lightPalette.EditorBg),
+			s.Background(appPalette.EditorBg),
 		).Children(func() {
 			ui.DynamicOn(a.Lang.Get, func(_ l10n.Lang) {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -144,7 +145,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 					}).Modal().Style(
 						s.Position(s.Absolute),
 						s.Insets(0),
-						s.Background(s.RGBA(18, 18, 24, 0.22)),
+						s.Background(appPalette.BackdropOverlay),
 						settingsBackdropMotion,
 					)
 				})

@@ -99,6 +99,17 @@ func openArgPaths(a *app.App, args []string) {
 	a.OpenPaths(paths, false)
 }
 
+func mygoThemeSource(pref string) mygo.ThemeSource {
+	switch pref {
+	case settings.ThemeLight:
+		return mygo.ThemeLight
+	case settings.ThemeDark:
+		return mygo.ThemeDark
+	default:
+		return mygo.ThemeSystem
+	}
+}
+
 func settingsWindowRect(parent *mygo.Window) mygo.Rectangle {
 	const (
 		idealW = 860
@@ -200,6 +211,9 @@ func main() {
 				settingsWin.SetTitle(l10n.T("设置"))
 			}
 		},
+		OnThemeChanged: func(theme string) {
+			mygo.Theme.SetSource(mygoThemeSource(theme))
+		},
 		OnSettingsWindowChanged: func(open bool) {
 			if !open {
 				setModalLock(nil, nil)
@@ -235,7 +249,7 @@ func main() {
 				DisableMaximize:   true,
 				DisableFullScreen: true,
 				TitleBarStyle:     mygo.TitleBarHiddenInset,
-				BackgroundColor:   "#FFFFFF",
+				BackgroundColor:   "light-dark(#FFFFFF, #1B1C1F)",
 				Content:           ui.View(mdxui.NewSettingsView(controller)),
 			})
 			settingsWin = w
@@ -249,6 +263,8 @@ func main() {
 			setModalLock(win, w)
 		},
 	})
+
+	mygo.Theme.SetSource(mygoThemeSource(controller.Settings.Peek().General.Theme))
 
 	mygo.App.OnOpenFile(func(path string) {
 		if win == nil {
@@ -302,14 +318,15 @@ func main() {
 		refreshMenu()
 
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:         "MDX",
-			Width:         1160,
-			Height:        760,
-			MinWidth:      680,
-			MinHeight:     460,
-			StateKey:      "main",
-			TitleBarStyle: mygo.TitleBarHiddenInset,
-			Content:       ui.View(mdxui.NewView(controller)),
+			Title:           "MDX",
+			Width:           1160,
+			Height:          760,
+			MinWidth:        680,
+			MinHeight:       460,
+			StateKey:        "main",
+			TitleBarStyle:   mygo.TitleBarHiddenInset,
+			BackgroundColor: "light-dark(#FFFFFF, #1B1C1F)",
+			Content:         ui.View(mdxui.NewView(controller)),
 		})
 		dialogs.SetWindow(win)
 

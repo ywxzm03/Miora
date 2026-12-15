@@ -457,7 +457,7 @@ func (l *liveReader) drawTableMotion(p *ui.Painter, bounds ui.Rect) int {
 		columnScale = transition.width / box.W
 		box.W = transition.width
 	}
-	background, border := lightPalette.EditorBg, l.ctx.th.TableBorder
+	background, border := appPalette.EditorBg, l.ctx.th.TableBorder
 	backdrop := box
 	if transition.structural && !transition.removed {
 		if caret, ok := l.st.Rect(transition.tailStart); ok {

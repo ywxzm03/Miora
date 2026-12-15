@@ -101,6 +101,9 @@ func (a *App) UpdateGeneralConfig(mutate func(*settings.GeneralConfig)) {
 			a.onLanguageChanged(applied.Language)
 		}
 	}
+	if cur.General.Theme != applied.Theme && a.onThemeChanged != nil {
+		a.onThemeChanged(applied.Theme)
+	}
 }
 
 func (a *App) reconcileAutoSave(wasOn, isOn bool) {

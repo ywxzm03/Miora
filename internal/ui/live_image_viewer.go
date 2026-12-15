@@ -17,7 +17,7 @@ func liveImageViewer(title string, src ui.ImageSource) {
 	naturalW, naturalH := imageNaturalSize(src)
 	pose := ui.NewSignal(liveImagePose{scale: 1})
 	viewport := ui.Box().Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip), s.Background(lightPalette.EditorBg),
+		s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip), s.Background(appPalette.EditorBg),
 	)
 	size := viewport.Size()
 	bounds := func(view ui.Size, state liveImagePose) ui.Rect {

@@ -625,7 +625,7 @@ func (l *liveReader) renderDraggableCode(block liveBlock, lines liveLines, at in
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Stretch), s.Gap(5)).Children(func() {
 		ui.Box().Role(ui.RoleButton).Label(l10n.T("拖动代码块")).KeepFocus().Style(
 			s.Width(l.ctx.th.QuoteBarWidth), s.NoShrink(true), s.Background(l.ctx.th.QuoteBar), s.Radius(l.ctx.th.QuoteBarWidth/2),
-			s.Cursor(s.CursorMove), s.Hover(s.Background(lightPalette.TextMuted)),
+			s.Cursor(s.CursorMove), s.Hover(s.Background(appPalette.TextMuted)),
 		).OnPointer(func(ev ui.PointerEvent) { l.dragHandlePointer(lines, at, ev) })
 		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { l.renderBlock(block) })
 	})
@@ -639,7 +639,7 @@ func (l *liveReader) orderedListReplacement(rep editor.Replacement, line int, la
 		s.LineHeight(1),
 	)
 	width := max(float32(20), ui.ShapeText(label, textStyle, 0).Width+6)
-	color := l.textColor(line, lightPalette.TextPrimary)
+	color := l.textColor(line, appPalette.TextPrimary)
 	return l.listReplacement(rep, line, l10n.F("拖动有序列表项 %s", label), width, 20, 6, func(badge ui.Element) {
 		badge.Children(func() {
 			ui.Text(label).Style(textStyle, s.TextColor(color)).Unselectable()
@@ -695,7 +695,7 @@ func (l *liveReader) listReplacement(rep editor.Replacement, line int, label str
 				s.Align(s.Center),
 				s.Justify(s.Center),
 				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(s.Hex("#E4E4E4"))),
+				s.Hover(s.Background(ld("#E4E4E4", "#32343C"))),
 			)
 			if draw != nil {
 				draw(badge)
@@ -893,7 +893,7 @@ func (l *liveReader) drawDragLine(p *ui.Painter, bounds ui.Rect) {
 	p.Clip(bounds, 0, func() {
 		p.Fill(
 			ui.Rect{X: bounds.X + 12, Y: y - 1.5, W: bounds.W - 24, H: 3},
-			s.Hex("#8CC8FF"),
+			ld("#8CC8FF", "#60A5FA"),
 			1.5,
 		)
 	})
@@ -1687,15 +1687,15 @@ const (
 )
 
 var (
-	selectionToolbarBackground        = s.Hex("#F3F2EF")
-	selectionToolbarBorder            = s.Hex("#E7E6E3")
-	selectionToolbarHoverBackground   = s.Hex("#E6E5E2")
-	selectionToolbarPressedBackground = s.Hex("#DFDEDB")
-	selectionToolbarIcon              = s.Hex("#6E6D68")
-	selectionToolbarActiveBackground  = s.Hex("#45433D")
-	selectionToolbarActiveHover       = s.Hex("#535248")
-	selectionToolbarActivePressed     = s.Hex("#4F4E48")
-	selectionToolbarActiveIcon        = s.Hex("#F3F2EF")
+	selectionToolbarBackground        = ld("#F3F2EF", "#28292F")
+	selectionToolbarBorder            = ld("#E7E6E3", "#3A3C45")
+	selectionToolbarHoverBackground   = ld("#E6E5E2", "#353740")
+	selectionToolbarPressedBackground = ld("#DFDEDB", "#3F424D")
+	selectionToolbarIcon              = ld("#6E6D68", "#B8BCC6")
+	selectionToolbarActiveBackground  = ld("#45433D", "#E8EAF0")
+	selectionToolbarActiveHover       = ld("#535248", "#FFFFFF")
+	selectionToolbarActivePressed     = ld("#4F4E48", "#D4D7E0")
+	selectionToolbarActiveIcon        = ld("#F3F2EF", "#1B1C1F")
 )
 
 // formatActive reports whether the selection is wholly inside one span

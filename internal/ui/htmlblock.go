@@ -25,10 +25,10 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 		Label(summary).
 		Style(
 			s.Width(s.Fill),
-			s.Background(lightPalette.EditorBg),
+			s.Background(appPalette.EditorBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 			s.Radius(8),
 			s.Overflow(s.Clip),
 		).
@@ -44,11 +44,11 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 					s.Gap(8),
 					s.Align(s.Center),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(lightPalette.HoverBg)),
+					s.Hover(s.Background(appPalette.HoverBg)),
 				).
 				OnClick(func() { open.Update(func(v bool) bool { return !v }) }).
 				Children(func() {
-					disclosureChevron(open, lightPalette.TextSecondary)
+					disclosureChevron(open, appPalette.TextSecondary)
 					ui.Text(summary).Style(
 						s.FontSize(th.FontSize*0.95),
 						s.FontWeight(s.Weight(600)),
@@ -67,7 +67,7 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 					s.Padding(12, 16, 14, 16),
 					s.BorderWidth(1, 0, 0, 0),
 					s.BorderStyle(s.Solid),
-					s.BorderColor(lightPalette.BorderSubtle),
+					s.BorderColor(appPalette.BorderSubtle),
 				).Children(func() {
 					childSrc := mdxmd.NormalizePreviewMarkdown(body)
 					bodyBaseLine := blockStartLine + det.BodyLineOffset

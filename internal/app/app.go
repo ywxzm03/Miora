@@ -63,6 +63,7 @@ type App struct {
 	onShortcutsChanged      func(settings.Settings, bool)
 	onSettingsWindowChanged func(bool)
 	onLanguageChanged       func(string)
+	onThemeChanged          func(string)
 	dirWatches              map[string]WatchHandle
 	dirWatchRef             map[string]int
 	opening                 map[*pendingOpen]struct{}
@@ -144,6 +145,7 @@ func New(cfg Config) *App {
 		onShortcutsChanged:      cfg.OnShortcutsChanged,
 		onSettingsWindowChanged: cfg.OnSettingsWindowChanged,
 		onLanguageChanged:       cfg.OnLanguageChanged,
+		onThemeChanged:          cfg.OnThemeChanged,
 		dirWatches:              make(map[string]WatchHandle),
 		dirWatchRef:             make(map[string]int),
 		opening:                 make(map[*pendingOpen]struct{}),

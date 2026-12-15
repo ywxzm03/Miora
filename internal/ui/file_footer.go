@@ -20,7 +20,7 @@ const (
 	createFolder     = "新建文件夹"
 )
 
-var fileFooterHover = s.Hover(s.Background(lightPalette.SelectionBg))
+var fileFooterHover = s.Hover(s.Background(appPalette.SelectionBg))
 
 // fileFooterView 在文件页底部悬浮时显示工作区切换和文件操作
 func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
@@ -45,9 +45,9 @@ func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 	ui.Box().Style(s.Width(s.Fill), s.Height(fileFooterHeight), s.NoShrink(true)).Children(func() {
 		// 菜单在工具栏上方打开，指针移入菜单后仍需保留锚点
 		ui.Show(func() bool { return hovered() || folderMenu.Get() || actionsMenu.Get() }, func() {
-			ui.Themed(popoverMenuTheme()).Style(
-				s.Direction(s.Horizontal), s.Width(s.Fill), s.Height(s.Fill), s.Background(lightPalette.SidebarBg),
-				s.BorderWidth(1, 0, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(lightPalette.BorderSubtle),
+			ui.Row().Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Background(appPalette.SidebarBg),
+				s.BorderWidth(1, 0, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(appPalette.BorderSubtle),
 			).Children(func() {
 				fileFolderMenu(a, folderMenu)
 				fileActionsMenu(c, a, actionsMenu)
@@ -112,7 +112,7 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 			return l10n.T("打开文件夹")
 		}).Style(
 			s.Width(s.Fill), s.FontSize(13), s.TextAlign(s.Center),
-			s.SingleLine(true), s.Ellipsis("..."), s.TextColor(lightPalette.TextSecondary),
+			s.SingleLine(true), s.Ellipsis("..."), s.TextColor(appPalette.TextSecondary),
 		)
 	})
 }
@@ -120,8 +120,8 @@ func fileFolderMenu(a *app.App, open *ui.Signal[bool]) {
 func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool]) {
 	ui.Box().Label(l10n.T("文件操作")).Style(
 		s.Width(fileFooterHeight), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
-		s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(lightPalette.BorderSubtle),
-		s.TextColor(lightPalette.TextSecondary), s.Cursor(s.CursorPointer), fileFooterHover,
+		s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.BorderSubtle),
+		s.TextColor(appPalette.TextSecondary), s.Cursor(s.CursorPointer), fileFooterHover,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		root := a.WorkspaceRoot.Peek()

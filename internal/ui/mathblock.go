@@ -75,16 +75,16 @@ func renderMathFallback(th *markdown.Theme, tex string) {
 			s.Width(s.Fill),
 			s.Padding(8, 12),
 			s.Radius(6),
-			s.Background(s.Hex("#FEF2F2")),
+			s.Background(appPalette.DangerBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(s.Hex("#FECACA")),
+			s.BorderColor(appPalette.DangerBorder),
 		).
 		Children(func() {
 			ui.Text(tex).Style(
 				s.Font(th.CodeFont),
 				s.FontSize(th.FontSize*th.CodeSize),
-				s.TextColor(s.Hex("#B91C1C")),
+				s.TextColor(appPalette.DangerText),
 				s.LetterSpacing(0),
 			)
 		})
@@ -157,9 +157,9 @@ func resolveUntiePaint(paint display.Paint, ink s.Color) s.Color {
 	}
 	switch paint.Role {
 	case display.RoleError:
-		return s.Hex("#CF222E")
+		return ld("#CF222E", "#FF7B72")
 	case display.RolePlaceholder:
-		return s.Hex("#9A6700")
+		return ld("#9A6700", "#E3B341")
 	default:
 		return ink
 	}

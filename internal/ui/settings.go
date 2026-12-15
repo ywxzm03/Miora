@@ -62,17 +62,12 @@ func settingsNavIndex(sec settings.Section) int {
 	return 0
 }
 
-func settingsWindowTheme() *ui.Theme {
-	t := popoverMenuTheme()
-	t.Surface = s.Hex("#FFFFFF")
-	return t
-}
-
 // NewSettingsView returns the root native UI view for the standalone Settings window.
 func NewSettingsView(a *app.App) func() {
 	return func() {
 		c := ui.Current()
 		a.EnsurePost(c.Post)
+		bindWindowTheme(c, a)
 
 		ui.OnCleanup(func() {
 			a.SetRecordingShortcut(false)
@@ -98,13 +93,12 @@ func NewSettingsView(a *app.App) func() {
 			})
 		})
 
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(lightPalette.EditorBg)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(appPalette.EditorBg)).Children(func() {
 			ui.DynamicOn(a.Lang.Get, func(_ l10n.Lang) {
-				ui.Themed(settingsWindowTheme()).Style(
-					s.Direction(s.Horizontal),
+				ui.Row().Style(
 					s.Width(s.Fill),
 					s.Height(s.Fill),
-					s.Background(lightPalette.EditorBg),
+					s.Background(appPalette.EditorBg),
 				).Children(func() {
 					settingsSidebarView(a)
 					settingsContentPaneView(a)
@@ -120,10 +114,10 @@ func settingsSidebarView(a *app.App) {
 		s.Width(196),
 		s.Height(s.Fill),
 		s.NoShrink(true),
-		s.Background(lightPalette.SidebarBg),
+		s.Background(appPalette.SidebarBg),
 		s.BorderWidth(0, 1, 0, 0),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(lightPalette.BorderSubtle),
+		s.BorderColor(appPalette.BorderSubtle),
 	).Children(func() {
 		// macOS 隐藏标题栏时为红绿灯预留占位；设置窗口固定居中，不开启拖拽
 		ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
@@ -155,7 +149,7 @@ func settingsSidebarView(a *app.App) {
 			ui.Text(l10n.T("设置")).Style(
 				s.FontSize(15.5),
 				s.FontWeight(s.Weight(600)),
-				s.TextColor(lightPalette.TextPrimary),
+				s.TextColor(appPalette.TextPrimary),
 				s.NoWrap(true),
 			)
 		})
@@ -177,7 +171,7 @@ func settingsSidebarView(a *app.App) {
 					}),
 					s.Height(settingsNavPillHeight),
 					s.Radius(10),
-					s.Background(lightPalette.SelectionBg),
+					s.Background(appPalette.SelectionBg),
 					settingsNavPillMotion,
 				)
 
@@ -196,9 +190,9 @@ func settingsSidebarView(a *app.App) {
 							s.Cursor(s.CursorPointer),
 							s.Dynamic(func() s.Attr {
 								if active() {
-									return s.TextColor(lightPalette.TextPrimary)
+									return s.TextColor(appPalette.TextPrimary)
 								}
-								return s.Of(s.TextColor(lightPalette.TextSecondary), selectionHoverBackground)
+								return s.Of(s.TextColor(appPalette.TextSecondary), selectionHoverBackground)
 							}),
 						).OnClick(func() {
 							a.SelectSettingsSection(it.section)
@@ -225,7 +219,7 @@ func settingsContentPaneView(a *app.App) {
 		s.Grow(1),
 		s.MinWidth(0),
 		s.Height(s.Fill),
-		s.Background(lightPalette.EditorBg),
+		s.Background(appPalette.EditorBg),
 	).Children(func() {
 		// 顶部标题栏（右侧避让 Windows/Linux 系统窗口按钮，固定窗口不可拖拽）
 		ui.Row().Style(s.Dynamic(func() s.Attr {
@@ -239,7 +233,7 @@ func settingsContentPaneView(a *app.App) {
 				s.Justify(s.SpaceBetween),
 				s.BorderWidth(0, 0, 1, 0),
 				s.BorderStyle(s.Solid),
-				s.BorderColor(lightPalette.BorderSubtle),
+				s.BorderColor(appPalette.BorderSubtle),
 				s.NoShrink(true),
 			)
 		})).Children(func() {
@@ -248,7 +242,7 @@ func settingsContentPaneView(a *app.App) {
 			}).Style(
 				s.FontSize(15.5),
 				s.FontWeight(s.Weight(600)),
-				s.TextColor(lightPalette.TextPrimary),
+				s.TextColor(appPalette.TextPrimary),
 				s.NoWrap(true),
 			)
 
@@ -292,19 +286,19 @@ func settingsPlaceholderView(icon *ui.SVG) {
 			s.Width(48),
 			s.Height(48),
 			s.Radius(14),
-			s.Background(lightPalette.SidebarBg),
+			s.Background(appPalette.SidebarBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 		).Children(func() {
-			ui.Icon(icon).Style(s.Width(20), s.Height(20), s.TextColor(lightPalette.TextMuted))
+			ui.Icon(icon).Style(s.Width(20), s.Height(20), s.TextColor(appPalette.TextMuted))
 		})
 		ui.Text(l10n.T("未实现")).Style(
 			s.FontSize(14),
 			s.FontWeight(s.Weight(500)),
-			s.TextColor(lightPalette.TextMuted),
+			s.TextColor(appPalette.TextMuted),
 		)
 	})
 }
@@ -317,14 +311,14 @@ func settingsSecondaryButton(label string, icon *ui.SVG, onClick func()) {
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Radius(8),
-		s.Background(lightPalette.EditorBg),
+		s.Background(appPalette.ControlBg),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(lightPalette.ButtonBorder),
-		s.TextColor(lightPalette.TextSecondary),
+		s.BorderColor(appPalette.ButtonBorder),
+		s.TextColor(appPalette.TextSecondary),
 		s.Cursor(s.CursorPointer),
 		s.NoShrink(true),
-		s.Hover(s.Background(lightPalette.HoverBg), s.BorderColor(lightPalette.ButtonBorderHover), s.TextColor(lightPalette.TextPrimary)),
+		s.Hover(s.Background(appPalette.HoverBg), s.BorderColor(appPalette.ButtonBorderHover), s.TextColor(appPalette.TextPrimary)),
 	).OnClick(onClick).Children(func() {
 		if icon != nil {
 			ui.Icon(icon).Style(s.Width(13), s.Height(13))

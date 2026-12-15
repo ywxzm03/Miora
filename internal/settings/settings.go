@@ -169,10 +169,15 @@ const (
 	LanguageSystem = ""
 	LanguageZhCN   = "zh-Hans"
 	LanguageEn     = "en"
+
+	ThemeSystem = ""
+	ThemeLight  = "light"
+	ThemeDark   = "dark"
 )
 
-// GeneralConfig stores language, typography, reading layout, and editing preferences.
+// GeneralConfig stores theme, language, typography, reading layout, and editing preferences.
 type GeneralConfig struct {
+	Theme        string  `json:"theme,omitempty"`
 	Language     string  `json:"language,omitempty"`
 	FontSize     int     `json:"font_size,omitempty"`
 	FontFamily   string  `json:"font_family,omitempty"`
@@ -185,6 +190,7 @@ type GeneralConfig struct {
 // DefaultGeneral returns the default General settings.
 func DefaultGeneral() GeneralConfig {
 	return GeneralConfig{
+		Theme:        ThemeSystem,
 		Language:     LanguageSystem,
 		FontSize:     DefaultFontSize,
 		FontFamily:   FontFamilySystem,
@@ -198,6 +204,7 @@ func DefaultGeneral() GeneralConfig {
 // Normalized clamps and fills zero values in g from defaults.
 func (g GeneralConfig) Normalized() GeneralConfig {
 	out := g
+	out.Theme = normalizeTheme(out.Theme)
 	out.Language = normalizeLanguage(out.Language)
 	if out.FontSize == 0 {
 		out.FontSize = DefaultFontSize
@@ -217,6 +224,17 @@ func (g GeneralConfig) Normalized() GeneralConfig {
 		out.ReadingWidth = min(MaxReadingWidth, max(MinReadingWidth, out.ReadingWidth))
 	}
 	return out
+}
+
+func normalizeTheme(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case ThemeLight:
+		return ThemeLight
+	case ThemeDark:
+		return ThemeDark
+	default:
+		return ThemeSystem
+	}
 }
 
 func normalizeLanguage(raw string) string {

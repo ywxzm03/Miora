@@ -103,6 +103,7 @@ type Config struct {
 	OnShortcutsChanged      func(st settings.Settings, paused bool)
 	OnSettingsWindowChanged func(open bool)
 	OnLanguageChanged       func(lang string)
+	OnThemeChanged          func(theme string)
 }
 
 // Tab 表示一个已打开的 Markdown 文档标签，Editor.Buffer 为正文唯一事实源。

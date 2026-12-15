@@ -132,8 +132,8 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			openSelectedMenu()
 		}
 	}).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Themed(popoverMenuTheme()).Style(
-			s.Direction(s.Vertical), s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
+		ui.Column().Style(
+			s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
 			s.Background(s.Transparent),
 		).Children(func() {
 			// 搜索命中扫描上限时提示
@@ -141,7 +141,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(4, 14)).Children(func() {
 					ui.Text(l10n.T("文件过多，仅索引前 20,000 项")).Style(
 						s.FontSize(11),
-						s.TextColor(lightPalette.TextMuted),
+						s.TextColor(appPalette.TextMuted),
 					)
 				})
 			})
@@ -170,9 +170,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			})
 		})
 		fileFooterView(a, footerHovered, restoreFileTreeFocus)
-		ui.Themed(ui.LightTheme()).Style(s.Background(s.Transparent)).Children(func() {
-			mountFileTreeDialogs(a, dialogs)
-		})
+		mountFileTreeDialogs(a, dialogs)
 	})
 }
 
@@ -252,7 +250,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			s.Height(32),
 			s.Padding(0, 10, 0, 0),
 			s.Align(s.Center),
-			s.Radius(lightPalette.PillRadius),
+			s.Radius(appPalette.PillRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		el := ui.Row().Style(
@@ -265,7 +263,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			c.Post(func() { menuOpen.Set(true) })
 		}).OnPointer(onRowContextPointer)
 		ui.Watch(func() bool { return expanded.Get() && hasChildren.Get() }, func(showChildGuide, _ bool) {
-			el.Draw(treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, showChildGuide, fileGuideSpec, lightPalette.GuideLine))
+			el.Draw(treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, showChildGuide, fileGuideSpec, appPalette.GuideLine))
 		})
 		el.Children(func() {
 			fileRowMenuAnchor(rowMenu, menuOpen, fileFolderRowHeight)
@@ -301,14 +299,14 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 				}).Children(func() {
 					ui.Show(hasChildren, func() {
 						ui.Show(expanded, func() {
-							ui.Icon(iconChevronDown).Style(s.Width(14), s.Height(14), s.TextColor(lightPalette.Chevron))
+							ui.Icon(iconChevronDown).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.Chevron))
 						}, func() {
-							ui.Icon(iconChevronRight).Style(s.Width(14), s.Height(14), s.TextColor(lightPalette.Chevron))
+							ui.Icon(iconChevronRight).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.Chevron))
 						})
 					})
 				})
 				ui.Box().Style(s.Width(4), s.Height(1), s.NoShrink(true))
-				ui.Icon(iconFolder).Style(s.Width(19), s.Height(19), s.TextColor(lightPalette.FolderIcon), s.NoShrink(true))
+				ui.Icon(iconFolder).Style(s.Width(19), s.Height(19), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
 				ui.Box().Style(s.Width(7), s.Height(1), s.NoShrink(true))
 				ui.Show(func() bool { return isRenaming.Is(rowPath) }, func() {
 					fileInlineRenameInput(a, rowData)
@@ -316,7 +314,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 					ui.Text(rowData.Name).Style(
 						s.FontSize(14),
 						s.FontWeight(s.Weight(400)),
-						s.TextColor(lightPalette.TextSecondary),
+						s.TextColor(appPalette.TextSecondary),
 						s.SingleLine(true),
 						s.Ellipsis("..."),
 						s.Grow(1),
@@ -337,7 +335,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 	).PopoverMenu(func(*ui.Menu) {
 		c.Post(func() { menuOpen.Set(true) })
 	}).OnPointer(onRowContextPointer)
-	if draw := treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, false, fileGuideSpec, lightPalette.GuideLine); draw != nil {
+	if draw := treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, false, fileGuideSpec, appPalette.GuideLine); draw != nil {
 		el.Draw(draw)
 	}
 	el.Children(func() {
@@ -350,7 +348,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			s.Padding(0, 14, 0, 11),
 			s.Gap(9),
 			s.Align(s.Center),
-			s.Radius(lightPalette.PillRadius),
+			s.Radius(appPalette.PillRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		var pill ui.Element
@@ -386,7 +384,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 				name()
 				ui.Text(rowData.SearchDir).Style(
 					s.FontSize(11),
-					s.TextColor(lightPalette.TextMuted),
+					s.TextColor(appPalette.TextMuted),
 					s.SingleLine(true),
 					s.Ellipsis("..."),
 				)

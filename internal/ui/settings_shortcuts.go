@@ -71,16 +71,16 @@ func shortcutCategoryGroupView(
 			s.Padding(0, 4),
 			s.FontSize(12),
 			s.FontWeight(s.Weight(600)),
-			s.TextColor(lightPalette.TextMuted),
+			s.TextColor(appPalette.TextMuted),
 		)
 
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Radius(12),
-			s.Background(s.Hex("#FBFBFC")),
+			s.Background(appPalette.CardBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 			s.Overflow(s.Clip),
 		).Children(func() {
 			for i, spec := range items {
@@ -112,14 +112,14 @@ func shortcutRowView(
 		s.Gap(12),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
-		s.Hover(s.Background(s.Hex("#F4F4F7"))),
+		s.Hover(s.Background(appPalette.RowHoverBg)),
 	)
 	if divider {
 		rowStyle = s.Of(
 			rowStyle,
 			s.BorderWidth(1, 0, 0, 0),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 		)
 	}
 
@@ -129,7 +129,7 @@ func shortcutRowView(
 			s.MinWidth(0),
 			s.FontSize(13.5),
 			s.FontWeight(s.Weight(500)),
-			s.TextColor(lightPalette.TextPrimary),
+			s.TextColor(appPalette.TextPrimary),
 			s.NoWrap(true),
 		)
 
@@ -141,9 +141,9 @@ func shortcutRowView(
 					s.Radius(7),
 					s.Align(s.Center),
 					s.Justify(s.Center),
-					s.TextColor(lightPalette.TextMuted),
+					s.TextColor(appPalette.TextMuted),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(lightPalette.SelectionBg), s.TextColor(lightPalette.TextPrimary)),
+					s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
 				).OnClick(func() {
 					stopRecording()
 					_ = a.ResetShortcut(spec.ID)
@@ -158,10 +158,10 @@ func shortcutRowView(
 					s.Radius(7),
 					s.Align(s.Center),
 					s.Justify(s.Center),
-					s.TextColor(lightPalette.TextMuted),
+					s.TextColor(appPalette.TextMuted),
 					s.Cursor(s.CursorPointer),
 					s.NoShrink(true),
-					s.Hover(s.Background(lightPalette.SelectionBg), s.TextColor(lightPalette.TextPrimary)),
+					s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
 					s.Dynamic(func() s.Attr {
 						if isRecording() {
 							return s.Padding(0, 8)
@@ -217,14 +217,14 @@ func shortcutRecorderPill(
 				switch {
 				case hasErr:
 					return s.Of(
-						s.Background(s.RGBA(217, 45, 32, 0.08)),
+						s.Background(s.LightDark(s.RGBA(217, 45, 32, 0.08), s.RGBA(248, 113, 113, 0.16))),
 						s.BorderWidth(1.5),
 						s.BorderStyle(s.Solid),
-						s.BorderColor(s.Hex("#D92D20")),
+						s.BorderColor(ld("#D92D20", "#F87171")),
 					)
 				case rec:
 					return s.Of(
-						s.Background(s.RGBA(0, 122, 255, 0.08)),
+						s.Background(s.LightDark(s.RGBA(0, 122, 255, 0.08), s.RGBA(0, 122, 255, 0.18))),
 						s.BorderWidth(1.5),
 						s.BorderStyle(s.Solid),
 						s.BorderColor(popoverMenuAccentBlue),
@@ -235,17 +235,17 @@ func shortcutRecorderPill(
 						s.Background(s.Transparent),
 						s.BorderWidth(1),
 						s.BorderStyle(s.Solid),
-						s.BorderColor(lightPalette.ButtonBorder),
-						s.Hover(s.Background(lightPalette.EditorBg), s.BorderColor(lightPalette.ButtonBorderHover)),
+						s.BorderColor(appPalette.ButtonBorder),
+						s.Hover(s.Background(appPalette.ControlBg), s.BorderColor(appPalette.ButtonBorderHover)),
 					)
 				default:
 					return s.Of(
-						s.Background(lightPalette.EditorBg),
+						s.Background(appPalette.ControlBg),
 						s.BorderWidth(1),
 						s.BorderStyle(s.Solid),
-						s.BorderColor(lightPalette.ButtonBorder),
-						s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.04)}),
-						s.Hover(s.BorderColor(lightPalette.ButtonBorderHover), s.Background(s.Hex("#FAFAFC"))),
+						s.BorderColor(appPalette.ButtonBorder),
+						s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.LightDark(s.RGBA(0, 0, 0, 0.04), s.RGBA(0, 0, 0, 0.22))}),
+						s.Hover(s.BorderColor(appPalette.ButtonBorderHover), s.Background(appPalette.ControlHoverBg)),
 					)
 				}
 			}),
@@ -319,17 +319,17 @@ func shortcutRecorderPill(
 			return l10n.T("未设置")
 		}).Style(s.Dynamic(func() s.Attr {
 			rec := isRecording()
-			color := lightPalette.TextPrimary
+			color := appPalette.TextPrimary
 			weight := s.Weight(550)
 			switch {
 			case rec && errorMsg.Get() != "":
-				color = s.Hex("#D92D20")
+				color = ld("#D92D20", "#F87171")
 				weight = s.Weight(500)
 			case rec:
 				color = popoverMenuAccentBlue
 				weight = s.Weight(500)
 			case currentAccel() == "":
-				color = lightPalette.TextMuted
+				color = appPalette.TextMuted
 				weight = s.Weight(400)
 			}
 			return s.Of(

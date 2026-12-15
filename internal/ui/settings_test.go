@@ -522,3 +522,226 @@ func TestCustomShortcutsExecuteMarkdownAndViewActions(t *testing.T) {
 		t.Fatal("rebound reader fold shortcut did not toggle sidebar")
 	}
 }
+
+func TestThemeSettingAndDarkModeRendering(t *testing.T) {
+	t.Cleanup(func() {
+		l10n.SetSystemLocale("")
+		l10n.ApplyPreference(settings.LanguageSystem)
+	})
+	l10n.SetSystemLocale("zh-Hans")
+
+	var themeEvents []string
+	a := app.New(app.Config{
+		OutlineDebounce: 5 * time.Millisecond,
+		OnThemeChanged:  func(mode string) { themeEvents = append(themeEvents, mode) },
+	})
+	t.Cleanup(a.Shutdown)
+
+	// 1. 欢迎页深色模式渲染
+	welcomeTT := ui.NewTester(NewView(a), 1160, 760)
+	settingsTT := ui.NewTester(NewSettingsView(a), 860, 632)
+	welcomeTT.Frame()
+	settingsTT.Frame()
+
+	if !settingsTT.HasText("主题") || !settingsTT.HasText("跟随系统") {
+		t.Fatalf("General settings missing Theme selector: %q", settingsTT.Texts())
+	}
+
+	// 通过设置页下拉框切换至“深色”
+	if err := settingsTT.Click("主题"); err != nil {
+		t.Fatalf("open Theme select: %v", err)
+	}
+	if err := settingsTT.Click("深色"); err != nil {
+		t.Fatalf("choose Dark theme: %v", err)
+	}
+	settingsTT.Frame()
+	welcomeTT.Frame()
+
+	if got := a.Settings.Peek().General.Theme; got != settings.ThemeDark {
+		t.Fatalf("theme = %q, want %q", got, settings.ThemeDark)
+	}
+	if len(themeEvents) != 1 || themeEvents[0] != settings.ThemeDark {
+		t.Fatalf("OnThemeChanged events = %v, want [%q]", themeEvents, settings.ThemeDark)
+	}
+
+	darkBg := mdxDarkUITheme.Resolve(appPalette.EditorBg)
+	if px := welcomeTT.Image().RGBAAt(10, 10); px.R != darkBg.R || px.G != darkBg.G || px.B != darkBg.B {
+		t.Fatalf("welcome dark bg = %v, want %v", px, darkBg)
+	}
+	if px := settingsTT.Image().RGBAAt(600, 20); px.R != darkBg.R || px.G != darkBg.G || px.B != darkBg.B {
+		t.Fatalf("settings dark bg = %v, want %v", px, darkBg)
+	}
+	settingsScreenshot(t, welcomeTT, "dark-01-welcome")
+	settingsScreenshot(t, settingsTT, "dark-02-settings-general")
+
+	if err := settingsTT.Click("快捷键"); err != nil {
+		t.Fatal(err)
+	}
+	settingsTT.Advance(300 * time.Millisecond)
+	settingsScreenshot(t, settingsTT, "dark-03-settings-shortcuts")
+
+	// 2. 全元素 Markdown 文档深色渲染验收
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "dark-showcase.md")
+	docContent := strings.Join([]string{
+		"# MDX 深色主题渲染验收",
+		"",
+		"这是一段包含 **加粗文字**、*斜体文字*、~~删除线~~、`行内代码 fmt.Println()`、[Markdown 链接](https://example.com) 与裸链接 https://example.com/docs 以及行内公式 $E = mc^2 + \\alpha$ 的正文段落。",
+		"",
+		"## 引用与任务列表",
+		"",
+		"> 简约自然的深色设计，应保持柔和的对比度与清晰的层次，避免纯黑刺眼或灰蒙蒙看不清。",
+		"",
+		"- 无序列表项一",
+		"  - 嵌套无序列表项",
+		"1. 有序列表第一项",
+		"2. 有序列表第二项",
+		"- [x] 已完成：全界面深色主题",
+		"- [ ] 待验收：截图核对每个元素",
+		"",
+		"## 表格与代码块",
+		"",
+		"| 元素类型 | 深色主色 | 清晰度 |",
+		"| :--- | :---: | ---: |",
+		"| 正文与标题 | `#D8DBE2` / `#F2F3F6` | 高对比 |",
+		"| 代码与链接 | 语法高亮 + `#60A5FA` | 清晰可辨 |",
+		"",
+		"```go",
+		"package main",
+		"",
+		"// Hello demonstrates syntax highlighting in dark mode.",
+		"func main() {",
+		"\tconst answer = 42",
+		"\tprintln(\"MDX Dark Mode:\", answer)",
+		"}",
+		"```",
+		"",
+		"## 数学公式、Mermaid 与折叠块",
+		"",
+		"$$",
+		"\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}",
+		"$$",
+		"",
+		"```mermaid",
+		"graph LR",
+		"  A[Markdown 原文] --> B{主题切换}",
+		"  B -->|浅色| C([浅色渲染])",
+		"  B -->|深色| D([深色渲染])",
+		"```",
+		"",
+		"---",
+		"",
+		"<details open>",
+		"<summary>展开查看详细信息</summary>",
+		"",
+		"折叠块内的 `行内代码` 与 **加粗正文** 也清晰可见。",
+		"</details>",
+		"",
+	}, "\n")
+	if err := os.WriteFile(docPath, []byte(docContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.OpenFolderPath(dir)
+	a.OpenFile(docPath)
+	waitApp(t, welcomeTT, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) >= 4
+	})
+	welcomeTT.Advance(240 * time.Millisecond)
+
+	// 验证深色阅读区既有深色底也有大量明亮清晰的前景像素
+	topImg := welcomeTT.Image()
+	brightPixels := 0
+	for y := 60; y < 700; y += 2 {
+		for x := 300; x < 1100; x += 2 {
+			p := topImg.RGBAAt(x, y)
+			if p.R > 180 || p.G > 180 || p.B > 180 {
+				brightPixels++
+			}
+		}
+	}
+	if brightPixels < 500 {
+		t.Fatalf("dark reader has too few legible foreground pixels: %d", brightPixels)
+	}
+	settingsScreenshot(t, welcomeTT, "dark-04-reader-top")
+
+	// 向下滚动展示代码块、公式、Mermaid 与折叠块
+	welcomeTT.Scroll(ui.Point{X: 700, Y: 400}, 0, 620)
+	welcomeTT.Frame()
+	welcomeTT.Frame()
+	settingsScreenshot(t, welcomeTT, "dark-05-reader-mid")
+
+	welcomeTT.Scroll(ui.Point{X: 700, Y: 400}, 0, 700)
+	welcomeTT.Frame()
+	welcomeTT.Frame()
+	settingsScreenshot(t, welcomeTT, "dark-06-reader-bottom")
+
+	// 专门打开以块级公式、Mermaid、提示框与折叠块开头的文档，确保在首屏完整渲染
+	blocksPath := filepath.Join(dir, "dark-blocks.md")
+	blocksContent := strings.Join([]string{
+		"$$",
+		"\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}",
+		"$$",
+		"",
+		"```mermaid",
+		"graph LR",
+		"  A[Markdown 原文] --> B{主题切换}",
+		"  B -->|浅色| C([浅色渲染])",
+		"  B -->|深色| D([深色渲染])",
+		"```",
+		"",
+		"> [!NOTE]",
+		"> 这是一条深色模式下的提示框（Callout），包含 `行内代码` 与 **加粗文字**。",
+		"",
+		"---",
+		"",
+		"<details open>",
+		"<summary>展开查看详细信息</summary>",
+		"",
+		"折叠块内的 `行内代码` 与 **加粗正文** 也清晰可见。",
+		"</details>",
+		"",
+	}, "\n")
+	if err := os.WriteFile(blocksPath, []byte(blocksContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.OpenFile(blocksPath)
+	waitApp(t, welcomeTT, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && tab.Title == "dark-blocks.md" && welcomeTT.HasText("Mermaid 图表")
+	})
+	welcomeTT.Advance(240 * time.Millisecond)
+	welcomeTT.Frame()
+	var blockHeights []float64
+	for _, n := range welcomeTT.Access().Nodes {
+		if n.Label == "渲染内容" && n.Bounds.H > 0 {
+			blockHeights = append(blockHeights, n.Bounds.H)
+		}
+	}
+	if len(blockHeights) < 4 || blockHeights[0] < 50 || blockHeights[1] < 100 {
+		t.Fatalf("expected math & mermaid blocks to measure full height, got %v", blockHeights)
+	}
+	settingsScreenshot(t, welcomeTT, "dark-07-reader-blocks")
+
+	// 3. 切回浅色主题验证即时恢复
+	if err := settingsTT.Click("通用"); err != nil {
+		t.Fatal(err)
+	}
+	settingsTT.Advance(300 * time.Millisecond)
+	if err := settingsTT.Click("主题"); err != nil {
+		t.Fatal(err)
+	}
+	if err := settingsTT.Click("浅色"); err != nil {
+		t.Fatal(err)
+	}
+	settingsTT.Frame()
+	welcomeTT.Frame()
+	if got := a.Settings.Peek().General.Theme; got != settings.ThemeLight {
+		t.Fatalf("theme = %q, want %q", got, settings.ThemeLight)
+	}
+	if px := settingsTT.Image().RGBAAt(600, 20); px.R != 255 || px.G != 255 || px.B != 255 {
+		t.Fatalf("settings light bg = %v, want white", px)
+	}
+	assertNoReactiveIssues(t, welcomeTT)
+	assertNoReactiveIssues(t, settingsTT)
+}

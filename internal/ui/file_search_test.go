@@ -94,16 +94,16 @@ func TestOutlineSearchShowsTypedTextInDarkAppearance(t *testing.T) {
 	}
 	frame := tt.Image()
 	// Check inside the field so the focus ring cannot count as text.
-	darkPixels := 0
+	lightPixels := 0
 	for y := int(field.Y) + 5; y < int(field.Y+field.H)-5; y++ {
 		for x := int(field.X) + 28; x < int(field.X)+70; x++ {
 			p := frame.RGBAAt(x, y)
-			if p.R < 112 && p.G < 112 && p.B < 112 {
-				darkPixels++
+			if p.R > 160 && p.G > 160 && p.B > 160 {
+				lightPixels++
 			}
 		}
 	}
-	if darkPixels < 12 {
-		t.Fatalf("search text is not legible on the light field: %d dark pixels", darkPixels)
+	if lightPixels < 12 {
+		t.Fatalf("search text is not legible on the dark field: %d light pixels", lightPixels)
 	}
 }

@@ -11,9 +11,10 @@ import (
 
 	"mdx/internal/app"
 	"mdx/internal/fileio"
+	"mdx/internal/settings"
 )
 
-func TestFileFooterMenusStayWhiteInDarkAppearance(t *testing.T) {
+func TestFileFooterMenusFollowThemeAndLightOverride(t *testing.T) {
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)
 	tt := ui.NewTester(NewView(a), 1080, 700)
@@ -22,29 +23,39 @@ func TestFileFooterMenusStayWhiteInDarkAppearance(t *testing.T) {
 	a.OpenFolderPath(t.TempDir())
 	waitApp(t, tt, func() bool { return a.WorkspaceRoot.Peek() != "" && tt.HasText("文件") })
 
-	for _, label := range []string{"切换文件夹", "文件操作"} {
-		tt.MoveTo(ui.Point{X: 100, Y: 680})
-		button, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("missing button %q", label)
+	checkMenuBg := func(want color.RGBA) {
+		t.Helper()
+		for _, label := range []string{"切换文件夹", "文件操作"} {
+			tt.MoveTo(ui.Point{X: 100, Y: 680})
+			button, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("missing button %q", label)
+			}
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			menu, ok := tt.AccessByRole(ui.RoleMenu, label)
+			if !ok || tt.SystemMenu() != nil {
+				t.Fatalf("%q did not open an in-app menu", label)
+			}
+			if menu.Bounds.Y+menu.Bounds.H > button.Y {
+				t.Fatalf("%q menu bounds %+v are not above button %+v", label, menu.Bounds, button)
+			}
+			frame := tt.Image()
+			x, y := int(menu.Bounds.X+menu.Bounds.W/2), int(menu.Bounds.Y)+3
+			if pixel := frame.RGBAAt(x, y); pixel != want {
+				t.Fatalf("%q menu background = %v, want %v", label, pixel, want)
+			}
+			tt.Key(0, ui.KeyEscape)
 		}
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-		menu, ok := tt.AccessByRole(ui.RoleMenu, label)
-		if !ok || tt.SystemMenu() != nil {
-			t.Fatalf("%q did not open an in-app menu", label)
-		}
-		if menu.Bounds.Y+menu.Bounds.H > button.Y {
-			t.Fatalf("%q menu bounds %+v are not above button %+v", label, menu.Bounds, button)
-		}
-		frame := tt.Image()
-		x, y := int(menu.Bounds.X+menu.Bounds.W/2), int(menu.Bounds.Y)+3
-		if pixel := frame.RGBAAt(x, y); pixel != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
-			t.Fatalf("%q menu background = %v, want white", label, pixel)
-		}
-		tt.Key(0, ui.KeyEscape)
 	}
+
+	darkBg := mdxDarkUITheme.Resolve(appPalette.SurfaceElevated)
+	checkMenuBg(color.RGBA{R: darkBg.R, G: darkBg.G, B: darkBg.B, A: darkBg.A})
+
+	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.Theme = settings.ThemeLight })
+	tt.Frame()
+	checkMenuBg(color.RGBA{R: 255, G: 255, B: 255, A: 255})
 }
 
 func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {

@@ -257,7 +257,7 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 			c.Post(func() { openImage(item.Alt, result.src) })
 		}
 	}
-	wrapper := ui.Themed(popoverMenuTheme()).KeepFocus().Style(s.MaxWidth(s.Percent(100)), s.Background(s.Transparent))
+	wrapper := ui.Box().KeepFocus().Style(s.MaxWidth(s.Percent(100)), s.Background(s.Transparent))
 	if hasItemRange {
 		selected := false
 		ui.Watch(func() bool {
@@ -370,8 +370,8 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		ui.TextArea(sourceText).Lines(2, 16).Label(l10n.T("图片源码")).
 			Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
 				s.MaxHeight(func() float32 { return window.Get().Height * 0.55 }),
-				s.Padding(8, 10), s.Radius(6), s.Background(lightPalette.HoverBg),
-				s.TextColor(lightPalette.TextPrimary), s.FontSize(12.5), s.Font(l.ctx.th.CodeFont), liveImagePopoverContentMotion()).Focus()
+				s.Padding(8, 10), s.Radius(6), s.Background(appPalette.HoverBg),
+				s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary), s.FontSize(12.5), s.Font(l.ctx.th.CodeFont), liveImagePopoverContentMotion()).Focus()
 	}, place)
 	ui.PopoverBase(wrapper, zoomOpen, func(panel ui.Element) {
 		liveImagePanelStyle(panel, 150)
@@ -386,10 +386,10 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 					invalid.Set(true)
 				}
 			}).Label(l10n.T("自定义缩放")).
-			Style(s.Width(s.Fill), s.Radius(6), s.Background(lightPalette.HoverBg), s.FontSize(12.5), liveImagePopoverContentMotion()).
+			Style(s.Width(s.Fill), s.Radius(6), s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary), s.FontSize(12.5), liveImagePopoverContentMotion()).
 			Focus()
 		ui.Show(invalid, func() {
-			ui.Text(l10n.T("请输入 5%–400%")).Style(s.FontSize(11), s.TextColor(lightPalette.TextMuted))
+			ui.Text(l10n.T("请输入 5%–400%")).Style(s.FontSize(11), s.TextColor(appPalette.TextMuted))
 		})
 	}, place)
 }
@@ -414,9 +414,9 @@ func liveImagePanelStyle(panel ui.Element, width float32) {
 	const exitTime = 110 * time.Millisecond
 	panel.Style(
 		s.Width(width), s.Padding(6), s.Gap(4), s.Radius(10),
-		s.Background(lightPalette.EditorBg), s.BorderWidth(1), s.BorderStyle(s.Solid),
-		s.BorderColor(lightPalette.BorderSubtle),
-		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.10)}),
+		s.Background(appPalette.SurfaceElevated), s.BorderWidth(1), s.BorderStyle(s.Solid),
+		s.BorderColor(appPalette.BorderSubtle),
+		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: appPalette.PopoverShadow2}),
 		ui.Animate(&ui.Transition{
 			Animation:    ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut},
 			ExitDuration: exitTime, ExitEase: ui.EaseOut,

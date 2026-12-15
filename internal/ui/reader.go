@@ -126,7 +126,7 @@ func readerTopEdgeFade(immersive *ui.Animated, scrollY func() float32) {
 			s.ZIndex(1),
 			s.Opacity(opacity),
 			ui.GradientFill(ui.LinearGradient{
-				From: lightPalette.EditorBg, To: lightPalette.EditorBg.Alpha(0), Angle: 180,
+				From: appPalette.EditorBg, To: appPalette.EditorBg.Alpha(0), Angle: 180,
 			}),
 		).IgnoreInput(true)
 	})
@@ -145,7 +145,7 @@ func drawReaderBottomEdge(p *ui.Painter, r ui.Rect, remaining float32) {
 	}
 	height := min(r.H, readerBottomFadeHeight)
 	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - height, W: r.W, H: height}, ui.LinearGradient{
-		From: lightPalette.EditorBg.Alpha(0), To: lightPalette.EditorBg.Alpha(opacity), Angle: 180,
+		From: appPalette.EditorBg.Alpha(0), To: appPalette.EditorBg.Alpha(opacity), Angle: 180,
 	}, 0)
 }
 
@@ -157,10 +157,10 @@ func conflictBannerView(a *app.App, tab *app.Tab) {
 			s.Gap(10),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
-			s.Background(lightPalette.ConflictBg),
+			s.Background(appPalette.ConflictBg),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.ConflictBorder),
+			s.BorderColor(appPalette.ConflictBorder),
 			s.NoShrink(true),
 		).Children(func() {
 			ui.Text(func() string {
@@ -168,7 +168,7 @@ func conflictBannerView(a *app.App, tab *app.Tab) {
 					return l10n.T("原文件已在磁盘被删除，保存将按原路径重新创建")
 				}
 				return l10n.T("磁盘文件已被其他程序修改，当前内存保留你的未保存更改")
-			}).Style(s.FontSize(12.5), s.TextColor(lightPalette.TextPrimary))
+			}).Style(s.FontSize(12.5), s.TextColor(appPalette.TextPrimary))
 
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Show(func() bool { return tab.Conflict.Get() == app.ConflictChanged }, func() {
@@ -184,14 +184,14 @@ func bannerButton(label string, onClick func()) {
 	ui.Box().Label(label).Role(ui.RoleButton).Style(
 		s.Padding(4, 10),
 		s.Radius(6),
-		s.Background(lightPalette.EditorBg),
+		s.Background(appPalette.ControlBg),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(lightPalette.BorderSubtle),
+		s.BorderColor(appPalette.BorderSubtle),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(lightPalette.HoverBg)),
+		s.Hover(s.Background(appPalette.HoverBg)),
 	).OnClick(onClick).Children(func() {
-		ui.Text(label).Style(s.FontSize(12), s.TextColor(lightPalette.TextPrimary))
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(appPalette.TextPrimary))
 	})
 }
 
@@ -338,7 +338,7 @@ func readerTabView(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.Align(s.Center),
-		s.Background(lightPalette.EditorBg),
+		s.Background(appPalette.EditorBg),
 		s.Overflow(s.Clip),
 	)
 	read := func() readerScrollMetrics {

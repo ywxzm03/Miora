@@ -110,7 +110,7 @@ func (ed *editor) mount(c *ui.Context, st *State, buf *Buffer, opts func() optio
 		ed.content = ui.Box().Placer(placedByEditor{})
 		ed.content.Children(func() {
 			ed.lines = ui.Box().Placer(placedByEditor{})
-			ed.elemBox = ui.Box().Placer(placedByEditor{})
+			ed.elemBox = ui.Box().Placer(elemBoxPlacer{ed})
 		})
 		ed.overlay = ui.Box().PassThrough(true).Draw(ed.paintOverlay)
 		ed.mountParts(c)
@@ -405,11 +405,13 @@ func (ed *editor) Place(w, h float32) {
 		}
 	}
 	ed.repaintLines = ed.repaintLines[:0]
+	ed.placing = true
 	ed.placeElements(h)
 	ed.lines.Place(0, 0, w, h)
 	ed.elemBox.Place(0, 0, w, h)
 	ed.content.Place(0, 0, w, h)
 	ed.overlay.Place(0, 0, w, h)
+	ed.placing = false
 	if k := ed.overlayKey(); k != ed.overlayPainted {
 		ed.overlayPainted = k
 		ed.overlay.Repaint()
@@ -487,6 +489,15 @@ type placedByEditor struct{}
 
 func (placedByEditor) ContentSize() (float32, float32) { return 0, 0 }
 func (placedByEditor) Place(w, h float32)              {}
+
+type elemBoxPlacer struct{ ed *editor }
+
+func (elemBoxPlacer) ContentSize() (float32, float32) { return 0, 0 }
+func (p elemBoxPlacer) Place(_, h float32) {
+	if p.ed != nil && !p.ed.placing && h > 0 {
+		p.ed.placeElements(h)
+	}
+}
 
 // nextFrame has the editor placed again in the next frame, as work
 // left for it, the highlighter's or the wraps', goes on.

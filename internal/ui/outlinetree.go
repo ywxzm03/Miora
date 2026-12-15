@@ -85,8 +85,8 @@ func outlineSelectionPill(tab *app.Tab, rows func() []mdxmd.OutlineRow) {
 			s.Left(func() float32 { return float32(selected.Get().depth) * outlineGuideSpec.indent }),
 			s.Right(0),
 			s.Height(outlinePillHeight),
-			s.Radius(lightPalette.PillRadius),
-			s.Background(lightPalette.SelectionBg),
+			s.Radius(appPalette.PillRadius),
+			s.Background(appPalette.SelectionBg),
 			outlinePillSlide,
 		)
 	})
@@ -99,7 +99,7 @@ func outlineRowView(a *app.App, vb *viewBridge, row mdxmd.OutlineRow, isActive *
 		s.Height(outlineRowHeight),
 		s.Align(s.Center),
 	)
-	if draw := treeGuideDrawer(row.Depth, row.Guides, row.IsLast, row.HasChildren, outlineGuideSpec, lightPalette.GuideLine); draw != nil {
+	if draw := treeGuideDrawer(row.Depth, row.Guides, row.IsLast, row.HasChildren, outlineGuideSpec, appPalette.GuideLine); draw != nil {
 		el.Draw(draw)
 	}
 	el.Children(func() {
@@ -110,14 +110,14 @@ func outlineRowView(a *app.App, vb *viewBridge, row mdxmd.OutlineRow, isActive *
 			s.Height(outlinePillHeight),
 			s.Padding(0, 14, 0, 10),
 			s.Align(s.Center),
-			s.Radius(lightPalette.PillRadius),
+			s.Radius(appPalette.PillRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		ui.Row().Role(ui.RoleButton).Label(row.Item.Text).AccessSelected(func() bool {
 			return isActive.Is(ord)
 		}).Style(s.Dynamic(func() s.Attr {
 			if isActive.Is(ord) {
-				return s.Of(base, s.TextColor(lightPalette.TextPrimary))
+				return s.Of(base, s.TextColor(appPalette.TextPrimary))
 			}
 			return selectablePillStyle(false, base)
 		})).OnClick(func() {

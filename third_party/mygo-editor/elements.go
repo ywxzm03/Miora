@@ -53,6 +53,7 @@ func (ed *editor) placeElements(h float32) {
 	if ed.elems == nil {
 		ed.elems = map[elemKey]*elemNode{}
 	}
+	ed.elemPass++
 	if v.contents > 0 || len(v.blocks) > 0 {
 		y0, y1 := ed.scrollY, ed.scrollY+float64(h)
 		if ed.o.fitContent {
@@ -102,7 +103,7 @@ func (ed *editor) placeElements(h float32) {
 		}
 	}
 	for k, n := range ed.elems {
-		if n.pass != ed.pass {
+		if n.pass != ed.elemPass {
 			n.drop()
 			delete(ed.elems, k)
 		}
@@ -123,7 +124,7 @@ func (ed *editor) elem(k elemKey, label string, interactive bool, content func(e
 		})
 		ed.elems[k] = n
 	}
-	n.pass = ed.pass
+	n.pass = ed.elemPass
 	return n
 }
 

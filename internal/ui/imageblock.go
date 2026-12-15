@@ -200,14 +200,14 @@ func renderLoadingImage(item mdxmd.ImageItem) {
 			s.Gap(8),
 			s.Padding(9, 14),
 			s.Radius(8),
-			s.Background(lightPalette.SidebarBg),
+			s.Background(appPalette.SidebarBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 		).
 		Children(func() {
-			ui.Icon(iconImage).Style(s.Width(15), s.Height(15), s.TextColor(lightPalette.TextMuted))
-			ui.Text(caption).Style(s.FontSize(12.5), s.TextColor(lightPalette.TextMuted)).Unselectable()
+			ui.Icon(iconImage).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted))
+			ui.Text(caption).Style(s.FontSize(12.5), s.TextColor(appPalette.TextMuted)).Unselectable()
 		})
 }
 
@@ -225,24 +225,24 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 			s.Padding(9, 14),
 			s.Radius(8),
 			s.MaxWidth(s.Percent(100)),
-			s.Background(s.Hex("#FAFAFC")),
+			s.Background(appPalette.CardBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Dashed),
-			s.BorderColor(lightPalette.ButtonBorder),
+			s.BorderColor(appPalette.ButtonBorder),
 		).
 		Children(func() {
-			ui.Icon(iconImageBroken).Style(s.Width(16), s.Height(16), s.TextColor(lightPalette.TextMuted), s.NoShrink(true))
+			ui.Icon(iconImageBroken).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
 			ui.Column().Style(s.Gap(2), s.MinWidth(0)).Children(func() {
 				ui.Text(title).Style(
 					s.FontSize(12.5),
-					s.TextColor(lightPalette.TextSecondary),
+					s.TextColor(appPalette.TextSecondary),
 					s.SingleLine(true),
 					s.Ellipsis("..."),
 				).Unselectable()
 				if src := strings.TrimSpace(item.Src); src != "" && !strings.HasPrefix(strings.ToLower(src), "data:") {
 					ui.Text(src).Style(
 						s.FontSize(11.5),
-						s.TextColor(lightPalette.TextMuted),
+						s.TextColor(appPalette.TextMuted),
 						s.SingleLine(true),
 						s.Ellipsis("..."),
 					).Unselectable()
@@ -256,16 +256,16 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 						s.Padding(3, 9),
 						s.Radius(6),
 						s.NoShrink(true),
-						s.Background(lightPalette.EditorBg),
+						s.Background(appPalette.ControlBg),
 						s.BorderWidth(1),
 						s.BorderStyle(s.Solid),
-						s.BorderColor(lightPalette.ButtonBorder),
+						s.BorderColor(appPalette.ButtonBorder),
 						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(lightPalette.HoverBg)),
+						s.Hover(s.Background(appPalette.HoverBg)),
 					).
 					OnClick(onRetry).
 					Children(func() {
-						ui.Text(l10n.T("重试")).Style(s.FontSize(12), s.TextColor(lightPalette.TextPrimary)).Unselectable()
+						ui.Text(l10n.T("重试")).Style(s.FontSize(12), s.TextColor(appPalette.TextPrimary)).Unselectable()
 					})
 			}
 		})

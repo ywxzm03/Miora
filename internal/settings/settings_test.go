@@ -59,9 +59,17 @@ func TestConflictDetectionAndStoreRoundTrip(t *testing.T) {
 		t.Fatal("action should not conflict with itself")
 	}
 
+	if st.General.Theme != ThemeSystem {
+		t.Fatalf("default theme = %q, want %q", st.General.Theme, ThemeSystem)
+	}
+	if got := (GeneralConfig{Theme: "invalid"}).Normalized().Theme; got != ThemeSystem {
+		t.Fatalf("invalid theme normalized to %q, want %q", got, ThemeSystem)
+	}
+
 	st.Shortcuts[ActionBold] = "" // intentionally cleared default
 	st.Shortcuts[ActionHeading1] = "CmdOrCtrl+Shift+1"
 	st.General = GeneralConfig{
+		Theme:        ThemeDark,
 		Language:     LanguageEn,
 		FontSize:     20,
 		FontFamily:   FontFamilySerif,

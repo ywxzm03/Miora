@@ -23,12 +23,12 @@ func workspaceEmptyView() {
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Padding(0, 0, 36, 0),
-		s.Background(lightPalette.EditorBg),
+		s.Background(appPalette.EditorBg),
 	).Children(func() {
 		ui.Icon(iconBrandHash).Style(
 			s.Width(52),
 			s.Height(52),
-			s.TextColor(s.RGBA(44, 44, 49, 0.06)),
+			s.TextColor(appPalette.EmptyBrandMark),
 		)
 	})
 }
@@ -40,7 +40,7 @@ func welcomeScreenView(a *app.App) {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Background(lightPalette.EditorBg),
+		s.Background(appPalette.EditorBg),
 	).Children(func() {
 		ui.Box().DragWindow().Style(s.Dynamic(func() s.Attr {
 			return s.Of(s.Width(s.Fill), s.Height(topBarHeight(bar.Get())), s.NoShrink(true))
@@ -77,26 +77,26 @@ func welcomeHero(a *app.App) {
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.Radius(15),
-			s.Background(lightPalette.BrandTileBg),
+			s.Background(appPalette.BrandTileBg),
 			s.Shadow(
-				s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.08)},
-				s.BoxShadow{Y: 8, Blur: 22, Color: s.RGBA(0, 0, 0, 0.12)},
+				s.BoxShadow{Y: 1, Blur: 2, Color: appPalette.PopoverShadow1},
+				s.BoxShadow{Y: 8, Blur: 22, Color: appPalette.PopoverShadow2},
 			),
 		).Children(func() {
-			ui.Icon(iconBrandHash).Style(s.Width(30), s.Height(30), s.TextColor(lightPalette.EditorBg))
+			ui.Icon(iconBrandHash).Style(s.Width(30), s.Height(30), s.TextColor(appPalette.PrimaryText))
 		})
 		ui.Text("MDX").Style(
 			s.MarginTop(20),
 			s.FontSize(26),
 			s.FontWeight(s.Weight(650)),
 			s.LetterSpacing(0.6),
-			s.TextColor(lightPalette.TextPrimary),
+			s.TextColor(appPalette.TextPrimary),
 			s.NoWrap(true),
 		)
 		ui.Text(l10n.T("一款轻量级 Markdown 编辑器")).Style(
 			s.MarginTop(6),
 			s.FontSize(13),
-			s.TextColor(lightPalette.TextMuted),
+			s.TextColor(appPalette.TextMuted),
 			s.NoWrap(true),
 		)
 		ui.Box().Style(s.MarginTop(28)).Children(func() {
@@ -120,12 +120,12 @@ func welcomeOpenActions(a *app.App) {
 }
 
 func welcomeActionButton(label, shortcut string, primary bool, onClick func()) {
-	bg, bgHover, border, borderHover := lightPalette.EditorBg, lightPalette.HoverBg, lightPalette.ButtonBorder, lightPalette.ButtonBorderHover
-	text, hint := lightPalette.TextPrimary, lightPalette.TextMuted
+	bg, bgHover, border, borderHover := appPalette.ControlBg, appPalette.HoverBg, appPalette.ButtonBorder, appPalette.ButtonBorderHover
+	text, hint := appPalette.TextPrimary, appPalette.TextMuted
 	if primary {
-		bg, bgHover = lightPalette.BrandTileBg, lightPalette.PrimaryButtonHover
+		bg, bgHover = appPalette.BrandTileBg, appPalette.PrimaryButtonHover
 		border, borderHover = bg, bgHover
-		text, hint = lightPalette.EditorBg, s.RGBA(255, 255, 255, 0.5)
+		text, hint = appPalette.PrimaryText, appPalette.PrimaryHint
 	}
 	ui.Row().Label(label).Role(ui.RoleButton).Style(
 		s.Height(36),
@@ -162,7 +162,7 @@ func welcomeRecentSection(a *app.App) {
 			ui.Text(l10n.T("最近打开")).Style(
 				s.FontSize(12),
 				s.FontWeight(s.Weight(500)),
-				s.TextColor(lightPalette.TextMuted),
+				s.TextColor(appPalette.TextMuted),
 			)
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
@@ -195,7 +195,7 @@ func recentDirRow(a *app.App, dir string, removing func() bool, remove func()) {
 		s.Gap(12),
 		s.Align(s.Center),
 		s.Radius(12),
-		s.Background(pick(s.Transparent, lightPalette.SelectionBg)),
+		s.Background(pick(s.Transparent, appPalette.SelectionBg)),
 		s.Cursor(s.CursorPointer),
 	).OnHover(func(in bool) {
 		hovered.Set(in)
@@ -207,7 +207,7 @@ func recentDirRow(a *app.App, dir string, removing func() bool, remove func()) {
 		ui.Icon(iconFolder).Style(
 			s.Width(17),
 			s.Height(17),
-			s.TextColor(pick(lightPalette.RecentIcon, lightPalette.RecentIconHover)),
+			s.TextColor(pick(appPalette.RecentIcon, appPalette.RecentIconHover)),
 			s.NoShrink(true),
 		)
 		ui.Column().Style(
@@ -218,23 +218,23 @@ func recentDirRow(a *app.App, dir string, removing func() bool, remove func()) {
 			ui.Text(name).Style(
 				s.FontSize(13),
 				s.FontWeight(s.Weight(500)),
-				s.TextColor(pick(lightPalette.RecentTitle, lightPalette.RecentTitleHover)),
+				s.TextColor(pick(appPalette.RecentTitle, appPalette.RecentTitleHover)),
 				s.SingleLine(true),
 				s.Ellipsis("..."),
 			)
 			ui.Text(dir).Style(
 				s.FontSize(11.5),
-				s.TextColor(pick(lightPalette.RecentPath, lightPalette.RecentIconHover)),
+				s.TextColor(pick(appPalette.RecentPath, appPalette.RecentIconHover)),
 				s.SingleLine(true),
 				s.Ellipsis("..."),
 			)
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
-			recentRemoveButton(dir, removing, func() s.Color { return lightPalette.RecentIconHover }, remove)
+			recentRemoveButton(dir, removing, func() s.Color { return appPalette.RecentIconHover }, remove)
 			ui.Icon(iconChevronRight).Label(l10n.F("打开最近文件夹 %s", dir)).Style(
 				s.Width(13),
 				s.Height(13),
-				s.TextColor(pick(lightPalette.RecentIcon, lightPalette.RecentIconHover)),
+				s.TextColor(pick(appPalette.RecentIcon, appPalette.RecentIconHover)),
 			)
 		})
 	})

@@ -56,7 +56,7 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, active func() b
 		open.Set(false)
 		insertOpen.Set(false)
 	})
-	ui.Themed(popoverMenuTheme()).Style(
+	ui.Box().Style(
 		s.Position(s.Absolute), s.Width(1), s.Height(1), s.Opacity(0),
 		s.Left(func() float32 { return anchor.Get().X }),
 		s.Top(func() float32 { return anchor.Get().Y }),
@@ -73,7 +73,7 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, active func() b
 				})
 			}, ui.PopoverMenuButtonOptions{Open: open})
 	})
-	ui.Themed(popoverMenuTheme()).Style(
+	ui.Box().Style(
 		s.Position(s.Absolute), s.Width(1), s.Height(1), s.Opacity(0),
 		s.Left(func() float32 { return insertAnchor.Get().X }),
 		s.Top(func() float32 { return insertAnchor.Get().Y }),

@@ -32,6 +32,35 @@ var (
 func fontFamilySystemLabel() string { return l10n.T("系统默认") }
 func fontFamilySerifLabel() string  { return l10n.T("衬线字体") }
 func languageSystemLabel() string   { return l10n.T("跟随系统") }
+func themeSystemLabel() string      { return l10n.T("跟随系统") }
+func themeLightLabel() string       { return l10n.T("浅色") }
+func themeDarkLabel() string        { return l10n.T("深色") }
+
+func generalThemeOptions() []string {
+	return []string{themeSystemLabel(), themeLightLabel(), themeDarkLabel()}
+}
+
+func themeLabel(code string) string {
+	switch code {
+	case settings.ThemeLight:
+		return themeLightLabel()
+	case settings.ThemeDark:
+		return themeDarkLabel()
+	default:
+		return themeSystemLabel()
+	}
+}
+
+func themeCode(label string) string {
+	switch strings.TrimSpace(label) {
+	case themeLightLabel(), "浅色", "Light":
+		return settings.ThemeLight
+	case themeDarkLabel(), "深色", "Dark":
+		return settings.ThemeDark
+	default:
+		return settings.ThemeSystem
+	}
+}
 
 func generalLanguageOptions() []string {
 	return []string{languageSystemLabel(), languageZhCNLabel, languageEnLabel}
@@ -173,6 +202,7 @@ func settingsGeneralView(a *app.App) {
 	c := ui.Current()
 	initial := a.Settings.Peek().General.Normalized()
 
+	themeSignal := ui.NewSignal(themeLabel(initial.Theme))
 	languageSignal := ui.NewSignal(languageLabel(initial.Language))
 	fontFamilySignal := ui.NewSignal(fontFamilyLabel(initial.FontFamily))
 	fontSizeSignal := ui.NewSignal(formatPxOption(initial.FontSize))
@@ -200,6 +230,9 @@ func settingsGeneralView(a *app.App) {
 	}()
 
 	ui.Watch(func() settings.GeneralConfig { return a.Settings.Get().General.Normalized() }, func(cfg, _ settings.GeneralConfig) {
+		if want := themeLabel(cfg.Theme); themeSignal.Peek() != want {
+			themeSignal.Set(want)
+		}
 		if want := languageLabel(cfg.Language); languageSignal.Peek() != want {
 			languageSignal.Set(want)
 		}
@@ -223,6 +256,16 @@ func settingsGeneralView(a *app.App) {
 		}
 	})
 
+	ui.Watch(themeSignal.Get, func(label, prev string) {
+		if label == prev {
+			return
+		}
+		val := themeCode(label)
+		if val == a.Settings.Peek().General.Theme {
+			return
+		}
+		a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.Theme = val })
+	})
 	ui.Watch(languageSignal.Get, func(label, prev string) {
 		if label == prev {
 			return
@@ -293,7 +336,16 @@ func settingsGeneralView(a *app.App) {
 	).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
 			settingsGeneralGroupView(l10n.T("外观与语言"), func() {
-				settingsGeneralRow(l10n.T("语言"), false, func() {
+				settingsGeneralRow(l10n.T("主题"), false, func() {
+					ui.Select(themeSignal, generalThemeOptions()).Label(l10n.T("主题")).Style(
+						s.MinWidth(0),
+						s.Width(settingsControlWidth),
+						s.Height(30),
+						s.Radius(8),
+						s.FontSize(12.5),
+					)
+				})
+				settingsGeneralRow(l10n.T("语言"), true, func() {
 					ui.Select(languageSignal, generalLanguageOptions()).Label(l10n.T("语言")).Style(
 						s.MinWidth(0),
 						s.Width(settingsControlWidth),
@@ -391,12 +443,12 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Radius(8),
-			s.Background(lightPalette.EditorBg),
+			s.Background(appPalette.ControlBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.ButtonBorder),
+			s.BorderColor(appPalette.ButtonBorder),
 			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(lightPalette.HoverBg), s.BorderColor(lightPalette.ButtonBorderHover)),
+			s.Hover(s.Background(appPalette.HoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
 		).
 		OnClick(func() {
 			open.Set(!open.Peek())
@@ -407,11 +459,11 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 			s.Grow(1),
 			s.MinWidth(0),
 			s.FontSize(12.5),
-			s.TextColor(lightPalette.TextPrimary),
+			s.TextColor(appPalette.TextPrimary),
 			s.SingleLine(true),
 			s.Ellipsis("..."),
 		)
-		ui.Icon(iconChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(lightPalette.TextMuted), s.NoShrink(true))
+		ui.Icon(iconChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
 	})
 
 	ui.PopoverBase(trigger, open, func(panel ui.Element) {
@@ -420,11 +472,11 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 			s.Padding(6),
 			s.Gap(6),
 			s.Radius(10),
-			s.Background(lightPalette.EditorBg),
+			s.Background(appPalette.SurfaceElevated),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
-			s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.12)}),
+			s.BorderColor(appPalette.BorderSubtle),
+			s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: appPalette.PopoverShadow2}),
 		)
 
 		ui.Box().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
@@ -437,25 +489,25 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 					s.Height(30),
 					s.Padding(0, 26, 0, 28),
 					s.Radius(7),
-					s.Background(lightPalette.SidebarBg),
+					s.Background(appPalette.SidebarBg),
 					s.BorderWidth(1),
 					s.BorderStyle(s.Solid),
-					s.BorderColor(lightPalette.BorderSubtle),
-					s.TextColor(lightPalette.TextPrimary),
-					s.CaretColor(lightPalette.TextPrimary),
+					s.BorderColor(appPalette.BorderSubtle),
+					s.TextColor(appPalette.TextPrimary),
+					s.CaretColor(appPalette.TextPrimary),
 					s.FontSize(12.5),
 				).Focus()
 			ui.Row().Style(s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Align(s.Center)).
 				IgnoreInput(true).Children(func() {
-				ui.Icon(iconSearch).Style(s.Width(13), s.Height(13), s.TextColor(lightPalette.TextMuted))
+				ui.Icon(iconSearch).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextMuted))
 			})
 			ui.Show(func() bool { return filter.Get() != "" }, func() {
 				ui.Row().Style(s.Position(s.Absolute), s.Right(5), s.Top(0), s.Bottom(0), s.Align(s.Center)).Children(func() {
 					ui.Box().Label(l10n.T("清空字体搜索")).Role(ui.RoleButton).Style(
 						s.Width(20), s.Height(20), s.Radius(999),
 						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-						s.TextColor(lightPalette.TextMuted),
-						s.Hover(s.Background(lightPalette.SelectionBg), s.TextColor(lightPalette.TextPrimary)),
+						s.TextColor(appPalette.TextMuted),
+						s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
 					).OnClick(func() { filter.Set("") }).Children(func() {
 						ui.Icon(iconClose).Style(s.Width(10), s.Height(10))
 					})
@@ -488,7 +540,7 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 							s.Radius(6),
 							s.Align(s.Center),
 							s.Cursor(s.CursorPointer),
-							s.TextColor(lightPalette.TextPrimary),
+							s.TextColor(appPalette.TextPrimary),
 							s.Hover(s.Background(popoverMenuAccentBlue), s.TextColor(s.Hex("#FFFFFF"))),
 						)
 						weight := s.Weight(400)
@@ -521,7 +573,7 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 					}
 					if matched == 0 {
 						ui.Box().Style(s.Width(s.Fill), s.Padding(14, 8), s.Align(s.Center)).Children(func() {
-							ui.Text(l10n.T("无匹配字体")).Style(s.FontSize(12), s.TextColor(lightPalette.TextMuted)).Unselectable()
+							ui.Text(l10n.T("无匹配字体")).Style(s.FontSize(12), s.TextColor(appPalette.TextMuted)).Unselectable()
 						})
 					}
 				})
@@ -536,16 +588,16 @@ func settingsGeneralGroupView(title string, rows func()) {
 			s.Padding(0, 4),
 			s.FontSize(12),
 			s.FontWeight(s.Weight(600)),
-			s.TextColor(lightPalette.TextMuted),
+			s.TextColor(appPalette.TextMuted),
 		)
 
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.Radius(12),
-			s.Background(s.Hex("#FBFBFC")),
+			s.Background(appPalette.CardBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 		).Children(rows)
 	})
 }
@@ -564,7 +616,7 @@ func settingsGeneralRow(title string, divider bool, control func()) {
 			rowStyle,
 			s.BorderWidth(1, 0, 0, 0),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 		)
 	}
 	ui.Row().Style(rowStyle).Children(func() {
@@ -573,7 +625,7 @@ func settingsGeneralRow(title string, divider bool, control func()) {
 			s.MinWidth(0),
 			s.FontSize(13.5),
 			s.FontWeight(s.Weight(500)),
-			s.TextColor(lightPalette.TextPrimary),
+			s.TextColor(appPalette.TextPrimary),
 		)
 		ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(control)
 	})

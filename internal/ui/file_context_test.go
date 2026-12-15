@@ -161,7 +161,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 
 	fmLabel := platform.FileManagerActionLabel()
 
-	// 1. Right-click subfolder: verify exact menu items, white bg in dark OS, red "删除", and top-level reveal/create base.
+	// 1. Right-click subfolder: verify exact menu items, dark bg in dark OS (follow system), red "删除", and top-level reveal/create base.
 	if err := tt.RightClick("guides"); err != nil {
 		t.Fatalf("right click folder: %v", err)
 	}
@@ -444,7 +444,7 @@ func TestCollapsedFolderHidesChildGuide(t *testing.T) {
 	}
 	x := int(folder.Bounds.X + fileGuideSpec.railOffset)
 	y := int(folder.Bounds.Y + folder.Bounds.H + 1)
-	bg := lightPalette.SidebarBg
+	bg := mdxLightUITheme.Resolve(appPalette.SidebarBg)
 	background := color.RGBA{R: bg.R, G: bg.G, B: bg.B, A: bg.A}
 	assertGuide := func(visible bool) {
 		t.Helper()
@@ -896,8 +896,12 @@ func assertDrawnMenu(t *testing.T, tt *ui.Tester, want []string) {
 	}
 	frame := tt.Image()
 	x, y := int(menu.Bounds.X+menu.Bounds.W/2), int(menu.Bounds.Y)+3
-	if pixel := frame.RGBAAt(x, y); pixel != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
-		t.Fatalf("context menu background = %v, want white", pixel)
+	wantBG := mdxLightUITheme.Resolve(appPalette.SurfaceElevated)
+	if corner := frame.RGBAAt(frame.Bounds().Max.X-2, 2); corner.R < 64 && corner.G < 64 && corner.B < 64 {
+		wantBG = mdxDarkUITheme.Resolve(appPalette.SurfaceElevated)
+	}
+	if pixel := frame.RGBAAt(x, y); pixel != (color.RGBA{R: wantBG.R, G: wantBG.G, B: wantBG.B, A: wantBG.A}) {
+		t.Fatalf("context menu background = %v, want %v", pixel, wantBG)
 	}
 }
 
@@ -912,7 +916,7 @@ func assertRedMenuItem(t *testing.T, tt *ui.Tester, label string) {
 	for y := max(0, int(r.Y)); y < min(img.Bounds().Max.Y, int(r.Y+r.H)); y++ {
 		for x := max(0, int(r.X)); x < min(img.Bounds().Max.X, int(r.X+r.W)); x++ {
 			c := img.RGBAAt(x, y)
-			if c.R > 165 && c.G < 90 && c.B < 95 {
+			if c.R > 165 && int(c.R)-int(c.G) > 60 && int(c.R)-int(c.B) > 60 {
 				red++
 			}
 		}

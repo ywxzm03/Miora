@@ -105,10 +105,10 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 		s.Height(32),
 		s.Align(s.Center),
 		s.Padding(0, 6, 0, 10),
-		s.Background(lightPalette.CodeBlockHeaderBg),
+		s.Background(appPalette.CodeBlockHeaderBg),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(lightPalette.BorderSubtle),
+		s.BorderColor(appPalette.BorderSubtle),
 	).Children(func() {
 		trigger := ui.Row().
 			Role(ui.RoleButton).
@@ -121,11 +121,11 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 					s.Padding(3, 7),
 					s.Radius(6),
 					s.Cursor(s.CursorPointer),
-					s.TextColor(lightPalette.TextMuted),
-					s.Hover(s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary)),
+					s.TextColor(appPalette.TextMuted),
+					s.Hover(s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary)),
 				)
 				if pickerOpen.Get() {
-					return s.Of(base, s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary))
+					return s.Of(base, s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary))
 				}
 				return base
 			})).
@@ -186,8 +186,8 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 							s.Align(s.Center),
 							s.Justify(s.Center),
 							s.Cursor(s.CursorPointer),
-							s.TextColor(lightPalette.TextSecondary),
-							s.Hover(s.Background(lightPalette.PillBg), s.TextColor(lightPalette.TextPrimary)),
+							s.TextColor(appPalette.TextSecondary),
+							s.Hover(s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary)),
 						).
 						OnClick(func() {
 							c.WriteClipboard(readCode())
@@ -199,7 +199,7 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 						}).
 						Children(func() {
 							ui.Show(copied, func() {
-								ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(s.Hex("#16A34A")))
+								ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.SuccessIcon))
 							}, func() {
 								ui.Icon(iconCopy).Style(s.Width(14), s.Height(14))
 							})
@@ -222,11 +222,11 @@ func codeLanguagePopover(
 			s.Padding(6),
 			s.Gap(4),
 			s.Radius(10),
-			s.Background(lightPalette.EditorBg),
+			s.Background(appPalette.SurfaceElevated),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
-			s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.10)}),
+			s.BorderColor(appPalette.BorderSubtle),
+			s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: appPalette.PopoverShadow2}),
 			s.LetterSpacing(0),
 		)
 
@@ -236,8 +236,9 @@ func codeLanguagePopover(
 			Style(
 				s.Width(s.Fill),
 				s.Radius(6),
-				s.Background(lightPalette.HoverBg),
-				s.TextColor(lightPalette.TextPrimary),
+				s.Background(appPalette.HoverBg),
+				s.TextColor(appPalette.TextPrimary),
+				s.CaretColor(appPalette.TextPrimary),
 				s.FontSize(12.5),
 			).Focus()
 
@@ -265,14 +266,14 @@ func codeLanguagePopover(
 							s.Align(s.Center),
 							s.Justify(s.SpaceBetween),
 							s.Cursor(s.CursorPointer),
-							s.Hover(s.Background(lightPalette.HoverBg)),
+							s.Hover(s.Background(appPalette.HoverBg)),
 						)
 						textWeight := s.Weight(400)
-						textColor := lightPalette.TextSecondary
+						textColor := appPalette.TextSecondary
 						if selected {
-							rowStyle = s.Of(rowStyle, s.Background(lightPalette.PillBg))
+							rowStyle = s.Of(rowStyle, s.Background(appPalette.PillBg))
 							textWeight = s.Weight(600)
-							textColor = lightPalette.TextPrimary
+							textColor = appPalette.TextPrimary
 						}
 						choiceLabel := l10n.T(choice.Label)
 						ui.Row().
@@ -291,13 +292,13 @@ func codeLanguagePopover(
 									s.TextColor(textColor),
 								).Unselectable()
 								if selected {
-									ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(lightPalette.TextPrimary))
+									ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextPrimary))
 								}
 							})
 					}
 					if matched == 0 {
 						ui.Box().Style(s.Width(s.Fill), s.Padding(10, 8), s.Align(s.Center)).Children(func() {
-							ui.Text(l10n.T("无匹配语言")).Style(s.FontSize(12), s.TextColor(lightPalette.TextMuted)).Unselectable()
+							ui.Text(l10n.T("无匹配语言")).Style(s.FontSize(12), s.TextColor(appPalette.TextMuted)).Unselectable()
 						})
 					}
 				})
