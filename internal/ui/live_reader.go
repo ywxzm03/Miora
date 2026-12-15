@@ -540,7 +540,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		blocks = append(blocks, view)
 	}
 
-	blocks = l.addTableMargins(blocks)
+	blocks = l.addTableMargins(snap, blocks)
 	l.blocks = append(blocks, liveBottomPadding(snap.LineCount()-1))
 	l.replacements = replacements
 	l.setTableMotionStyles(styles)
@@ -949,9 +949,6 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	}
 	if l.imageInput(ev) {
 		return true
-	}
-	if l.separateImageLine(ev) {
-		return l.input(ev)
 	}
 	if l.listIndent(ev) {
 		return true

@@ -10,7 +10,8 @@ import (
 var imageStyleZoom = regexp.MustCompile(`(?i)(^|;)(\s*zoom\s*:\s*)[^;]*`)
 
 // RewriteImageZoom replaces the target image's source markup with the requested CSS zoom.
-func RewriteImageZoom(src string, items []ImageItem, target int, percent float32) (start, end int, replacement string, ok bool) {
+func RewriteImageZoom(src string, blk ImageBlock, target int, percent float32) (start, end int, replacement string, ok bool) {
+	items := blk.Items
 	if target < 0 || target >= len(items) || percent <= 0 {
 		return 0, 0, "", false
 	}
@@ -28,18 +29,26 @@ func RewriteImageZoom(src string, items []ImageItem, target int, percent float32
 		return item.Start, item.End, updated, true
 	}
 	if len(items) > 1 {
-		return rewriteImageBlockMarkdown(src, items, target, zoom)
+		return rewriteImageBlockMarkdown(src, blk, target, zoom)
 	}
+	start, end = item.Start, item.End
 	if item.Link != "" {
-		if item.LinkStart < item.LinkEnd && item.LinkEnd <= len(src) {
-			return item.LinkStart, item.LinkEnd, markdownLinkedImageHTML(item, zoom), true
+		if item.LinkStart >= item.LinkEnd || item.LinkEnd > len(src) {
+			return 0, 0, "", false
 		}
-		return 0, 0, "", false
+		start, end = item.LinkStart, item.LinkEnd
+		replacement = markdownLinkedImageHTML(item, zoom)
+	} else {
+		replacement = markdownImageHTML(item, zoom)
 	}
-	return item.Start, item.End, markdownImageHTML(item, zoom), true
+	if blk.AlignAttrEnd > blk.AlignAttrStart && blk.AlignAttrStart >= end && blk.AlignAttrEnd <= len(src) {
+		end = blk.AlignAttrEnd
+	}
+	return start, end, wrapMarkdownImageAlign(replacement, blk.Align), true
 }
 
-func rewriteImageBlockMarkdown(src string, items []ImageItem, target int, zoom string) (start, end int, replacement string, ok bool) {
+func rewriteImageBlockMarkdown(src string, blk ImageBlock, target int, zoom string) (start, end int, replacement string, ok bool) {
+	items := blk.Items
 	type imageRange struct{ start, end int }
 	ranges := make([]imageRange, len(items))
 	for index, item := range items {
@@ -56,7 +65,11 @@ func rewriteImageBlockMarkdown(src string, items []ImageItem, target int, zoom s
 		ranges[index] = imageRange{start: start, end: end}
 	}
 	var b strings.Builder
-	first, last := ranges[0].start, ranges[len(ranges)-1].end
+	first, contentEnd := ranges[0].start, ranges[len(ranges)-1].end
+	end = contentEnd
+	if blk.AlignAttrEnd > blk.AlignAttrStart && blk.AlignAttrStart >= contentEnd && blk.AlignAttrEnd <= len(src) {
+		end = blk.AlignAttrEnd
+	}
 	prev := first
 	for index, item := range items {
 		b.WriteString(src[prev:ranges[index].start])
@@ -86,8 +99,8 @@ func rewriteImageBlockMarkdown(src string, items []ImageItem, target int, zoom s
 		}
 		prev = ranges[index].end
 	}
-	b.WriteString(src[prev:last])
-	return first, last, b.String(), true
+	b.WriteString(src[prev:contentEnd])
+	return first, end, wrapMarkdownImageAlign(b.String(), blk.Align), true
 }
 
 func markdownImageHTML(item ImageItem, zoom string) string {
@@ -129,6 +142,13 @@ func markdownLinkedImageHTML(item ImageItem, zoom string) string {
 	b.WriteString(markdownImageHTML(linked, zoom))
 	b.WriteString(`</a>`)
 	return b.String()
+}
+
+func wrapMarkdownImageAlign(html string, align ImageAlign) string {
+	if align == ImageAlignStart {
+		return html
+	}
+	return `<p align="` + imageAlignValue(align) + `">` + html + `</p>`
 }
 
 func setHTMLImageZoom(tag, zoom string) (string, bool) {

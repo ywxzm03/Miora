@@ -607,17 +607,17 @@ func liveTableCellBackground(row liveGridRow, cell liveGridCell, th *markdown.Th
 	}
 }
 
-func (l *liveReader) addTableMargins(blocks []editor.Block) []editor.Block {
+func (l *liveReader) addTableMargins(snap editor.Snapshot, blocks []editor.Block) []editor.Block {
 	spacer := func(el ui.Element, _ editor.Block) {
 		el.Style(s.Height(liveTableMargin))
 	}
 	for i := 0; i < len(l.grid); {
 		header := l.grid[i]
 		last := l.grid[i+header.rowCount-1]
-		if l.projection.contentLines.first < header.line {
+		if header.line > 0 {
 			blocks = append(blocks, editor.Block{Line: header.line, Above: true, Height: liveTableMargin, Content: spacer})
 		}
-		if l.projection.contentLines.last > last.line {
+		if last.line+1 < snap.LineCount() {
 			blocks = append(blocks, editor.Block{Line: last.line, Height: liveTableMargin, Content: spacer})
 		}
 		i += header.rowCount

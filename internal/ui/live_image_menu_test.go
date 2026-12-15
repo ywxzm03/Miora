@@ -97,7 +97,7 @@ func TestLiveImageMenuDeletesOnlyTheImage(t *testing.T) {
 	st := a.ActiveTab().Editor
 	before := st.Buffer.String()
 	openLiveImageMenu(t, tt)
-	assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "查看源码", "删除图片"})
+	assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "对齐方式", "查看源码", "删除图片"})
 	if _, ok := tt.AccessByRole(ui.RoleSeparator, ""); !ok {
 		t.Fatal("the deletion group has no separator")
 	}
@@ -274,7 +274,7 @@ func TestLiveImageMenuCopiesLocalAndRemoteImage(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			_, tt, _ := openLiveImageFixture(t, kind == "remote")
 			openLiveImageMenu(t, tt)
-			assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "查看源码", "删除图片"})
+			assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "对齐方式", "查看源码", "删除图片"})
 			if _, ok := tt.Find("50%"); ok {
 				t.Fatal("zoom presets should only appear in the zoom submenu")
 			}
@@ -303,6 +303,194 @@ func TestLiveImageMenuCopiesLocalAndRemoteImage(t *testing.T) {
 				t.Fatalf("copied image lost transparency: alpha = %d", alpha)
 			}
 		})
+	}
+}
+
+func TestLiveImageAlignMenuRewritesMarkdownSource(t *testing.T) {
+	a, tt, source := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	picture, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("rendered image is missing")
+	}
+	leftX := picture.X
+	openAlign := func() {
+		t.Helper()
+		openLiveImageMenu(t, tt)
+		if err := tt.Hover("对齐方式"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(500 * time.Millisecond)
+	}
+	openAlign()
+	for _, label := range []string{"左对齐", "居中对齐", "右对齐"} {
+		if _, ok := tt.AccessByRole(ui.RoleMenuItemRadio, label); !ok {
+			t.Errorf("align submenu is missing %q", label)
+		}
+	}
+	if !tt.Checked("左对齐") {
+		t.Fatal("default image alignment is not marked as left")
+	}
+	if err := tt.Click("居中对齐"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	if got, want := st.Buffer.String(), "# 图片验收\n\n"+source+"{align=center}\n\n后续正文\n"; got != want {
+		t.Fatalf("centered source = %q, want %q", got, want)
+	}
+	if tt.HasText("{align=center}") {
+		t.Fatal("center alignment syntax is visible in live rendering")
+	}
+	centered, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("centered image is missing")
+	}
+	if want := leftX + (st.TextWidth()-centered.W)/2; abs(centered.X-want) > 1 {
+		t.Fatalf("centered image X = %g, want %g", centered.X, want)
+	}
+	openAlign()
+	if !tt.Checked("居中对齐") {
+		t.Fatal("centered alignment is not marked in the menu")
+	}
+	if err := tt.Click("右对齐"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	if got, want := st.Buffer.String(), "# 图片验收\n\n"+source+"{align=right}\n\n后续正文\n"; got != want {
+		t.Fatalf("right-aligned source = %q, want %q", got, want)
+	}
+	if tt.HasText("{align=right}") {
+		t.Fatal("right alignment syntax is visible in live rendering")
+	}
+	right, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("right-aligned image is missing")
+	}
+	if want := leftX + st.TextWidth() - right.W; abs(right.X-want) > 1 {
+		t.Fatalf("right-aligned image X = %g, want %g", right.X, want)
+	}
+	openAlign()
+	if err := tt.Click("左对齐"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	if got, want := st.Buffer.String(), "# 图片验收\n\n"+source+"\n\n后续正文\n"; got != want {
+		t.Fatalf("left-aligned source = %q, want %q", got, want)
+	}
+	left, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("left-aligned image is missing")
+	}
+	if abs(left.X-leftX) > 1 {
+		t.Fatalf("left-aligned image X = %g, want %g", left.X, leftX)
+	}
+}
+
+func TestLiveImageAlignMenuRewritesHTMLAndCSS(t *testing.T) {
+	const img = `<img src="fixture.png" alt="测试图片">`
+	for _, tc := range []struct {
+		name, markup, item, want string
+	}{
+		{
+			name:   "align attribute",
+			markup: `<p align="center">` + img + `</p>`,
+			item:   "右对齐",
+			want:   `<p align="right">` + img + `</p>`,
+		},
+		{
+			name:   "css text-align",
+			markup: `<p style="text-align: center">` + img + `</p>`,
+			item:   "右对齐",
+			want:   `<p style="text-align: right">` + img + `</p>`,
+		},
+		{
+			name:   "bare image wraps",
+			markup: img,
+			item:   "居中对齐",
+			want:   `<p align="center">` + img + `</p>`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt, _ := openLiveImageFixture(t, false)
+			st := a.ActiveTab().Editor
+			const before = "# 图片验收\n\n"
+			const after = "\n\n后续正文\n"
+			snap := st.Buffer.Snapshot()
+			st.Buffer.Edit(editor.Edit{Start: snap.LineStart(2), End: snap.LineEnd(2), Text: tc.markup})
+			tt.Advance(250 * time.Millisecond)
+			if _, ok := tt.Find("测试图片"); !ok {
+				t.Fatal("HTML image is missing")
+			}
+			openLiveImageMenu(t, tt)
+			if err := tt.Hover("对齐方式"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(500 * time.Millisecond)
+			if err := tt.Click(tc.item); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(250 * time.Millisecond)
+			if got, want := st.Buffer.String(), before+tc.want+after; got != want {
+				t.Fatalf("aligned source = %q, want %q", got, want)
+			}
+			if _, ok := tt.Find("测试图片"); !ok {
+				t.Fatal("image disappeared after changing its alignment")
+			}
+		})
+	}
+}
+
+func TestLiveImageDeleteRemovesAlignmentSyntax(t *testing.T) {
+	a, tt, source := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	const before = "# 图片验收\n\n"
+	const after = "\n\n后续正文\n"
+	openAlign := func() {
+		t.Helper()
+		openLiveImageMenu(t, tt)
+		if err := tt.Hover("对齐方式"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(500 * time.Millisecond)
+	}
+	openAlign()
+	if err := tt.Click("居中对齐"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	aligned := source + "{align=center}"
+	if got, want := st.Buffer.String(), before+aligned+after; got != want {
+		t.Fatalf("aligned source = %q, want %q", got, want)
+	}
+	openLiveImageMenu(t, tt)
+	if err := tt.Click("删除图片"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := st.Buffer.String(), before+after; got != want {
+		t.Fatalf("source after deleting aligned image = %q, want %q", got, want)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if got, want := st.Buffer.String(), before+aligned+after; got != want {
+		t.Fatalf("undo restored %q, want %q", got, want)
+	}
+}
+
+func TestLiveImageDeleteRemovesHTMLAlignmentWrapper(t *testing.T) {
+	const img = `<img src="fixture.png" alt="测试图片">`
+	const markup = `<p align="center">` + img + `</p>`
+	a, tt, _ := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	const before = "# 图片验收\n\n"
+	const after = "\n\n后续正文\n"
+	snap := st.Buffer.Snapshot()
+	st.Buffer.Edit(editor.Edit{Start: snap.LineStart(2), End: snap.LineEnd(2), Text: markup})
+	tt.Advance(250 * time.Millisecond)
+	openLiveImageMenu(t, tt)
+	if err := tt.Click("删除图片"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := st.Buffer.String(), before+after; got != want {
+		t.Fatalf("source after deleting wrapped HTML image = %q, want %q", got, want)
 	}
 }
 
@@ -389,15 +577,39 @@ func TestLiveImageZoomRewritesSource(t *testing.T) {
 			width:  80,
 		},
 		{
+			name:   "centered Markdown image",
+			markup: `![测试图片](fixture.png){align=center}`,
+			want:   `<p align="center"><img src="fixture.png" alt="测试图片" style="zoom: 50%;"></p>`,
+			width:  80,
+		},
+		{
 			name:   "linked Markdown image",
 			markup: `[![测试图片](fixture.png)](https://example.org)`,
 			want:   `<a href="https://example.org"><img src="fixture.png" alt="测试图片" style="zoom: 50%;"></a>`,
 			width:  80,
 		},
 		{
+			name:   "right-aligned linked Markdown image",
+			markup: `[![测试图片](fixture.png)](https://example.org){align=right}`,
+			want:   `<p align="right"><a href="https://example.org"><img src="fixture.png" alt="测试图片" style="zoom: 50%;"></a></p>`,
+			width:  80,
+		},
+		{
 			name:   "Markdown badge row",
 			markup: `[![测试图片](fixture.png)](https://example.org) [![第二张](fixture.png)](https://example.org)`,
 			want:   `<a href="https://example.org"><img src="fixture.png" alt="测试图片" style="zoom: 50%;"></a> <a href="https://example.org"><img src="fixture.png" alt="第二张"></a>`,
+			width:  80,
+		},
+		{
+			name:   "centered Markdown badge row",
+			markup: `[![测试图片](fixture.png)](https://example.org) [![第二张](fixture.png)](https://example.org){align=center}`,
+			want:   `<p align="center"><a href="https://example.org"><img src="fixture.png" alt="测试图片" style="zoom: 50%;"></a> <a href="https://example.org"><img src="fixture.png" alt="第二张"></a></p>`,
+			width:  80,
+		},
+		{
+			name:   "HTML alignment wrapper",
+			markup: `<p align="right"><img src="fixture.png" alt="测试图片"></p>`,
+			want:   `<p align="right"><img src="fixture.png" alt="测试图片" style="zoom: 50%;"></p>`,
 			width:  80,
 		},
 	} {
@@ -551,7 +763,7 @@ func TestLiveHTMLAndCSSImagesUseImageContextMenu(t *testing.T) {
 					t.Fatal("HTML image is missing")
 				}
 				tt.RightClickAt(picture.Bounds.Center())
-				assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "查看源码", "删除图片"})
+				assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "对齐方式", "查看源码", "删除图片"})
 			}
 			openMenu()
 			if err := tt.Click("查看源码"); err != nil {
@@ -599,7 +811,7 @@ func TestLivePastedImageUsesImageContextMenu(t *testing.T) {
 		t.Fatal("pasted image is missing")
 	}
 	tt.RightClickAt(picture.Bounds.Center())
-	assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "查看源码", "删除图片"})
+	assertDrawnMenu(t, tt, []string{"复制图片", "查看图片", "缩放图片", "对齐方式", "查看源码", "删除图片"})
 	if err := tt.Click("删除图片"); err != nil {
 		t.Fatal(err)
 	}

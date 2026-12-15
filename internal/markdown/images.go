@@ -38,9 +38,13 @@ type ImageItem struct {
 
 // ImageBlock is a standalone Markdown or HTML block composed solely of images (optionally wrapped in links).
 type ImageBlock struct {
-	Items  []ImageItem
-	Align  ImageAlign
-	Inline bool // true when multiple images appear on the same line (e.g. badge rows)
+	Items          []ImageItem
+	Align          ImageAlign
+	AlignAttrStart int // trailing {align=...} attribute source range, zero when absent
+	AlignAttrEnd   int
+	HTMLStart      int // HTML image block source range, zero when not an HTML block
+	HTMLEnd        int
+	Inline         bool // true when multiple images appear on the same line (e.g. badge rows)
 }
 
 // ExtractImageBlock 提取仅由图片组成的段落或 HTML 块。
@@ -85,13 +89,17 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 		return extractHTMLImages(d, blockIdx)
 	}
 
+	src := d.Source()
 	var items []ImageItem
 	sawBreak := false
+	align := ImageAlignStart
+	alignStart, alignEnd := 0, 0
+	contentEnd := 0
 	for k := 0; k < len(in); k = in[k].Next {
 		n := &in[k]
 		switch n.Kind {
 		case parser.Image:
-			if n.Pending {
+			if n.Pending || alignStart > 0 {
 				return ImageBlock{}, false
 			}
 			items = append(items, ImageItem{
@@ -101,8 +109,9 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 				Start: n.Start,
 				End:   n.End,
 			})
+			contentEnd = n.End
 		case parser.Link:
-			if n.Pending {
+			if n.Pending || alignStart > 0 {
 				return ImageBlock{}, false
 			}
 			linkImgs, ok := extractLinkImages(in, k+1, n.Next, n.Dest, n.Title, n.Start, n.End)
@@ -110,14 +119,23 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 				return ImageBlock{}, false
 			}
 			items = append(items, linkImgs...)
+			contentEnd = n.End
 		case parser.SoftBreak, parser.LineBreak:
 			if len(items) > 0 {
 				sawBreak = true
 			}
 		case parser.Text:
-			if strings.TrimSpace(n.Text) != "" {
+			if strings.TrimSpace(n.Text) == "" {
+				continue
+			}
+			if alignStart > 0 || len(items) == 0 {
 				return ImageBlock{}, false
 			}
+			start, end, a, ok := imageAlignAttrAt(n, src, contentEnd)
+			if !ok {
+				return ImageBlock{}, false
+			}
+			align, alignStart, alignEnd = a, start, end
 		default:
 			return ImageBlock{}, false
 		}
@@ -126,9 +144,11 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 		return ImageBlock{}, false
 	}
 	return ImageBlock{
-		Items:  items,
-		Align:  ImageAlignStart,
-		Inline: len(items) > 1 && !sawBreak,
+		Items:          items,
+		Align:          align,
+		AlignAttrStart: alignStart,
+		AlignAttrEnd:   alignEnd,
+		Inline:         len(items) > 1 && !sawBreak,
 	}, true
 }
 
@@ -142,14 +162,26 @@ func ExtractLeadingImageBlock(d *parser.Document, blockIdx int) (ImageBlock, int
 	if len(in) == 0 {
 		return ImageBlock{}, 0, false
 	}
+	src := d.Source()
 	var items []ImageItem
 	lineBreak, sawBreak := false, false
-	end := 0
+	align := ImageAlignStart
+	alignStart, alignEnd := 0, 0
+	end, contentEnd := 0, 0
+	finish := func() (ImageBlock, int, bool) {
+		return ImageBlock{
+			Items:          items,
+			Align:          align,
+			AlignAttrStart: alignStart,
+			AlignAttrEnd:   alignEnd,
+			Inline:         len(items) > 1 && !sawBreak,
+		}, end, true
+	}
 	for k := 0; k < len(in); k = in[k].Next {
 		n := &in[k]
 		switch n.Kind {
 		case parser.Image:
-			if n.Pending {
+			if n.Pending || alignStart > 0 {
 				return ImageBlock{}, 0, false
 			}
 			if lineBreak {
@@ -164,8 +196,9 @@ func ExtractLeadingImageBlock(d *parser.Document, blockIdx int) (ImageBlock, int
 			})
 			lineBreak = false
 			end = n.End
+			contentEnd = n.End
 		case parser.Link:
-			if n.Pending {
+			if n.Pending || alignStart > 0 {
 				return ImageBlock{}, 0, false
 			}
 			linkImgs, ok := extractLinkImages(in, k+1, n.Next, n.Dest, n.Title, n.Start, n.End)
@@ -178,26 +211,84 @@ func ExtractLeadingImageBlock(d *parser.Document, blockIdx int) (ImageBlock, int
 			items = append(items, linkImgs...)
 			lineBreak = false
 			end = n.End
+			contentEnd = n.End
 		case parser.SoftBreak, parser.LineBreak:
 			if len(items) == 0 {
 				return ImageBlock{}, 0, false
 			}
 			lineBreak = true
 		case parser.Text:
-			if strings.TrimSpace(n.Text) != "" {
-				if lineBreak && len(items) > 0 {
-					return ImageBlock{Items: items, Align: ImageAlignStart, Inline: len(items) > 1 && !sawBreak}, end, true
-				}
-				return ImageBlock{}, 0, false
+			if strings.TrimSpace(n.Text) == "" {
+				continue
 			}
+			if alignStart == 0 && len(items) > 0 && !lineBreak {
+				start, attrEnd, a, ok := imageAlignAttrAt(n, src, contentEnd)
+				if !ok {
+					return ImageBlock{}, 0, false
+				}
+				align, alignStart, alignEnd = a, start, attrEnd
+				end = attrEnd
+				continue
+			}
+			if lineBreak && len(items) > 0 {
+				return finish()
+			}
+			return ImageBlock{}, 0, false
 		default:
 			if lineBreak && len(items) > 0 {
-				return ImageBlock{Items: items, Align: ImageAlignStart, Inline: len(items) > 1 && !sawBreak}, end, true
+				return finish()
 			}
 			return ImageBlock{}, 0, false
 		}
 	}
 	return ImageBlock{}, 0, false
+}
+
+// imageAlignAttrAt 解析紧跟在图片内容之后的 MDX 对齐属性
+func imageAlignAttrAt(n *parser.Inline, src string, contentEnd int) (start, end int, align ImageAlign, ok bool) {
+	if n.Kind != parser.Text || contentEnd < 0 || contentEnd > n.Start || n.Start > len(src) || n.End > len(src) {
+		return 0, 0, 0, false
+	}
+	gap := src[contentEnd:n.Start]
+	if strings.ContainsAny(gap, "\r\n") {
+		return 0, 0, 0, false
+	}
+	for i := 0; i < len(gap); i++ {
+		if gap[i] != ' ' && gap[i] != '\t' {
+			return 0, 0, 0, false
+		}
+	}
+	text := n.Text
+	lead := len(text) - len(strings.TrimLeft(text, " \t"))
+	trimmed := strings.TrimRight(text, " \t")
+	if lead >= len(trimmed) {
+		return 0, 0, 0, false
+	}
+	a, ok := parseImageAlignAttr(trimmed[lead:])
+	if !ok {
+		return 0, 0, 0, false
+	}
+	return n.Start + lead, n.Start + len(trimmed), a, true
+}
+
+func parseImageAlignAttr(text string) (ImageAlign, bool) {
+	s := strings.TrimSpace(text)
+	if len(s) < 3 || s[0] != '{' || s[len(s)-1] != '}' {
+		return ImageAlignStart, false
+	}
+	inner := strings.TrimSpace(s[1 : len(s)-1])
+	eq := strings.IndexByte(inner, '=')
+	if eq < 0 {
+		return ImageAlignStart, false
+	}
+	if !strings.EqualFold(strings.TrimSpace(inner[:eq]), "align") {
+		return ImageAlignStart, false
+	}
+	value := strings.TrimSpace(inner[eq+1:])
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		value = value[1 : len(value)-1]
+	}
+	return matchAlignValue(value)
 }
 
 func extractLinkImages(in []parser.Inline, from, to int, href, linkTitle string, linkStart, linkEnd int) ([]ImageItem, bool) {
@@ -243,7 +334,12 @@ func extractHTMLImages(d *parser.Document, blockIdx int) (ImageBlock, bool) {
 		return block, false
 	}
 	b := d.Block(blockIdx)
-	remaining := d.Source()[b.Start:b.End]
+	src := d.Source()
+	block.HTMLStart, block.HTMLEnd = b.Start, b.End
+	for block.HTMLEnd > block.HTMLStart && (src[block.HTMLEnd-1] == '\n' || src[block.HTMLEnd-1] == '\r') {
+		block.HTMLEnd--
+	}
+	remaining := src[b.Start:b.End]
 	offset := b.Start
 	for i := range block.Items {
 		item := &block.Items[i]

@@ -84,35 +84,11 @@ func (l *liveReader) imageInput(ev editor.InputEvent) bool {
 		}
 		switch ev.Key {
 		case ui.KeyBackspace, ui.KeyDelete:
-			return l.removeImage(item, snap.Version())
+			return l.removeImage(item, block.images, snap.Version())
 		case ui.KeyLeft, ui.KeyRight:
 			l.moveFromImage(snap, block, index, ev.Key == ui.KeyRight)
 			return true
 		}
-	}
-	return false
-}
-
-// separateImageLine keeps a blank line between an image block and text typed below it.
-func (l *liveReader) separateImageLine(ev editor.InputEvent) bool {
-	if ev.Kind != editor.InputText || ev.Text == "" || l.st.ReadOnly || !l.ready || l.st.Buffer.Version() != l.version {
-		return false
-	}
-	sel := l.st.Selection()
-	if sel.Anchor != sel.Head || len(l.st.Selections()) != 1 {
-		return false
-	}
-	snap := l.st.Buffer.Snapshot()
-	line := snap.LineOf(sel.Head)
-	if line == 0 || strings.TrimSpace(snap.Line(line)) != "" {
-		return false
-	}
-	for _, block := range l.projection.blocks {
-		if len(block.images.Items) == 0 || snap.LineOf(block.end) != line-1 {
-			continue
-		}
-		l.st.Insert("\n")
-		return true
 	}
 	return false
 }
@@ -141,16 +117,38 @@ func (l *liveReader) moveFromImage(snap editor.Snapshot, block liveBlock, index 
 	}
 }
 
-func (l *liveReader) removeImage(item mdxmd.ImageItem, version uint64) bool {
+func (l *liveReader) removeImage(item mdxmd.ImageItem, block mdxmd.ImageBlock, version uint64) bool {
 	if l.st.ReadOnly || l.st.Buffer.Version() != version {
 		return false
 	}
-	l.st.Buffer.Edit(editor.Edit{Start: item.Start, End: item.End})
-	l.st.Select(item.Start, item.Start)
+	snap := l.st.Buffer.Snapshot()
+	start, end, ok := imageRemovalRange(snap.String(), block, item)
+	if !ok {
+		return false
+	}
+	l.st.Buffer.Edit(editor.Edit{Start: start, End: end})
+	l.st.Select(start, start)
 	if l.focusEditor != nil {
 		l.focusEditor()
 	}
 	return true
+}
+
+func imageRemovalRange(src string, block mdxmd.ImageBlock, item mdxmd.ImageItem) (start, end int, ok bool) {
+	start, end = item.Start, item.End
+	if item.Link != "" && item.LinkStart < item.LinkEnd && item.LinkEnd <= len(src) {
+		start, end = item.LinkStart, item.LinkEnd
+	}
+	if len(block.Items) == 1 && block.HTMLEnd > block.HTMLStart && block.HTMLEnd <= len(src) {
+		start, end = block.HTMLStart, block.HTMLEnd
+	} else if block.AlignAttrEnd > block.AlignAttrStart && block.AlignAttrEnd <= len(src) &&
+		start <= block.AlignAttrStart && end <= block.AlignAttrStart {
+		end = block.AlignAttrEnd
+	}
+	if start < 0 || end < start || end > len(src) || start == end {
+		return 0, 0, false
+	}
+	return start, end, true
 }
 
 func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, width float32, result imageLoadResult, retry func(), openImage func(string, ui.ImageSource)) {
@@ -165,8 +163,11 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 			return
 		}
 		src := current.String()
-		items, target := l.imageZoomTarget(item)
-		start, end, replacement, ok := mdxmd.RewriteImageZoom(src, items, target, percent)
+		block, target, ok := l.imageBlockTarget(item)
+		if !ok {
+			return
+		}
+		start, end, replacement, ok := mdxmd.RewriteImageZoom(src, block, target, percent)
 		if !ok || src[start:end] == replacement {
 			return
 		}
@@ -181,6 +182,45 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 				return at + delta
 			default:
 				return start + len(replacement)
+			}
+		}
+		l.st.Select(mapOffset(sel.Anchor), mapOffset(sel.Head))
+		if l.focusEditor != nil {
+			l.focusEditor()
+		}
+	}
+	setAlign := func(align mdxmd.ImageAlign) {
+		if l.st.ReadOnly {
+			return
+		}
+		current := l.st.Buffer.Snapshot()
+		if current.Version() != snap.Version() {
+			return
+		}
+		block, _, ok := l.imageBlockTarget(item)
+		if !ok {
+			return
+		}
+		src := current.String()
+		edits, ok := mdxmd.RewriteImageAlign(src, block, align)
+		if !ok || len(edits) != 1 {
+			return
+		}
+		edit := edits[0]
+		if edit.Start < 0 || edit.End < edit.Start || edit.End > len(src) {
+			return
+		}
+		sel := l.st.Selection()
+		l.st.Buffer.Edit(editor.Edit{Start: edit.Start, End: edit.End, Text: edit.Text})
+		delta := len(edit.Text) - (edit.End - edit.Start)
+		mapOffset := func(at int) int {
+			switch {
+			case at <= edit.Start:
+				return at
+			case at >= edit.End:
+				return at + delta
+			default:
+				return edit.Start + len(edit.Text)
 			}
 		}
 		l.st.Select(mapOffset(sel.Anchor), mapOffset(sel.Head))
@@ -275,13 +315,29 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 				zoomOpen.Set(true)
 			})
 		}).Disabled(!ready || l.st.ReadOnly)
+		block, _, hasBlock := l.imageBlockTarget(item)
+		menu.Submenu("对齐方式", func(sub *ui.Menu) {
+			stylePopoverMenu(sub)
+			for _, option := range []struct {
+				label string
+				align mdxmd.ImageAlign
+			}{
+				{"左对齐", mdxmd.ImageAlignStart},
+				{"居中对齐", mdxmd.ImageAlignCenter},
+				{"右对齐", mdxmd.ImageAlignEnd},
+			} {
+				sub.Item(option.label).Radio(hasBlock && block.Align == option.align).OnClick(func() {
+					setAlign(option.align)
+				})
+			}
+		}).Disabled(!hasBlock || l.st.ReadOnly)
 		menu.Item("查看源码").Disabled(!hasSource || l.st.ReadOnly).OnClick(func() {
 			sourceText.Set(source)
 			sourceOpen.Set(true)
 		})
 		menu.Separator()
 		menu.Item("删除图片").Danger().Disabled(!hasItemRange || l.st.ReadOnly).OnClick(func() {
-			l.removeImage(item, snap.Version())
+			l.removeImage(item, block, snap.Version())
 		})
 	}
 	wrapper.PopoverMenu(buildMenu)
@@ -328,15 +384,15 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 	}, place)
 }
 
-func (l *liveReader) imageZoomTarget(item mdxmd.ImageItem) ([]mdxmd.ImageItem, int) {
+func (l *liveReader) imageBlockTarget(item mdxmd.ImageItem) (mdxmd.ImageBlock, int, bool) {
 	for _, block := range l.projection.blocks {
 		for index, candidate := range block.images.Items {
 			if candidate.Start == item.Start && candidate.End == item.End {
-				return block.images.Items, index
+				return block.images, index, true
 			}
 		}
 	}
-	return []mdxmd.ImageItem{item}, 0
+	return mdxmd.ImageBlock{}, 0, false
 }
 
 func liveImagePanelStyle(panel ui.Element, width float32) {

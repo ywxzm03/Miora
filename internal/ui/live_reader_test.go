@@ -2094,18 +2094,30 @@ func TestLiveReaderImageBlockClickPlacesCursor(t *testing.T) {
 }
 
 func TestLiveReaderImageNextLineKeepsImage(t *testing.T) {
-	t.Run("typing below blank line keeps paragraph break", func(t *testing.T) {
+	t.Run("typing below blank line keeps image", func(t *testing.T) {
 		const source = "![图](missing.png)\n\n"
 		a, tt := openLiveReader(t, source)
 		st := a.ActiveTab().Editor
 		waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
-		st.Select(len("![图](missing.png)\n"), len("![图](missing.png)\n"))
+		at := len("![图](missing.png)\n")
+		st.Select(at, at)
 		tt.Frame()
+		before, ok := st.Rect(at)
+		if !ok {
+			t.Fatal("caret below image is not laid out")
+		}
 		tt.Type("hello")
 		tt.Advance(250 * time.Millisecond)
 		tt.Frame()
-		if got, want := st.Buffer.String(), "![图](missing.png)\n\nhello\n"; got != want {
+		if got, want := st.Buffer.String(), "![图](missing.png)\nhello\n"; got != want {
 			t.Fatalf("source = %q, want %q", got, want)
+		}
+		after, ok := st.Rect(st.Cursor())
+		if !ok {
+			t.Fatal("caret after typing is not laid out")
+		}
+		if abs(after.Y-before.Y) > 0.5 {
+			t.Fatalf("caret jumped from Y=%g to Y=%g after typing below image", before.Y, after.Y)
 		}
 		waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
 	})
@@ -2127,7 +2139,7 @@ func TestLiveReaderImageNextLineKeepsImage(t *testing.T) {
 			t.Fatalf("text below image overlaps the image: text Y=%g, image bottom=%g", got, placeholder.Y+placeholder.H)
 		}
 	})
-	t.Run("typing directly below image inserts paragraph break", func(t *testing.T) {
+	t.Run("typing directly below image keeps image", func(t *testing.T) {
 		const source = "![图](missing.png)\n"
 		a, tt := openLiveReader(t, source)
 		st := a.ActiveTab().Editor
@@ -2135,17 +2147,53 @@ func TestLiveReaderImageNextLineKeepsImage(t *testing.T) {
 		at := len(source)
 		st.Select(at, at)
 		tt.Frame()
+		before, ok := st.Rect(at)
+		if !ok {
+			t.Fatal("caret below image is not laid out")
+		}
 		tt.Type("hello")
 		tt.Advance(250 * time.Millisecond)
 		tt.Frame()
-		if got, want := st.Buffer.String(), "![图](missing.png)\n\nhello"; got != want {
+		if got, want := st.Buffer.String(), "![图](missing.png)\nhello"; got != want {
 			t.Fatalf("source = %q, want %q", got, want)
+		}
+		after, ok := st.Rect(st.Cursor())
+		if !ok {
+			t.Fatal("caret after typing is not laid out")
+		}
+		if abs(after.Y-before.Y) > 0.5 {
+			t.Fatalf("caret jumped from Y=%g to Y=%g after typing below image", before.Y, after.Y)
 		}
 		waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
 		if rep, ok := liveReplacementAt(st, 0); !ok || rep.Start != 0 || rep.End < len("![图](missing.png)") {
 			t.Fatalf("image source was revealed after typing below it: %+v, found=%v", rep, ok)
 		}
 	})
+}
+
+func TestLiveReaderTypingBelowTableKeepsCaretPosition(t *testing.T) {
+	const source = "![图](missing.png)\n\n| A | B |\n| --- | --- |\n| C | D |\n\n\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
+	at := st.Buffer.Snapshot().LineStart(6)
+	st.Select(at, at)
+	tt.Frame()
+	before, ok := st.Rect(at)
+	if !ok {
+		t.Fatal("caret below table is not laid out")
+	}
+	tt.Type("a")
+	tt.Frame()
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	after, ok := st.Rect(st.Cursor())
+	if !ok {
+		t.Fatal("caret after typing is not laid out")
+	}
+	if abs(after.Y-before.Y) > 0.5 {
+		t.Fatalf("caret jumped from Y=%g to Y=%g after typing below table", before.Y, after.Y)
+	}
 }
 
 func TestLiveReaderFailedImagePlaceholderKeepsWidth(t *testing.T) {
