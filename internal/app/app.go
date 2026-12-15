@@ -24,6 +24,7 @@ type App struct {
 	ActiveTabID      *ui.Signal[string]
 	ViewMode         *ui.Signal[ViewMode]
 	ImmersiveMode    *ui.Signal[bool]
+	TypewriterMode   *ui.Signal[bool]
 	SidebarMode      *ui.Signal[SidebarMode]
 	SidebarOpen      *ui.Signal[bool]
 	SidebarWidth     *ui.Signal[float32]
@@ -79,6 +80,7 @@ func New(cfg Config) *App {
 		ActiveTabID:            ui.NewSignal(""),
 		ViewMode:               ui.NewSignal(ModeLive),
 		ImmersiveMode:          ui.NewSignal(false),
+		TypewriterMode:         ui.NewSignal(false),
 		SidebarMode:            ui.NewSignal(SidebarFiles),
 		SidebarOpen:            ui.NewSignal(true),
 		SidebarWidth:           ui.NewSignal[float32](260),
@@ -428,6 +430,25 @@ func (a *App) setImmersiveMode(active bool) {
 	if a.setWindowButtonsHidden != nil {
 		a.setWindowButtonsHidden(active)
 	}
+}
+
+// ToggleTypewriterMode turns typewriter mode on only in live rendering and
+// immersive mode, and remembers the choice across view mode changes.
+func (a *App) ToggleTypewriterMode() {
+	if a.TypewriterMode.Peek() {
+		a.TypewriterMode.Set(false)
+		a.NotifyStatus("已关闭打字机模式")
+		return
+	}
+	if a.ActiveTabID.Peek() == "" {
+		return
+	}
+	if a.ViewMode.Peek() != ModeLive || !a.ImmersiveMode.Peek() {
+		a.NotifyStatus("仅在实时渲染和沉浸模式下可开启打字机模式")
+		return
+	}
+	a.TypewriterMode.Set(true)
+	a.NotifyStatus("已开启打字机模式")
 }
 
 // ToggleSearchOpen shows or hides the sidebar search field, clearing the query when closed.

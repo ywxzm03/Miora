@@ -14,7 +14,7 @@ import (
 const (
 	headerGap          = 8
 	headerControlGap   = 6
-	headerControlWidth = 3*iconButtonSize + 2*headerControlGap
+	headerControlWidth = 4*iconButtonSize + 3*headerControlGap
 	tabCapsuleMaxShare = 0.78
 	tabPaddingLeft     = 10
 	tabPaddingRight    = 8
@@ -75,9 +75,11 @@ func immersiveExitControl(a *app.App, controlsHovered func() bool) {
 			s.Right(func() float32 { return max(bar.Get().Right, 8) + 8 }),
 			s.Top(0),
 			s.Height(func() float32 { return topBarHeight(bar.Get()) }),
+			s.Gap(headerControlGap),
 			s.Align(s.Center),
 			s.ZIndex(2),
 		).Children(func() {
+			typewriterToggleButton(a)
 			immersiveToggleButton(a, true)
 		})
 	})
@@ -91,7 +93,7 @@ func immersiveDragRegion(pointerInReader *ui.Signal[bool], pointer *ui.Signal[ui
 		s.Position(s.Absolute),
 		s.Left(0),
 		s.Right(func() float32 {
-			return max(bar.Get().Right, 8) + 8 + iconButtonSize + 8
+			return max(bar.Get().Right, 8) + 8 + 2*iconButtonSize + headerControlGap + 8
 		}),
 		s.Top(0),
 		s.Height(readerHeaderMinHeight),
@@ -152,9 +154,28 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 							})
 						})
 
+						typewriterToggleButton(a)
 						immersiveToggleButton(a, false)
 					})
 				})
+		})
+	})
+}
+
+func typewriterToggleButton(a *app.App) {
+	ui.Box().Label("切换打字机模式").Role(ui.RoleButton).Style(s.Dynamic(func() s.Attr {
+		base := iconButtonStyle()
+		if a.TypewriterMode.Get() {
+			return s.Of(base, s.Background(lightPalette.SelectionBg), s.TextColor(lightPalette.TextPrimary))
+		}
+		return base
+	})).OnClick(a.ToggleTypewriterMode).Children(func() {
+		ui.DynamicOn(a.TypewriterMode.Get, func(on bool) {
+			if on {
+				ui.Icon(iconTypewriterOn).Style(s.Width(17), s.Height(17))
+				return
+			}
+			ui.Icon(iconTypewriterOff).Style(s.Width(17), s.Height(17))
 		})
 	})
 }

@@ -4,9 +4,9 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/mdxeditor"
 )
 
 const (
@@ -21,7 +21,7 @@ const (
 )
 
 type readerScrollMetrics struct {
-	y, maxY, height float32
+	y, minY, maxY, height float32
 }
 
 type readerEdge struct {
@@ -114,7 +114,7 @@ func (g *readerWheelGlide) eased(now time.Time) float32 {
 
 // accept 保持逻辑滚动范围，只将越界的位移交给回弹动画
 func (e *readerEdge) accept(ev ui.ScrollEvent, now time.Time, m readerScrollMetrics) (float32, bool) {
-	if ev.DY == 0 || ev.Mods&ui.Shift != 0 || m.maxY <= 0 {
+	if ev.DY == 0 || ev.Mods&ui.Shift != 0 || m.maxY <= m.minY {
 		return m.y, false
 	}
 	interval := now.Sub(e.lastScrollAt)
@@ -124,7 +124,7 @@ func (e *readerEdge) accept(ev ui.ScrollEvent, now time.Time, m readerScrollMetr
 		held = e.visiblePull(now, m.height)
 	}
 	next := m.y + ev.DY - held
-	position := min(m.maxY, max(0, next))
+	position := min(m.maxY, max(m.minY, next))
 	excess := position - next
 	if excess == 0 {
 		e.pull = 0
@@ -153,7 +153,7 @@ func (e *readerEdge) accept(ev ui.ScrollEvent, now time.Time, m readerScrollMetr
 }
 
 func (e *readerEdge) atEdge(m readerScrollMetrics) bool {
-	return e.pull > 0 && m.y == 0 || e.pull < 0 && m.y == m.maxY
+	return e.pull > 0 && m.y == m.minY || e.pull < 0 && m.y == m.maxY
 }
 
 func (e *readerEdge) offset(now time.Time, m readerScrollMetrics, reduceMotion bool) float32 {
@@ -283,9 +283,11 @@ func readerElasticScroll(
 }
 
 func editorReaderScroll(ed *editor.State, height float32) readerScrollMetrics {
+	minY, maxY := ed.ScrollRange()
 	return readerScrollMetrics{
 		y:      float32(ed.ScrollY()),
-		maxY:   float32(max(0, ed.LineTop(ed.Buffer.LineCount())-ed.ViewportHeight())),
+		minY:   float32(minY),
+		maxY:   float32(maxY),
 		height: height,
 	}
 }

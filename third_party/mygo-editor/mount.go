@@ -116,6 +116,7 @@ func (ed *editor) mount(c *ui.Context, st *State, buf *Buffer, opts func() optio
 		ed.mountParts(c)
 	})
 	ed.mountCursorMotion()
+	ed.mountTypewriterScroll()
 	root.Placer(ed)
 	ed.unwatch = buf.watch(ed.watchBuffer)
 	ui.OnCleanup(func() {
@@ -159,6 +160,13 @@ func (ed *editor) detach() {
 		ed.cursorFrames = nil
 	}
 	ed.cursorMove = cursorMotion{}
+	if ed.typewriterFrames != nil {
+		ed.typewriterFrames.Stop()
+		ed.typewriterFrames = nil
+	}
+	ed.typewriterScroll = scrollMotion{}
+	ed.typewriterOn = false
+	ed.typewriterFree = false
 	ed.root, ed.content, ed.overlay, ed.c = ui.Element{}, ui.Element{}, ui.Element{}, nil
 	ed.rows = nil
 }
@@ -304,9 +312,12 @@ func (ed *editor) Place(w, h float32) {
 	if ed.o.fitContent {
 		ed.scrollY = 0
 	} else if ed.o.sharedScroll == nil {
-		ed.restoreScroll()
+		if !ed.o.typewriter || ed.typewriterFree {
+			ed.restoreScroll()
+		}
 		ed.doReveal()
 	}
+	ed.placeTypewriter()
 	y0, y1 := ed.scrollY, ed.scrollY+float64(h)
 	ed.hbarY = h - ed.barWidth()
 	if at := ed.revealAt; at >= 0 {
@@ -881,7 +892,9 @@ func (ed *editor) overlayKey() uint64 {
 			h.bool(s.head > s.anchor)
 		}
 	}
-	h.f64(ed.scrollMax())
+	low, high := ed.scrollBounds()
+	h.f64(low)
+	h.f64(high)
 	h.f32(ed.contentWidth())
 	h.bool(ed.pointerIn)
 	h.int(int(ed.region))
