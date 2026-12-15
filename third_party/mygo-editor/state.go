@@ -59,6 +59,10 @@ type State struct {
 	// NoScrollPastEnd stops scrolling at the last line rather than
 	// letting it scroll up to the top.
 	NoScrollPastEnd bool
+	// Typewriter keeps the caret's line at the vertical center of the view:
+	// revealing it centers it, with room above the first line and below the
+	// last, and typing or moving the caret scrolls it back to the center.
+	Typewriter bool
 	// ScrollMargin is how many lines to keep above and below the
 	// caret when scrolling it into view. Zero uses the default of three
 	// lines, a positive value sets that many lines, and a negative value
@@ -189,6 +193,9 @@ type State struct {
 	// of press and hold, goes to the editor alone. The key after the
 	// first of a chord of Bindings, as Cmd+K Cmd+0, is the chord's.
 	OnInput func(ev InputEvent) bool
+	// OnScroll hears the editor's vertical offset whenever it changes, as
+	// the app's fades and controls follow the text.
+	OnScroll func(y float64)
 	// CompositionRange can narrow the byte range an input method starts replacing.
 	CompositionRange func(start, end int) (int, int)
 	// NoInputMethod turns the system's input methods off while the
@@ -309,6 +316,7 @@ func (st *State) options() options {
 		wrap: st.SoftWrap, wrapColumn: st.WrapColumn, lineNumbers: st.LineNumbers, whitespace: st.Whitespace,
 		wrapGuides: st.WrapGuides, indentGuides: !st.NoIndentGuides,
 		scrollPastEnd: !st.NoScrollPastEnd && !st.FitContent, scrollMargin: scrollMargin,
+		typewriter:     st.Typewriter,
 		keepScrollbars: st.KeepScrollbars, hideScrollbars: st.NoScrollbars, scrollbar: st.Scrollbar,
 		autoClose: !st.NoAutoClose, noCommentAtEnd: st.NoExtendCommentsAtEnd,
 		folding: !st.NoFolding, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, cursorMotion: st.CursorMotion,
@@ -318,7 +326,7 @@ func (st *State) options() options {
 		linkRange:  st.LinkRange,
 		hoverDelay: st.HoverDelay, noPointerHover: st.NoPointerHover,
 		noDefinitionClick: st.NoDefinitionClick, noDefinitionLink: st.NoDefinitionLink,
-		onGutterClick: st.OnGutterClick, contextMenu: st.ContextMenu, onInput: st.OnInput, noInputMethod: st.NoInputMethod, minDigits: gutterDigits(st.GutterDigits),
+		onGutterClick: st.OnGutterClick, contextMenu: st.ContextMenu, onInput: st.OnInput, onScroll: st.OnScroll, noInputMethod: st.NoInputMethod, minDigits: gutterDigits(st.GutterDigits),
 		compositionRange: st.CompositionRange,
 		renderFindBar:    st.RenderFindBar, renderGoToLine: st.RenderGoToLine,
 		renderCompletions: st.RenderCompletions, renderHover: st.RenderHover,
@@ -493,6 +501,14 @@ func (st *State) ScrollTo(line int) {
 // for an editor as high as its lines (FitContent); SetScrollY scrolls
 // them, as far as they scroll, as editors side by side scroll together.
 func (st *State) ScrollY() float64 { return st.ed.scrollY }
+
+// ScrollRange returns the offsets the editor can scroll to, as the last
+// frame laid it out. Typewriter mode lets the first and last lines sit at
+// the center, so the range can reach past the text.
+func (st *State) ScrollRange() (float64, float64) {
+	st.syncState()
+	return st.ed.scrollBounds()
+}
 
 func (st *State) SetScrollY(y float64) {
 	st.ensure()

@@ -240,6 +240,11 @@ func readerTabView(
 ) {
 	c := ui.Current()
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
+	tab.Editor.Typewriter = a.TypewriterMode.Peek() && a.ImmersiveMode.Peek()
+	baseOnScroll := tab.Editor.OnScroll
+	tab.Editor.OnScroll = func(y float64) {
+		editScroll.Set(float32(y))
+	}
 
 	outlineMotion := ui.NewAnimated(1, outlineScrollMotion)
 	var scrollOutline func(progress float32)
@@ -293,6 +298,8 @@ func readerTabView(
 	ui.OnCleanup(func() {
 		tab.Editor.OnInput = baseInput
 		tab.Editor.CompositionRange = baseComposition
+		tab.Editor.OnScroll = baseOnScroll
+		tab.Editor.Typewriter = false
 		if urlCtrl != nil {
 			tab.Editor.LinkRange = nil
 			urlCtrl.detach()
@@ -341,7 +348,7 @@ func readerTabView(
 		}
 		// 在正文两侧的留白上滚动时也移动编辑器
 		m := read()
-		next := min(m.maxY, max(0, m.y+ev.DY))
+		next := min(m.maxY, max(m.minY, m.y+ev.DY))
 		if next == m.y {
 			return false
 		}
@@ -389,6 +396,15 @@ func readerTabView(
 					}
 					return onScroll(ev)
 				})
+			ui.Watch(func() bool {
+				return a.TypewriterMode.Get() && a.ImmersiveMode.Get()
+			}, func(on, _ bool) {
+				if tab.Editor.Typewriter == on {
+					return
+				}
+				tab.Editor.Typewriter = on
+				edEl.Relayout()
+			})
 			// 将留白附在最后一行之后，使它随正文滚动
 			ui.Watch(tab.Editor.Version, func(_, _ uint64) {
 				if live != nil {
@@ -433,12 +449,13 @@ func readerTabView(
 				if !ok || (caret.Y >= 0 && float64(caret.Y+caret.H) <= ed.ViewportHeight()) {
 					return
 				}
+				height := ed.ViewportHeight()
+				end := float64(caret.Y) + ed.ScrollY() + float64(caret.H)/2 - height/2
+				minY, maxY := ed.ScrollRange()
+				end = max(minY, min(end, maxY))
 				// 取消编辑器自动定位，用同一条动画曲线滚动到光标
 				ed.SetScrollY(start)
 				scrollOutline = func(progress float32) {
-					height := ed.ViewportHeight()
-					end := ed.LineTop(line) - (height-float64(caret.H))/2
-					end = max(0, min(end, ed.LineTop(ed.Buffer.LineCount())-height))
 					scrollTo(float32(start + (end-start)*float64(progress)))
 				}
 				outlineMotion.Jump(0)

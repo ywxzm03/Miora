@@ -234,6 +234,10 @@ func (ed *editor) pointerDown(ev InputEvent) bool {
 		ed.toggleFoldLine(line)
 		return true
 	}
+	if ed.o.typewriter {
+		ed.typewriterFree = true
+		ed.typewriterScroll.active = false
+	}
 	off := ed.caretOffsetAt(cx, cy)
 	mods := ev.Mods
 	ed.endGroup()
@@ -532,7 +536,8 @@ func (ed *editor) scrollbars() (vertical, horizontal bool) {
 	if ed.o.hideScrollbars {
 		return false, false
 	}
-	vertical = !ed.o.noScrollbar && !ed.o.fitContent && ed.scrollMax() > 0
+	low, high := ed.scrollBounds()
+	vertical = !ed.o.noScrollbar && !ed.o.fitContent && high > low
 	return vertical, !ed.view.wrap && ed.contentWidth() > ed.hTrack()
 }
 
@@ -607,9 +612,10 @@ func (ed *editor) bar(horizontal bool) scrollbar {
 			Style: style,
 		}
 	}
+	low, high := ed.scrollBounds()
 	return scrollbar{
 		Box:  ui.Rect{W: ed.r.W, H: ed.viewH},
-		View: ed.viewH, Content: float32(ed.scrollMax()) + ed.viewH, Offset: float32(ed.scrollY),
+		View: ed.viewH, Content: float32(high-low) + ed.viewH, Offset: float32(ed.scrollY - low),
 		Style: style,
 	}
 }

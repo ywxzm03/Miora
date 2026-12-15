@@ -40,6 +40,7 @@ type options struct {
 	indentGuides        bool
 	scrollPastEnd       bool
 	scrollMargin        int
+	typewriter          bool
 	autoClose           bool
 	noCommentAtEnd      bool
 	folding             bool
@@ -64,6 +65,7 @@ type options struct {
 	onGutterClick       func(int)
 	contextMenu         func(m *ui.Menu)
 	onInput             func(InputEvent) bool
+	onScroll            func(float64)
 	compositionRange    func(start, end int) (int, int)
 	noInputMethod       bool
 	// The parts' render functions, nil for the editor's own.
@@ -313,8 +315,14 @@ type editor struct {
 	// cursorMove eases the newest bar between explicit caret positions.
 	cursorMove   cursorMotion
 	cursorFrames *ui.FrameLoop
-	laterSet     bool
-	nextSet      bool
+	// typewriterScroll eases the view to keep the caret centered.
+	typewriterScroll scrollMotion
+	typewriterOn     bool
+	// typewriterFree pauses centering after a manual scroll or click.
+	typewriterFree   bool
+	typewriterFrames *ui.FrameLoop
+	laterSet         bool
+	nextSet          bool
 	// autoAt is when a drag held past the edges last scrolled.
 	autoAt    time.Time
 	chord     *Binding
@@ -657,6 +665,8 @@ func (ed *editor) resetForBuffer() {
 	ed.indentKnown = false
 	ed.scrollY, ed.scrollX, ed.unclampedX, ed.anchorLine, ed.anchorOff = 0, 0, 0, 0, 0
 	ed.anchorRows, ed.keepScrollX = false, false
+	ed.typewriterScroll = scrollMotion{}
+	ed.typewriterFree = false
 	ed.paintedW = 0
 }
 
@@ -969,13 +979,33 @@ func (ed *editor) verticalMove(off int, goal float32, rows int, navigate bool) (
 	return l.start + l.fromDisp(dd), goal
 }
 
-// scrollMax returns how far the content scrolls down: as far as the
-// editors sharing its scroll do.
-func (ed *editor) scrollMax() float64 {
+// scrollBounds returns how far the content scrolls. Typewriter mode adds
+// room above the first line and below the last so both can sit at the
+// center.
+func (ed *editor) scrollBounds() (float64, float64) {
 	if s := ed.o.sharedScroll; s != nil {
-		return s.scrollMax()
+		return 0, s.scrollMax()
 	}
-	return ed.naturalScrollMax()
+	if ed.o.typewriter && !ed.o.fitContent {
+		h := float64(ed.viewH)
+		hs := &ed.view.heights
+		if h > 0 && hs.n > 0 {
+			first := hs.geometry(0)
+			firstCenter := first.rows + float64(hs.rowHeight(0))/2
+			if first.hidden {
+				firstCenter = first.top
+			}
+			lastLine := hs.n - 1
+			last := hs.geometry(lastLine)
+			lastCenter := last.below - float64(hs.rowHeight(lastLine))/2
+			if last.hidden {
+				lastCenter = last.below
+			}
+			low := firstCenter - h/2
+			return low, max(low, lastCenter-h/2)
+		}
+	}
+	return 0, ed.naturalScrollMax()
 }
 
 // naturalScrollMax returns how far the editor's own content scrolls down.
@@ -991,10 +1021,25 @@ func (ed *editor) naturalScrollMax() float64 {
 // moves drops a pending reveal: the newer scroll stands. One that does
 // not, as the wheel's at either end, leaves it.
 func (ed *editor) setScroll(y float64) {
-	y = max(0, min(y, ed.scrollMax()))
+	low, high := ed.scrollBounds()
+	y = max(low, min(y, high))
 	if y != ed.scrollY {
 		ed.reveal, ed.keepScrollX = revealNone, false
 	}
+	ed.typewriterScroll.active = false
+	ed.typewriterFree = true
+	if ed.typewriterFrames != nil {
+		ed.typewriterFrames.Stop()
+	}
+	ed.applyScroll(y)
+}
+
+// applyScroll puts the scroll at y, already within scrollBounds, keeping
+// the place by its line.
+func (ed *editor) applyScroll(y float64) {
+	low, high := ed.scrollBounds()
+	y = max(low, min(y, high))
+	changed := y != ed.scrollY
 	ed.scrollY = y
 	h := &ed.view.heights
 	ed.anchorLine, ed.anchorRows = h.lineAt(y), false
@@ -1013,11 +1058,24 @@ func (ed *editor) setScroll(y float64) {
 			top := ed.rowTop(line)
 			if top >= y && top < y+float64(ed.viewH) {
 				ed.anchorLine, ed.anchorRows, ed.anchorOff = line, true, y-top
+				if changed {
+					ed.notifyScroll()
+				}
 				return
 			}
 		}
 	}
 	ed.anchorOff = y - h.top(ed.anchorLine)
+	if changed {
+		ed.notifyScroll()
+	}
+}
+
+// notifyScroll tells the app the vertical offset changed.
+func (ed *editor) notifyScroll() {
+	if ed.o.onScroll != nil {
+		ed.o.onScroll(ed.scrollY)
+	}
 }
 
 // restoreScroll puts the scroll back where its line is, as the heights
@@ -1029,7 +1087,11 @@ func (ed *editor) restoreScroll() {
 	if ed.anchorRows {
 		top = ed.rowTop(line)
 	}
-	ed.scrollY = max(0, min(top+ed.anchorOff, ed.scrollMax()))
+	low, high := ed.scrollBounds()
+	next := max(low, min(top+ed.anchorOff, high))
+	if next != ed.scrollY {
+		ed.applyScroll(next)
+	}
 }
 
 // viewRange is the part of the content in view: the view's, or what the
@@ -1066,18 +1128,22 @@ func (ed *editor) doReveal() {
 	h := float64(ed.viewH)
 	height := min(float64(cr.H), h)
 	margin := min(float64(ed.o.scrollMargin)*lh, max(0, (h-height)/2))
-	switch mode {
-	case revealCenter:
-		if top < ed.scrollY || bottom > ed.scrollY+h {
-			ed.setScroll(top - (h-height)/2)
-		}
-	case revealTop:
-		ed.setScroll(top - margin)
-	default:
-		if top-margin < ed.scrollY {
+	if ed.o.typewriter {
+		ed.centerTypewriter()
+	} else {
+		switch mode {
+		case revealCenter:
+			if top < ed.scrollY || bottom > ed.scrollY+h {
+				ed.setScroll(top - (h-height)/2)
+			}
+		case revealTop:
 			ed.setScroll(top - margin)
-		} else if bottom+margin > ed.scrollY+h {
-			ed.setScroll(bottom + margin - h)
+		default:
+			if top-margin < ed.scrollY {
+				ed.setScroll(top - margin)
+			} else if bottom+margin > ed.scrollY+h {
+				ed.setScroll(bottom + margin - h)
+			}
 		}
 	}
 	// Sideways, the whole of the selection: the caret at the left edge

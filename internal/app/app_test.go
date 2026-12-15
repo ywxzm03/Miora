@@ -244,6 +244,31 @@ func TestImmersiveModeUpdatesWindowButtons(t *testing.T) {
 	}
 }
 
+func TestTypewriterModeToggleOutsideImmersive(t *testing.T) {
+	a := New(Config{})
+	t.Cleanup(a.Shutdown)
+	a.ActiveTabID.Set("tab")
+
+	a.ToggleTypewriterMode()
+	if !a.TypewriterMode.Peek() {
+		t.Fatal("typewriter mode should turn on outside immersive mode")
+	}
+	if got := a.StatusMessage.Peek(); got != "已开启打字机模式" {
+		t.Fatalf("status = %q", got)
+	}
+
+	a.ToggleTypewriterMode()
+	if a.TypewriterMode.Peek() || a.StatusMessage.Peek() != "已关闭打字机模式" {
+		t.Fatalf("typewriter mode did not turn off: %q", a.StatusMessage.Peek())
+	}
+
+	a.ToggleImmersiveMode()
+	a.ToggleTypewriterMode()
+	if !a.TypewriterMode.Peek() || a.StatusMessage.Peek() != "已开启打字机模式" {
+		t.Fatalf("immersive mode did not turn on typewriter mode: %q", a.StatusMessage.Peek())
+	}
+}
+
 func TestOpenFolderAndSearchFilter(t *testing.T) {
 	h := newHarness(t, nil)
 	dir := t.TempDir()

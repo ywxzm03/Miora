@@ -1170,9 +1170,10 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect) {
 		// The track goes under the marks of changes, matches and
 		// diagnostics, and the thumb over them.
 		paintTrack(p, bar)
-		span := float32(ed.scrollMax()) + ed.viewH
+		low, high := ed.scrollBounds()
+		span := float32(high-low) + ed.viewH
 		mark := func(y float64, h float32, x0, w float32, c style.Color) {
-			yy := r.Y + float32(y/float64(span))*r.H
+			yy := r.Y + float32((y-low)/float64(span))*r.H
 			p.Fill(ui.Rect{X: x + x0, Y: yy, W: w, H: max(h/span*r.H, 2)}, c, 0)
 		}
 		h := &v.heights
@@ -1213,7 +1214,7 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect) {
 					break
 				}
 				y := h.top(v.text.LineOf(m.start))
-				yy := float32(y / float64(span) * float64(r.H))
+				yy := float32((y - low) / float64(span) * float64(r.H))
 				if yy-last < 2 {
 					continue
 				}
