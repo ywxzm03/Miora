@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 const liveTableDoubleDeleteWindow = 400 * time.Millisecond
@@ -138,10 +139,16 @@ func (l *liveReader) tableInput(ev editor.InputEvent, previousDelete liveTableDe
 				return true
 			}
 			switch cmd {
-			case editor.Backspace:
-				return sel.Head <= cell.start || sel.Head > cell.end
-			case editor.Delete:
-				return sel.Head >= cell.caretEnd() || sel.Head < cell.start
+			case editor.Backspace, editor.Delete:
+				if cmd == editor.Backspace && (sel.Head <= cell.start || sel.Head > cell.end) ||
+					cmd == editor.Delete && (sel.Head >= cell.caretEnd() || sel.Head < cell.start) {
+					return true
+				}
+				start, end, _ := l.st.DeletionRange(ev)
+				if from, to := cell.expandBreakDeletion(start, end); from != start || to != end {
+					return l.deleteTableSelection(editor.Selection{Anchor: from, Head: to})
+				}
+				return false
 			case editor.DeleteToLineStart:
 				return l.deleteTableSelection(editor.Selection{Anchor: cell.start, Head: sel.Head})
 			case editor.DeleteToLineEnd:
@@ -162,8 +169,27 @@ func (l *liveReader) tableInput(ev editor.InputEvent, previousDelete liveTableDe
 
 func (l *liveReader) deleteTableSelection(sel editor.Selection) bool {
 	start, end := min(sel.Anchor, sel.Head), max(sel.Anchor, sel.Head)
+	snap := l.st.Buffer.Snapshot()
+	for _, edge := range []int{start, end} {
+		if row := l.tableRowAt(snap.LineOf(edge)); row >= 0 {
+			gridRow := l.grid[row]
+			start, end = gridRow.cells[gridRow.columnAt(edge)].expandBreakDeletion(start, end)
+		}
+	}
 	start, end = l.expandInlineDeletion(start, end)
 	return l.replaceTableSelection(editor.Selection{Anchor: start, Head: end}, "")
+}
+
+func (cell liveGridCell) expandBreakDeletion(start, end int) (int, int) {
+	if start == end {
+		return start, end
+	}
+	for _, in := range cell.inlines {
+		if in.Start < end && start < in.End && in.Kind == parser.HTML && richHTMLTagName(in.Text) == "br" {
+			start, end = min(start, in.Start), max(end, in.End)
+		}
+	}
+	return start, end
 }
 
 // keepTableSeparator leaves the blank line that keeps prose out of the table.

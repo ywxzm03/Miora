@@ -312,10 +312,7 @@ func (rb *richBuilder) handleHTML(raw string, start, end int, cur richStyle, act
 		}
 	}
 
-	t := strings.ToLower(strings.Trim(raw, "<>/ \t\n\r"))
-	if idx := strings.IndexAny(t, " \t\n\r"); idx >= 0 {
-		t = t[:idx]
-	}
+	t := richHTMLTagName(raw)
 	closing := strings.HasPrefix(strings.TrimSpace(raw), "</")
 	switch t {
 	case "br":
@@ -335,6 +332,14 @@ func (rb *richBuilder) handleHTML(raw string, start, end int, cur richStyle, act
 		return
 	}
 	rb.emitText(raw, start, end, rb.effectiveStyle(cur), rb.effectiveLink(activeLink))
+}
+
+func richHTMLTagName(raw string) string {
+	tag := strings.ToLower(strings.Trim(raw, "<>/ \t\n\r"))
+	if idx := strings.IndexAny(tag, " \t\n\r"); idx >= 0 {
+		tag = tag[:idx]
+	}
+	return tag
 }
 
 func (rb *richBuilder) effectiveLink(mdLink *richLink) *richLink {

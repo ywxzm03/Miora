@@ -371,6 +371,39 @@ func TestLiveReaderDoubleDeleteEmptyFirstCellRemovesTable(t *testing.T) {
 	}
 }
 
+func TestLiveReaderDeletesTableSoftBreakAsOneUnit(t *testing.T) {
+	const source = "| Left | Right |\n| --- | --- |\n| Alpha | Bravo |\n"
+	for _, test := range []struct {
+		name string
+		key  ui.Key
+		from int
+		to   int
+	}{
+		{"backspace after break", ui.KeyBackspace, 4, 4},
+		{"delete before break", ui.KeyDelete, 0, 0},
+		{"delete partial selection", ui.KeyDelete, 1, 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			at := strings.Index(source, "Alpha") + 2
+			st.Select(at, at)
+			tt.Frame()
+			tt.Key(ui.Shift, ui.KeyEnter)
+			withBreak := strings.Replace(source, "Alpha", "Al<br>pha", 1)
+			if got := st.Buffer.String(); got != withBreak {
+				t.Fatalf("Shift+Enter produced %q, want %q", got, withBreak)
+			}
+			st.Select(at+test.from, at+test.to)
+			tt.Frame()
+			tt.Key(0, test.key)
+			if got := st.Buffer.String(); got != source {
+				t.Fatalf("deleting the break left %q, want %q", got, source)
+			}
+		})
+	}
+}
+
 func TestLiveReaderTableEditsPreserveDelimiters(t *testing.T) {
 	const source = "| Left | Right |\n| --- | --- |\n| Alpha | Bravo |\n| | Empty |\n"
 	alpha, bravo := strings.Index(source, "Alpha"), strings.Index(source, "Bravo")
