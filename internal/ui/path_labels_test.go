@@ -56,7 +56,7 @@ func TestLongPathLabels(t *testing.T) {
 				break
 			}
 		}
-		previewScreenshot(t, tt, "long-path-01-welcome")
+		saveScreenshot(t, tt, "long-path-01-welcome")
 	})
 	if err := tt.Click(root); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestLongPathLabels(t *testing.T) {
 		if first >= last || first-left < 10 || right-last < 10 || math.Abs(float64(first+last-left-right)) > 5 {
 			t.Errorf("footer text pixels are not centered inside the button: text=%d–%d button=%d–%d", first, last, left, right)
 		}
-		previewScreenshot(t, tt, "long-path-02-footer")
+		saveScreenshot(t, tt, "long-path-02-footer")
 	})
 	t.Run("folder-menu", func(t *testing.T) {
 		if err := tt.Click("切换文件夹"); err != nil {
@@ -93,7 +93,7 @@ func TestLongPathLabels(t *testing.T) {
 		if !ok || math.Abs(float64(menu.Bounds.W-204)) > 0.5 {
 			t.Errorf("folder menu width = %g, want 204 DIPs", menu.Bounds.W)
 		}
-		previewScreenshot(t, tt, "long-path-03-folder-menu")
+		saveScreenshot(t, tt, "long-path-03-folder-menu")
 		tt.Key(0, ui.KeyEscape)
 		a.RecentDirs.Set([]string{string(filepath.Separator) + "笔记"})
 		tt.MoveTo(ui.Point{X: 130, Y: 745})
@@ -104,7 +104,7 @@ func TestLongPathLabels(t *testing.T) {
 		if !ok || math.Abs(float64(shortMenu.Bounds.W-menu.Bounds.W)) > 0.5 {
 			t.Errorf("folder menu width changed with its content: short=%+v long=%+v", shortMenu.Bounds, menu.Bounds)
 		}
-		previewScreenshot(t, tt, "long-path-06-folder-menu-short")
+		saveScreenshot(t, tt, "long-path-06-folder-menu-short")
 		tt.Key(0, ui.KeyEscape)
 	})
 	t.Run("tab", func(t *testing.T) {
@@ -129,7 +129,7 @@ func TestLongPathLabels(t *testing.T) {
 		tt.Resize(1160, 760)
 		tt.MoveTo(ui.Point{X: 1130, Y: 16})
 		wideText, wide := display()
-		previewScreenshot(t, tt, "long-path-04-tab-wide")
+		saveScreenshot(t, tt, "long-path-04-tab-wide")
 		tt.Resize(700, 600)
 		tt.MoveTo(ui.Point{X: 670, Y: 16})
 		narrowText, narrow := display()
@@ -141,7 +141,7 @@ func TestLongPathLabels(t *testing.T) {
 		if !closeOK || !controlsOK || close.X+close.W > controls.X {
 			t.Errorf("close button overlaps header controls: close=%+v controls=%+v", close, controls)
 		}
-		previewScreenshot(t, tt, "long-path-05-tab-narrow")
+		saveScreenshot(t, tt, "long-path-05-tab-narrow")
 	})
 	assertNoReactiveIssues(t, tt)
 }

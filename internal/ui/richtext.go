@@ -137,12 +137,6 @@ func renderRichPieces(pieces []richPiece, textStyle s.Attr, ctx *previewRenderCt
 
 func attachRichLink(el ui.Element, link richLink, ctx *previewRenderCtx) {
 	if link.note != "" {
-		note := link.note
-		el.OnClick(func() {
-			if ctx.onFootnote != nil {
-				ctx.onFootnote(note)
-			}
-		})
 		return
 	}
 	href := link.href

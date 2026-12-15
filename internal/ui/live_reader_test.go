@@ -40,33 +40,6 @@ func openLiveReader(t *testing.T, source string) (*app.App, *ui.Tester) {
 	return a, tt
 }
 
-func TestLiveReaderModeCycle(t *testing.T) {
-	a, tt := openLiveReader(t, "# 文档\n")
-	first := a.ViewMode.Peek()
-	if first == app.ModeEdit || first == app.ModePreview {
-		t.Errorf("default mode = %v, want live rendering", first)
-	}
-	for _, want := range []struct {
-		mode  app.ViewMode
-		toast string
-	}{
-		{app.ModePreview, "已切换至预览模式"},
-		{app.ModeEdit, "已切换至编辑模式"},
-		{first, "已切换至实时渲染"},
-	} {
-		tt.MoveTo(ui.Point{X: 1040, Y: 20})
-		if err := tt.Click("切换模式"); err != nil {
-			t.Fatal(err)
-		}
-		if got := a.ViewMode.Peek(); got != want.mode {
-			t.Errorf("mode = %v, want %v for %q", got, want.mode, want.toast)
-		}
-		if got := a.StatusMessage.Peek(); got != want.toast {
-			t.Errorf("mode toast = %q, want %q", got, want.toast)
-		}
-	}
-}
-
 func TestLiveReaderVerticalCaretSkipsSeparators(t *testing.T) {
 	const source = "## 二级示例\n\n### 三级示例\n正文甲乙丙丁\n\n \n正文甲乙丙戊\n"
 	a, tt := openLiveReader(t, source)
@@ -409,18 +382,6 @@ func TestLiveReaderCaretHeightMatchesLineText(t *testing.T) {
 	})
 	check("table", strings.Index(source, "单元"), lineStyle(6))
 
-	a.ViewMode.Set(app.ModeEdit)
-	tt.Frame()
-	st.Select(strings.Index(source, "标题"), strings.Index(source, "标题"))
-	tt.Frame()
-	caret, ok := st.Rect(st.Cursor())
-	if !ok {
-		t.Fatal("edit-mode caret is outside the editor")
-	}
-	want := float32(math.Round(float64(st.Font.Size * st.LineHeight)))
-	if abs(caret.H-want) > 1 {
-		t.Errorf("edit-mode caret height = %g, want %g", caret.H, want)
-	}
 }
 
 func TestLiveReaderSelectionFormatting(t *testing.T) {
@@ -2589,7 +2550,7 @@ func TestLiveReaderInlineMathKeepsFormula(t *testing.T) {
 func TestLiveReaderTaskListUsesSingleCheckbox(t *testing.T) {
 	const source = "- [ ] 未完成\n- [x] 已完成\n"
 	_, tt := openLiveReader(t, source)
-	if got := countPreviewRole(tt, ui.RoleCheckBox, ""); got != 2 {
+	if got := countAccessRole(tt, ui.RoleCheckBox, ""); got != 2 {
 		t.Errorf("task checkboxes = %d, want 2", got)
 	}
 	if _, ok := tt.Find("无序列表圆点"); ok {
@@ -2925,15 +2886,11 @@ func TestLiveReaderFormatShortcuts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := openLiveReader(t, tc.source)
 			st := a.ActiveTab().Editor
-			mode := a.ViewMode.Peek()
 			st.Select(0, 5)
 			tt.Frame()
 			tt.Key(ui.Cmd, tc.key)
 			if got := st.Buffer.String(); got != tc.want {
 				t.Fatalf("Cmd+%s = %q, want %q", tc.name, got, tc.want)
-			}
-			if a.ViewMode.Peek() != mode {
-				t.Fatalf("Cmd+%s changed the view mode", tc.name)
 			}
 			tt.Key(ui.Cmd, tc.key)
 			if got := st.Buffer.String(); got != tc.source {
@@ -2974,18 +2931,8 @@ func TestLiveReaderControlItalicAndInlineCode(t *testing.T) {
 	}
 	tt.Key(ui.Ctrl, ui.KeyI)
 	tt.Key(ui.Ctrl, ui.KeyE)
-	if got := st.Buffer.String(); got != "`alpha` beta\n" || a.ViewMode.Peek() != app.ModeLive {
-		t.Fatalf("Ctrl+E = %q in mode %v, want live inline code", got, a.ViewMode.Peek())
-	}
-}
-
-func TestModeSwitchHasNoFormattingShortcut(t *testing.T) {
-	a, tt := openLiveReader(t, "alpha\n")
-	a.ToggleViewMode()
-	tt.Advance(250 * time.Millisecond)
-	tt.Key(ui.Cmd, ui.KeyE)
-	if mode := a.ViewMode.Peek(); mode != app.ModePreview {
-		t.Fatalf("Cmd+E switched preview to mode %v", mode)
+	if got := st.Buffer.String(); got != "`alpha` beta\n" {
+		t.Fatalf("Ctrl+E = %q, want inline code", got)
 	}
 }
 

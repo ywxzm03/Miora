@@ -101,7 +101,7 @@ func TestRemoveRecentFolderFromWelcomeAndFolderMenu(t *testing.T) {
 			tt.MoveTo(row.Center())
 			assertHidden()
 			tt.MoveTo(right)
-			previewScreenshot(t, tt, "recent-remove-"+surface+"-hover")
+			saveScreenshot(t, tt, "recent-remove-"+surface+"-hover")
 
 			start := listPosition()
 			if err := tt.Click(label); err != nil {
@@ -162,7 +162,7 @@ func TestRemoveRecentFolderFromWelcomeAndFolderMenu(t *testing.T) {
 				}
 				ft("笔记")
 			}
-			previewScreenshot(t, tt, "recent-remove-"+surface+"-after")
+			saveScreenshot(t, tt, "recent-remove-"+surface+"-after")
 
 			lastLabel := other
 			if inMenu {

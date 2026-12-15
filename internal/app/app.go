@@ -22,7 +22,6 @@ const defaultOutlineDebounce = 150 * time.Millisecond
 type App struct {
 	Tabs             *ui.Signal[[]*Tab]
 	ActiveTabID      *ui.Signal[string]
-	ViewMode         *ui.Signal[ViewMode]
 	ImmersiveMode    *ui.Signal[bool]
 	SidebarMode      *ui.Signal[SidebarMode]
 	SidebarOpen      *ui.Signal[bool]
@@ -77,7 +76,6 @@ func New(cfg Config) *App {
 	return &App{
 		Tabs:                   ui.NewSignalFunc([]*Tab(nil), nil),
 		ActiveTabID:            ui.NewSignal(""),
-		ViewMode:               ui.NewSignal(ModeLive),
 		ImmersiveMode:          ui.NewSignal(false),
 		SidebarMode:            ui.NewSignal(SidebarFiles),
 		SidebarOpen:            ui.NewSignal(true),
@@ -338,9 +336,6 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 		Title:         filepath.Base(res.CanonicalPath),
 		Path:          res.CanonicalPath,
 		Editor:        &editor.State{Buffer: buf},
-		PreviewScroll: ui.NewScrollState(),
-		PreviewText:   ui.NewSignal(text),
-		PreviewEpoch:  ui.NewSignal[uint64](1),
 		Dirty:         ui.NewSignal(false),
 		Conflict:      ui.NewSignal(ConflictNone),
 		Outline:       ui.NewSignalFunc(markdown.OutlineIndex{}, nil),
@@ -358,7 +353,7 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 	a.parseOutlineNow(tab)
 }
 
-// SelectTab activates an already open tab and syncs preview text when in preview mode.
+// SelectTab activates an already open tab.
 func (a *App) SelectTab(id string) {
 	tab := a.TabByID(id)
 	if tab == nil {
@@ -367,9 +362,6 @@ func (a *App) SelectTab(id string) {
 	a.ActiveTabID.Set(tab.ID)
 	a.FileTreeSelected.Set(tab.ID)
 	a.syncFileParentWorkspace(tab.Path)
-	if a.ViewMode.Peek() == ModePreview {
-		tab.PreviewText.Set(tab.Editor.Buffer.Snapshot().String())
-	}
 }
 
 // SelectAdjacentTab selects the tab at offset from the active tab in the tab strip.
@@ -445,30 +437,6 @@ func (a *App) SetSearchQuery(q string) {
 	a.RebuildFileRows()
 }
 
-// ToggleViewMode cycles through the reader modes and announces the new mode.
-func (a *App) ToggleViewMode() {
-	tab := a.ActiveTab()
-	if tab == nil {
-		return
-	}
-	switch a.ViewMode.Peek() {
-	case ModeLive:
-		tab.PreviewText.Set(tab.Editor.Buffer.Snapshot().String())
-		a.ViewMode.Set(ModePreview)
-		a.NotifyStatus("已切换至预览模式")
-	case ModePreview:
-		items := tab.Outline.Peek().Items
-		if ord := tab.ActiveHeading.Peek(); ord >= 0 && ord < len(items) {
-			tab.Editor.GoTo(editor.Pos{Line: items[ord].SourceLine - 1})
-		}
-		a.ViewMode.Set(ModeEdit)
-		a.NotifyStatus("已切换至编辑模式")
-	case ModeEdit:
-		a.ViewMode.Set(ModeLive)
-		a.NotifyStatus("已切换至实时渲染")
-	}
-}
-
 // SelectOutlineHeading selects a heading on the active tab and returns its location.
 func (a *App) SelectOutlineHeading(ord int) (*Tab, markdown.HeadingItem, bool) {
 	tab := a.ActiveTab()
@@ -506,9 +474,6 @@ func (a *App) SyncTabText(tab *Tab) {
 	}
 	tab.Dirty.Set(dirty)
 
-	if a.ViewMode.Peek() == ModePreview {
-		tab.PreviewText.Set(snap.String())
-	}
 	a.scheduleOutlineParse(tab)
 	a.syncCursorHeading(tab)
 }
@@ -533,9 +498,6 @@ func (a *App) SetCodeBlockLanguage(tab *Tab, sourceLine int, newLang string) boo
 }
 
 func (a *App) syncCursorHeading(tab *Tab) {
-	if a.ViewMode.Peek() == ModePreview {
-		return
-	}
 	line := tab.Editor.CursorPos().Line + 1
 	ord := markdown.HeadingAtLine(tab.Outline.Peek().Items, line)
 	tab.ActiveHeading.Set(ord)

@@ -330,9 +330,6 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 				}
 				renderListChildMarkdown(d, c, inQuote, ctx)
 			case parser.Heading:
-				if ctx.registerHeadingSentinel != nil {
-					ctx.registerHeadingSentinel(ctx.headingOrdinal(c))
-				}
 				if listInlineNeedsRichText(d, c) {
 					childCtx := listChildRenderCtx(ctx, inQuote)
 					richInlineBlockView(d, c, &childCtx)

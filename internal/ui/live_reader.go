@@ -602,7 +602,7 @@ func (l *liveReader) renderBlock(b liveBlock) {
 	if ctx.refDefs != "" && strings.Contains(src, "[") {
 		src += "\n\n" + ctx.refDefs
 	}
-	v := markdown.View(src, buildPreviewMarkdownOptions(&ctx, true))
+	v := markdown.View(src, buildPreviewMarkdownOptions(&ctx))
 	v.Style(s.Width(s.Fill), s.LetterSpacing(markdownLetterSpacing))
 }
 

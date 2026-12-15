@@ -42,9 +42,6 @@ func buildMenu(a *app.App, documentWindow func() *mygo.Window) *mygo.Menu {
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Label: "视图", Submenu: []*mygo.MenuItem{
-			{Label: "切换阅读模式", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ToggleViewMode()
-			}},
 			{Label: "沉浸模式", Accelerator: "CmdOrCtrl+Shift+Enter", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ToggleImmersiveMode()
 			}},

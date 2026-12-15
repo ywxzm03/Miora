@@ -109,7 +109,7 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 		t.Fatal("file toolbar should hide when moving back above the lower third")
 	}
 	moveToFooter()
-	previewScreenshot(t, tt, "file-footer-hover")
+	saveScreenshot(t, tt, "file-footer-hover")
 	tt.MoveTo(ui.Point{X: 560, Y: 390})
 	if tt.HasText(footerActions) {
 		t.Fatal("file toolbar should hide after leaving the footer")
@@ -144,7 +144,7 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 
 	moveToFooter()
 	click(footerActions)
-	previewScreenshot(t, tt, "file-footer-actions")
+	saveScreenshot(t, tt, "file-footer-actions")
 	for _, label := range []string{"打开文件", "打开文件夹"} {
 		if _, ok := tt.Find(label); !ok {
 			t.Fatalf("missing %q", label)
