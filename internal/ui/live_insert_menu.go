@@ -61,7 +61,7 @@ func (l *liveReader) buildInsertMenu(m *ui.Menu, target liveInsertMenuTarget, ed
 	m.Item("有序列表").OnClick(apply("1. ", len("1. "), false))
 	m.Item("任务列表").OnClick(apply("- [ ] ", len("- [ ] "), false))
 	m.Separator()
-	m.Item("表格").OnClick(apply("| 表头 | 表头 |\n| --- | --- |\n"+emptyLiveTableRow(2), len("| "), true))
+	m.Item("表格").OnClick(apply("|  |  |\n| --- | --- |\n"+emptyLiveTableRow(2), len("| "), true))
 	m.Item("代码块").OnClick(apply("```\n\n```", len("```\n"), true))
 	m.Item("引用块").OnClick(apply("> ", len("> "), false))
 	m.Item("水平分割线").OnClick(apply("---", len("---"), true))

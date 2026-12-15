@@ -389,6 +389,11 @@ func (l *liveReader) tableVertical(snap editor.Snapshot, head, line, row, col, d
 	if row < 0 && nextRow < 0 {
 		return 0, false
 	}
+	if row < 0 && nextRow >= 0 {
+		if at, ok := l.tableCaretFromProse(snap, head, nextRow, direction); ok {
+			return at, true
+		}
+	}
 	x := float32(0)
 	if row >= 0 {
 		current := l.grid[row]
@@ -404,10 +409,28 @@ func (l *liveReader) tableVertical(snap editor.Snapshot, head, line, row, col, d
 		}
 	}
 	if nextRow < 0 {
-		l.tableGoal = liveTableGoal{}
 		if next < 0 || next >= snap.LineCount() {
 			return head, true
 		}
+		if row >= 0 {
+			current := l.grid[row]
+			cell := current.cells[col]
+			x := cell.caretForSource(head).x
+			if l.tableGoal.head == head && l.tableGoal.version == snap.Version() {
+				x = l.tableGoal.x
+			}
+			if first, ok := l.st.Rect(current.cells[0].start); ok {
+				left := float32(0)
+				for i := 0; i < col; i++ {
+					left += current.cells[i].width
+				}
+				if at, ok := l.caretAtLineX(snap, next, first.X+left+current.padX+x); ok {
+					l.tableGoal = liveTableGoal{}
+					return at, true
+				}
+			}
+		}
+		l.tableGoal = liveTableGoal{}
 		start := snap.LineStart(next)
 		if nav := l.headingNavigation(next); nav.TextStart > 0 {
 			return start + nav.TextStart, true
@@ -423,6 +446,60 @@ func (l *liveReader) tableVertical(snap editor.Snapshot, head, line, row, col, d
 	at := cell.caretAt(x, y)
 	l.tableGoal = liveTableGoal{at, snap.Version(), x}
 	return at, true
+}
+
+func (l *liveReader) tableCaretFromProse(snap editor.Snapshot, head, row, direction int) (int, bool) {
+	prose, ok := l.st.Rect(head)
+	if !ok || len(l.grid[row].cells) == 0 {
+		return 0, false
+	}
+	first, ok := l.st.Rect(l.grid[row].cells[0].start)
+	if !ok {
+		return 0, false
+	}
+	at := prose.X - first.X
+	column, left := l.grid[row].cellAtX(at)
+	cell := l.grid[row].cells[column]
+	x := min(max(0, cell.width-2*l.grid[row].padX), max(0, at-left-l.grid[row].padX))
+	y := float32(0)
+	if direction < 0 && len(cell.carets) != 0 {
+		y = cell.carets[len(cell.carets)-1].y
+	}
+	local := cell.caretAt(x, y)
+	l.tableGoal = liveTableGoal{local, snap.Version(), x}
+	return local, true
+}
+
+func (l *liveReader) caretAtLineX(snap editor.Snapshot, line int, x float32) (int, bool) {
+	start, end := snap.LineStart(line), snap.LineEnd(line)
+	rect, ok := l.st.Rect(start)
+	if !ok {
+		return 0, false
+	}
+	if at, ok := l.st.OffsetAt(ui.Point{X: x, Y: rect.Y + rect.H/2}); ok && at >= start && at <= end {
+		if nav := l.headingNavigation(line); nav.TextStart > 0 {
+			at = max(at, start+nav.TextStart)
+		}
+		return at, true
+	}
+	if end > start {
+		if last, ok := l.st.Rect(end); ok && x >= last.X {
+			return end, true
+		}
+	}
+	return 0, false
+}
+
+func (r liveGridRow) cellAtX(x float32) (int, float32) {
+	left := float32(0)
+	for column, cell := range r.cells {
+		right := left + cell.width
+		if x < right || column == len(r.cells)-1 {
+			return column, left
+		}
+		left = right
+	}
+	return len(r.cells) - 1, left
 }
 
 func (c liveGridCell) caretForSource(at int) liveTableCellCaret {
