@@ -11,6 +11,19 @@ import (
 
 const mermaidCacheLimit = 128
 
+const (
+	mermaidDarkThemeName = "mdx-dark"
+	mermaidDarkBg        = "#1B1C1F"
+)
+
+var mermaidDarkPalette = mermaid.Palette{
+	Background: mermaidDarkBg,
+	NodeFill:   "#252730",
+	NodeStroke: "#6B7894",
+	Text:       "#ECEEF2",
+	Edge:       "#9EA6B8",
+}
+
 // MermaidRenderer 用纯 Go 渲染 Mermaid SVG，并带内存缓存。
 type MermaidRenderer struct {
 	mu    sync.Mutex
@@ -24,25 +37,55 @@ func NewMermaidRenderer() *MermaidRenderer {
 	}
 }
 
-func (m *MermaidRenderer) RenderSVG(src string) (*ui.SVG, error) {
+// RenderRawSVG renders Mermaid syntax directly to standalone light-theme SVG bytes (for export).
+func (m *MermaidRenderer) RenderRawSVG(src string) ([]byte, error) {
+	return m.RenderRawSVGForTheme(src, false)
+}
+
+// RenderRawSVGForTheme renders Mermaid syntax to SVG bytes adapted for light or dark appearance.
+func (m *MermaidRenderer) RenderRawSVGForTheme(src string, dark bool) ([]byte, error) {
 	key := strings.TrimSpace(src)
 	if key == "" {
 		return nil, errors.New("empty mermaid diagram")
 	}
-
-	m.mu.Lock()
-	if cached, ok := m.cache[key]; ok {
-		m.mu.Unlock()
-		return cached, nil
+	if dark {
+		return mermaid.Render(
+			key,
+			mermaid.WithCustomTheme(mermaidDarkThemeName, mermaidDarkPalette),
+			mermaid.WithBackground(mermaidDarkBg),
+			mermaid.WithPadding(16),
+		)
 	}
-	m.mu.Unlock()
-
-	raw, err := mermaid.Render(
+	return mermaid.Render(
 		key,
 		mermaid.WithTheme(mermaid.Default),
 		mermaid.WithBackground("#FFFFFF"),
 		mermaid.WithPadding(16),
 	)
+}
+
+func (m *MermaidRenderer) RenderSVG(src string) (*ui.SVG, error) {
+	return m.RenderSVGForTheme(src, false)
+}
+
+func (m *MermaidRenderer) RenderSVGForTheme(src string, dark bool) (*ui.SVG, error) {
+	trimmed := strings.TrimSpace(src)
+	if trimmed == "" {
+		return nil, errors.New("empty mermaid diagram")
+	}
+	cacheKey := "light:" + trimmed
+	if dark {
+		cacheKey = "dark:" + trimmed
+	}
+
+	m.mu.Lock()
+	if cached, ok := m.cache[cacheKey]; ok {
+		m.mu.Unlock()
+		return cached, nil
+	}
+	m.mu.Unlock()
+
+	raw, err := m.RenderRawSVGForTheme(trimmed, dark)
 	if err != nil {
 		return nil, err
 	}
@@ -52,14 +95,14 @@ func (m *MermaidRenderer) RenderSVG(src string) (*ui.SVG, error) {
 	}
 
 	m.mu.Lock()
-	if _, exists := m.cache[key]; !exists {
+	if _, exists := m.cache[cacheKey]; !exists {
 		if len(m.order) >= mermaidCacheLimit {
 			evict := m.order[0]
 			m.order = m.order[1:]
 			delete(m.cache, evict)
 		}
-		m.cache[key] = svg
-		m.order = append(m.order, key)
+		m.cache[cacheKey] = svg
+		m.order = append(m.order, cacheKey)
 	}
 	m.mu.Unlock()
 	return svg, nil

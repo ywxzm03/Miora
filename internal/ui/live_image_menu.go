@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 )
 
@@ -256,7 +257,7 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 			c.Post(func() { openImage(item.Alt, result.src) })
 		}
 	}
-	wrapper := ui.Themed(popoverMenuTheme()).KeepFocus().Style(s.MaxWidth(s.Percent(100)), s.Background(s.Transparent))
+	wrapper := ui.Box().KeepFocus().Style(s.MaxWidth(s.Percent(100)), s.Background(s.Transparent))
 	if hasItemRange {
 		selected := false
 		ui.Watch(func() bool {
@@ -305,10 +306,10 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 	buildMenu := func(menu *ui.Menu) {
 		ready := result.status == imgReady
 		stylePopoverMenu(menu)
-		menu.Item("复制图片").Disabled(!ready).OnClick(func() { copyLiveImage(c, result.src) })
-		menu.Item("查看图片").Disabled(!ready).OnClick(view)
+		menu.Item(l10n.T("复制图片")).Disabled(!ready).OnClick(func() { copyLiveImage(c, result.src) })
+		menu.Item(l10n.T("查看图片")).Disabled(!ready).OnClick(view)
 		menu.Separator()
-		menu.Submenu("缩放图片", func(sub *ui.Menu) {
+		menu.Submenu(l10n.T("缩放图片"), func(sub *ui.Menu) {
 			stylePopoverMenu(sub)
 			selected := item.Zoom * 100
 			if selected <= 0 {
@@ -319,13 +320,13 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 					setZoom(float32(percent))
 				})
 			}
-			sub.Item("自定义").OnClick(func() {
+			sub.Item(l10n.T("自定义")).OnClick(func() {
 				zoomText.Set(strconv.FormatFloat(float64(selected), 'f', -1, 32))
 				zoomOpen.Set(true)
 			})
 		}).Disabled(!ready || l.st.ReadOnly)
 		block, _, hasBlock := l.imageBlockTarget(item)
-		menu.Submenu("对齐方式", func(sub *ui.Menu) {
+		menu.Submenu(l10n.T("对齐方式"), func(sub *ui.Menu) {
 			stylePopoverMenu(sub)
 			for _, option := range []struct {
 				label string
@@ -335,17 +336,17 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 				{"居中对齐", mdxmd.ImageAlignCenter},
 				{"右对齐", mdxmd.ImageAlignEnd},
 			} {
-				sub.Item(option.label).Radio(hasBlock && block.Align == option.align).OnClick(func() {
+				sub.Item(l10n.T(option.label)).Radio(hasBlock && block.Align == option.align).OnClick(func() {
 					setAlign(option.align)
 				})
 			}
 		}).Disabled(!hasBlock || l.st.ReadOnly)
-		menu.Item("查看源码").Disabled(!hasSource || l.st.ReadOnly).OnClick(func() {
+		menu.Item(l10n.T("查看源码")).Disabled(!hasSource || l.st.ReadOnly).OnClick(func() {
 			sourceText.Set(source)
 			sourceOpen.Set(true)
 		})
 		menu.Separator()
-		menu.Item("删除图片").Danger().Disabled(!hasItemRange || l.st.ReadOnly).OnClick(func() {
+		menu.Item(l10n.T("删除图片")).Danger().Disabled(!hasItemRange || l.st.ReadOnly).OnClick(func() {
 			l.removeImage(item, block, snap.Version())
 		})
 	}
@@ -366,11 +367,11 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		liveImagePanelStyle(panel, 560)
 		window := c.Size()
 		panel.Style(s.MaxWidth(func() float32 { return window.Get().Width - 24 }))
-		ui.TextArea(sourceText).Lines(2, 16).Label("图片源码").
+		ui.TextArea(sourceText).Lines(2, 16).Label(l10n.T("图片源码")).
 			Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
 				s.MaxHeight(func() float32 { return window.Get().Height * 0.55 }),
-				s.Padding(8, 10), s.Radius(6), s.Background(lightPalette.HoverBg),
-				s.TextColor(lightPalette.TextPrimary), s.FontSize(12.5), s.Font(l.ctx.th.CodeFont), liveImagePopoverContentMotion()).Focus()
+				s.Padding(8, 10), s.Radius(6), s.Background(appPalette.HoverBg),
+				s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary), s.FontSize(12.5), s.Font(l.ctx.th.CodeFont), liveImagePopoverContentMotion()).Focus()
 	}, place)
 	ui.PopoverBase(wrapper, zoomOpen, func(panel ui.Element) {
 		liveImagePanelStyle(panel, 150)
@@ -384,11 +385,11 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 				} else {
 					invalid.Set(true)
 				}
-			}).Label("自定义缩放").
-			Style(s.Width(s.Fill), s.Radius(6), s.Background(lightPalette.HoverBg), s.FontSize(12.5), liveImagePopoverContentMotion()).
+			}).Label(l10n.T("自定义缩放")).
+			Style(s.Width(s.Fill), s.Radius(6), s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary), s.FontSize(12.5), liveImagePopoverContentMotion()).
 			Focus()
 		ui.Show(invalid, func() {
-			ui.Text("请输入 5%–400%").Style(s.FontSize(11), s.TextColor(lightPalette.TextMuted))
+			ui.Text(l10n.T("请输入 5%–400%")).Style(s.FontSize(11), s.TextColor(appPalette.TextMuted))
 		})
 	}, place)
 }
@@ -413,9 +414,9 @@ func liveImagePanelStyle(panel ui.Element, width float32) {
 	const exitTime = 110 * time.Millisecond
 	panel.Style(
 		s.Width(width), s.Padding(6), s.Gap(4), s.Radius(10),
-		s.Background(lightPalette.EditorBg), s.BorderWidth(1), s.BorderStyle(s.Solid),
-		s.BorderColor(lightPalette.BorderSubtle),
-		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.10)}),
+		s.Background(appPalette.SurfaceElevated), s.BorderWidth(1), s.BorderStyle(s.Solid),
+		s.BorderColor(appPalette.BorderSubtle),
+		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: appPalette.PopoverShadow2}),
 		ui.Animate(&ui.Transition{
 			Animation:    ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut},
 			ExitDuration: exitTime, ExitEase: ui.EaseOut,
@@ -451,11 +452,11 @@ func copyLiveImage(c *ui.Context, src ui.ImageSource) {
 			err := png.Encode(&encoded, picture)
 			c.Post(func() {
 				if err != nil {
-					c.Toast("无法复制图片")
+					c.Toast(l10n.T("无法复制图片"))
 					return
 				}
 				c.Clipboard().SetData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, encoded.Bytes()))))
-				c.Toast("已复制图片")
+				c.Toast(l10n.T("已复制图片"))
 			})
 		}()
 	})
@@ -466,7 +467,7 @@ func openLiveImageWindow(title string, src ui.ImageSource) {
 		return
 	}
 	if strings.TrimSpace(title) == "" {
-		title = "查看图片"
+		title = l10n.T("查看图片")
 	}
 	w, h := imageNaturalSize(src)
 	var window *mygo.Window

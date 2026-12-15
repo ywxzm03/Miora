@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 )
 
 func sidebarView(a *app.App, vb *viewBridge) {
@@ -20,7 +21,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.MinWidth(0),
-		s.Background(lightPalette.SidebarBg),
+		s.Background(appPalette.SidebarBg),
 	)
 	size := sidebar.Size()
 	pointerY := ui.NewSignal[float32](-1)
@@ -102,18 +103,22 @@ func sidebarModeLayers(a *app.App, progress *ui.Animated, travel float32, files,
 func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Animated) {
 	ui.Row().Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center)).
 		IgnoreInput(a.SearchOpen).AccessHidden(a.SearchOpen).Children(func() {
-		sidebarModeLayers(a, modeProgress, 0, func() { sidebarTitle("文件") }, func() { sidebarTitle("大纲") })
+		filesTitle := "文件"
+		if l10n.Current() == l10n.En {
+			filesTitle = "Files"
+		}
+		sidebarModeLayers(a, modeProgress, 0, func() { sidebarTitle(filesTitle) }, func() { sidebarTitle(l10n.T("大纲")) })
 
 		ui.Show(hovered, func() {
-			sidebarHeaderButton(s.Left(12), "切换侧栏视图", a.ToggleSidebarMode, func() {
+			sidebarHeaderButton(s.Left(12), l10n.T("切换侧栏视图"), a.ToggleSidebarMode, func() {
 				ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
-					ui.Icon(iconSwitchToOutline).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
+					ui.Icon(iconSwitchToOutline).Style(s.Width(18), s.Height(18), s.TextColor(appPalette.HeaderIcon))
 				}, func() {
-					ui.Icon(iconSwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.OutlineToggleIcon))
+					ui.Icon(iconSwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(appPalette.OutlineToggleIcon))
 				})
 			})
-			sidebarHeaderButton(s.Right(12), "搜索", a.ToggleSearchOpen, func() {
-				ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
+			sidebarHeaderButton(s.Right(12), l10n.T("搜索"), a.ToggleSearchOpen, func() {
+				ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(appPalette.HeaderIcon))
 			})
 		})
 	})
@@ -121,7 +126,7 @@ func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Anim
 
 func sidebarTitle(label string) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-		ui.Text(label).Style(s.FontSize(14.5), s.FontWeight(s.Weight(400)), s.TextColor(lightPalette.TextPrimary), s.NoWrap(true))
+		ui.Text(label).Style(s.FontSize(14.5), s.FontWeight(s.Weight(400)), s.TextColor(appPalette.TextPrimary), s.NoWrap(true))
 	})
 }
 
@@ -133,19 +138,19 @@ var sidebarSearchMotion = s.Of(
 
 // sidebarSearchView 从右向左滑入展开并覆盖侧栏标题与左侧图标
 func sidebarSearchView(a *app.App) {
-	ui.Themed(ui.LightTheme()).Style(
-		s.Position(s.Absolute), s.Insets(0), s.Padding(0, 12), s.ZIndex(1), s.Direction(s.Horizontal),
-		s.Align(s.Center), s.Gap(4), s.Background(lightPalette.SidebarBg), sidebarSearchMotion,
+	ui.Row().Style(
+		s.Position(s.Absolute), s.Insets(0), s.Padding(0, 12), s.ZIndex(1),
+		s.Align(s.Center), s.Gap(4), s.Background(appPalette.SidebarBg), sidebarSearchMotion,
 	).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.TextInput(a.SearchQuery).
-				Placeholder("搜索...").
-				Label("侧栏搜索").
+				Placeholder(l10n.T("搜索...")).
+				Label(l10n.T("侧栏搜索")).
 				OnChange(a.RebuildFileRows).
 				Style(
 					s.Width(s.Fill), s.MinWidth(0), s.Height(30), s.Padding(0, 8, 0, 28),
-					s.Radius(lightPalette.CardRadius), s.Background(lightPalette.HoverBg),
-					s.TextColor(lightPalette.TextPrimary), s.CaretColor(lightPalette.TextPrimary), s.FontSize(13),
+					s.Radius(appPalette.CardRadius), s.Background(appPalette.HoverBg),
+					s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary), s.FontSize(13),
 				).OnKey(func(event ui.KeyEvent) bool {
 				if event.Key != ui.KeyEscape {
 					return false
@@ -155,10 +160,10 @@ func sidebarSearchView(a *app.App) {
 			}).Focus()
 			ui.Row().Style(s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Align(s.Center)).
 				IgnoreInput(true).Children(func() {
-				ui.Icon(iconSearch).Style(s.Width(15), s.Height(15), s.TextColor(lightPalette.TextMuted))
+				ui.Icon(iconSearch).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted))
 			})
 		})
-		ui.Box().Label("取消搜索").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleSearchOpen).Children(func() {
+		ui.Box().Label(l10n.T("取消搜索")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleSearchOpen).Children(func() {
 			ui.Icon(iconClose).Style(s.Width(17), s.Height(17))
 		})
 	})
@@ -179,7 +184,7 @@ func sidebarEmptyNotice(text func() string) {
 	).Children(func() {
 		ui.Text(text).Style(
 			s.FontSize(13),
-			s.TextColor(lightPalette.TextMuted),
+			s.TextColor(appPalette.TextMuted),
 		)
 	})
 }

@@ -499,6 +499,18 @@ func (v *view) setTheme(ct *Theme) {
 		v.lines.m = nil
 		v.measured.reset()
 	}
+	for key, child := range v.styleViews {
+		childTheme := ct
+		if key.color.A > 0 {
+			cp := *ct
+			cp.Text = key.color
+			for k := range cp.Tokens {
+				cp.Tokens[k].Color = key.color
+			}
+			childTheme = &cp
+		}
+		child.setTheme(childTheme)
+	}
 }
 
 // setWrap turns soft wrapping on at width, or off.

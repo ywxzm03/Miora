@@ -5,8 +5,10 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"time"
 
 	"mdx/internal/fileio"
+	"mdx/internal/l10n"
 )
 
 func (a *App) SaveActiveTab() {
@@ -20,7 +22,7 @@ func (a *App) SaveTab(tab *Tab) {
 	if tab == nil {
 		return
 	}
-	a.saveTab(tab, false, nil)
+	a.saveTab(tab, false, false, nil)
 }
 
 // ForceSaveTab overwrites disk even when an external modification conflict was detected.
@@ -28,12 +30,48 @@ func (a *App) ForceSaveTab(tab *Tab) {
 	if tab == nil {
 		return
 	}
-	a.saveTab(tab, true, nil)
+	a.saveTab(tab, true, false, nil)
 }
 
-func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
+func (a *App) scheduleAutoSave(tab *Tab) {
+	if tab == nil {
+		return
+	}
+	tab.autoSaveGen++
+	gen := tab.autoSaveGen
+	if tab.autoSaveTimer != nil {
+		tab.autoSaveTimer.Stop()
+	}
+	tab.autoSaveTimer = time.AfterFunc(a.autoSaveDebounce, func() {
+		a.post(func() {
+			if a.TabByID(tab.ID) != tab || tab.autoSaveGen != gen {
+				return
+			}
+			if !a.Settings.Peek().General.AutoSave || !tab.Dirty.Peek() || tab.readOnly || tab.Conflict.Peek() != ConflictNone {
+				return
+			}
+			a.saveTab(tab, false, true, nil)
+		})
+	})
+}
+
+func (a *App) cancelAutoSave(tab *Tab) {
+	if tab == nil {
+		return
+	}
+	tab.autoSaveGen++
+	if tab.autoSaveTimer != nil {
+		tab.autoSaveTimer.Stop()
+		tab.autoSaveTimer = nil
+	}
+}
+
+func (a *App) saveTab(tab *Tab, force, silent bool, onDone func(ok bool)) {
+	a.cancelAutoSave(tab)
 	if tab.readOnly {
-		a.NotifyStatus("文件为只读，无法原地保存")
+		if !silent {
+			a.NotifyStatus(l10n.T("文件为只读，无法原地保存"))
+		}
 		if onDone != nil {
 			onDone(false)
 		}
@@ -42,7 +80,7 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 	if rename := a.renameAffecting(tab.Path); rename != nil {
 		rename.after = append(rename.after, func() {
 			if a.TabByID(tab.ID) == tab {
-				a.saveTab(tab, force, onDone)
+				a.saveTab(tab, force, silent, onDone)
 			} else if onDone != nil {
 				onDone(false)
 			}
@@ -105,7 +143,7 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 			if err != nil {
 				slog.Warn("save failed", "path", path, "err", err)
 				tab.pendingSave = false
-				a.NotifyStatus("保存失败：" + err.Error())
+				a.NotifyStatus(l10n.F("保存失败：%s", err.Error()))
 				a.flushAfterSave(tab, false)
 				return
 			}
@@ -130,11 +168,13 @@ func (a *App) saveTab(tab *Tab, force bool, onDone func(ok bool)) {
 
 			if tab.pendingSave {
 				tab.pendingSave = false
-				a.saveTab(tab, force, nil)
+				a.saveTab(tab, force, silent, nil)
 				return
 			}
 
-			a.NotifyStatus("已保存")
+			if !silent {
+				a.NotifyStatus(l10n.T("已保存"))
+			}
 			if wasDeleted {
 				a.RefreshWorkspace()
 			}
@@ -169,15 +209,16 @@ func (a *App) ReloadTab(tab *Tab) {
 					tab.Conflict.Set(ConflictDeleted)
 					tab.Dirty.Set(true)
 				}
-				a.NotifyStatus("重载失败：" + err.Error())
+				a.NotifyStatus(l10n.F("重载失败：%s", err.Error()))
 				return
 			}
-			a.applyDiskReload(tab, res, "已从磁盘重载 "+tab.Title)
+			a.applyDiskReload(tab, res, l10n.F("已从磁盘重载 %s", tab.Title))
 		})
 	}()
 }
 
 func (a *App) applyDiskReload(tab *Tab, res fileio.ReadResult, toast string) {
+	a.cancelAutoSave(tab)
 	text := string(res.Content)
 	buf := tab.Editor.Buffer
 	buf.Reset(text)
@@ -217,7 +258,7 @@ func (a *App) RequestCloseTab(id string) {
 			case ChoiceDiscard:
 				a.removeTab(cur.ID)
 			case ChoiceSave:
-				a.saveTab(cur, false, func(ok bool) {
+				a.saveTab(cur, false, false, func(ok bool) {
 					if ok {
 						a.removeTab(cur.ID)
 					}
@@ -291,7 +332,7 @@ func (a *App) saveTabsSequentially(tabs []*Tab, idx int, done func(allOK bool)) 
 		a.saveTabsSequentially(tabs, idx+1, done)
 		return
 	}
-	a.saveTab(tab, false, func(ok bool) {
+	a.saveTab(tab, false, false, func(ok bool) {
 		if !ok {
 			done(false)
 			return
@@ -317,6 +358,7 @@ func (a *App) removeTab(id string) {
 		removed.outlineTimer.Stop()
 		removed.outlineTimer = nil
 	}
+	a.cancelAutoSave(removed)
 	a.unwatchTabDir(removed.Path)
 
 	next := make([]*Tab, 0, len(tabs)-1)

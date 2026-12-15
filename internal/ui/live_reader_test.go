@@ -1591,7 +1591,7 @@ func TestLiveReaderQuoteIndentsAndMutesEveryVisualRow(t *testing.T) {
 		t.Errorf("quote start = %g, want an indent after %g", first.X, body.X)
 	}
 	img := tt.Image()
-	want := markdownTheme().QuoteText
+	want := mdxLightUITheme.Resolve(markdownTheme().QuoteText)
 	for _, row := range []ui.Rect{first, wrapped, caret(strings.Index(source, lazy)), caret(strings.Index(source, marked) + 2)} {
 		if abs(row.X-first.X) > 1 {
 			t.Errorf("quote row at Y=%g starts at X=%g, want X=%g", row.Y, row.X, first.X)

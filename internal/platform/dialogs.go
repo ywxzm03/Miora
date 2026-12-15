@@ -2,13 +2,13 @@ package platform
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 )
 
 // Dialogs 将 MyGo 原生对话框适配为 app.DialogService。
@@ -28,7 +28,7 @@ func (d *Dialogs) SetWindow(w *mygo.Window) {
 func (d *Dialogs) OpenFiles(_ context.Context) ([]string, error) {
 	return mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:   d.win.Load(),
-		Title:    "打开 Markdown 文件",
+		Title:    l10n.T("打开 Markdown 文件"),
 		Multiple: true,
 		Filters: []mygo.FileFilter{
 			{Name: "Markdown", Extensions: []string{"md", "markdown"}},
@@ -39,7 +39,7 @@ func (d *Dialogs) OpenFiles(_ context.Context) ([]string, error) {
 func (d *Dialogs) OpenFolder(_ context.Context) (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:    d.win.Load(),
-		Title:     "打开文件夹",
+		Title:     l10n.T("打开文件夹"),
 		Directory: true,
 	})
 	if err != nil || len(paths) == 0 {
@@ -49,19 +49,22 @@ func (d *Dialogs) OpenFolder(_ context.Context) (string, error) {
 }
 
 func (d *Dialogs) ConfirmUnsaved(_ context.Context, titles []string) (app.ConfirmChoice, error) {
-	msg := fmt.Sprintf("是否保存对“%s”的更改？", titles[0])
-	detail := "如果不保存，未保存的更改将会丢失。"
+	msg := l10n.F("是否保存对“%s”的更改？", titles[0])
+	detail := l10n.T("如果不保存，未保存的更改将会丢失。")
 	if len(titles) > 1 {
-		msg = fmt.Sprintf("有 %d 个文档包含未保存的更改，是否在关闭前保存？", len(titles))
+		msg = l10n.F("有 %d 个文档包含未保存的更改，是否在关闭前保存？", len(titles))
 		detail = strings.Join(titles, "、")
+		if l10n.Current() == l10n.En {
+			detail = strings.Join(titles, ", ")
+		}
 	}
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Parent:             d.win.Load(),
 		Type:               mygo.MessageWarning,
-		Title:              "未保存的更改",
+		Title:              l10n.T("未保存的更改"),
 		Message:            msg,
 		Detail:             detail,
-		Buttons:            []string{"保存", "不保存", "取消"},
+		Buttons:            []string{l10n.T("保存"), l10n.T("不保存"), l10n.T("取消")},
 		DefaultButton:      0,
 		CancelButton:       2,
 		DestructiveButtons: []int{1},
@@ -83,10 +86,10 @@ func (d *Dialogs) ConfirmOverwrite(_ context.Context, title string) (app.Confirm
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Parent:             d.win.Load(),
 		Type:               mygo.MessageWarning,
-		Title:              "文件已在磁盘变更",
-		Message:            fmt.Sprintf("“%s”已被其他程序修改，是否覆盖保存？", title),
-		Detail:             "覆盖保存将替换磁盘上的外部修改。",
-		Buttons:            []string{"覆盖保存", "取消"},
+		Title:              l10n.T("文件已在磁盘变更"),
+		Message:            l10n.F("“%s”已被其他程序修改，是否覆盖保存？", title),
+		Detail:             l10n.T("覆盖保存将替换磁盘上的外部修改。"),
+		Buttons:            []string{l10n.T("覆盖保存"), l10n.T("取消")},
 		DefaultButton:      1,
 		CancelButton:       1,
 		DestructiveButtons: []int{0},
@@ -98,4 +101,18 @@ func (d *Dialogs) ConfirmOverwrite(_ context.Context, title string) (app.Confirm
 		return app.ChoiceSave, nil
 	}
 	return app.ChoiceCancel, nil
+}
+
+func (d *Dialogs) SaveFile(_ context.Context, opts app.SaveDialogOptions) (string, error) {
+	var filters []mygo.FileFilter
+	if opts.Extension != "" {
+		filters = []mygo.FileFilter{{Name: opts.FilterName, Extensions: []string{opts.Extension}}}
+	}
+	return mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Parent:            d.win.Load(),
+		Title:             opts.Title,
+		DefaultPath:       opts.DefaultPath,
+		Filters:           filters,
+		CreateDirectories: true,
+	})
 }

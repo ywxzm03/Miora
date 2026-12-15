@@ -8,6 +8,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
+
+	"mdx/internal/l10n"
 )
 
 const (
@@ -101,7 +103,7 @@ func (d *Dialogs) OpenAny(ctx context.Context) ([]string, error) {
 		panel.Send(selSetCanChooseFiles, true)
 		panel.Send(selSetCanChooseDirectories, true)
 		panel.Send(selSetAllowsMultiple, true)
-		panel.Send(selSetTitle, nsString("打开文件或文件夹"))
+		panel.Send(selSetTitle, nsString(l10n.T("打开文件或文件夹")))
 
 		// Allow Markdown files alongside all directories (NSOpenPanel keeps directories selectable).
 		if utClass := objc.GetClass("UTType"); utClass != 0 {

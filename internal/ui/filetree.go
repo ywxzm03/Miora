@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 	"mdx/internal/workspace"
 )
 
@@ -131,16 +132,16 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			openSelectedMenu()
 		}
 	}).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Themed(popoverMenuTheme()).Style(
-			s.Direction(s.Vertical), s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
+		ui.Column().Style(
+			s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
 			s.Background(s.Transparent),
 		).Children(func() {
 			// 搜索命中扫描上限时提示
 			ui.Show(func() bool { return a.ScanTruncated.Get() && searching() }, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(4, 14)).Children(func() {
-					ui.Text("文件过多，仅索引前 20,000 项").Style(
+					ui.Text(l10n.T("文件过多，仅索引前 20,000 项")).Style(
 						s.FontSize(11),
-						s.TextColor(lightPalette.TextMuted),
+						s.TextColor(appPalette.TextMuted),
 					)
 				})
 			})
@@ -149,9 +150,9 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).PopoverMenu(blankMenu).Children(func() {
 					sidebarEmptyNotice(func() string {
 						if searching() {
-							return "无匹配结果"
+							return l10n.T("无匹配结果")
 						}
-						return "暂无文件"
+						return l10n.T("暂无文件")
 					})
 					ui.Box().Style(s.Grow(1))
 				})
@@ -169,9 +170,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			})
 		})
 		fileFooterView(a, footerHovered, restoreFileTreeFocus)
-		ui.Themed(ui.LightTheme()).Style(s.Background(s.Transparent)).Children(func() {
-			mountFileTreeDialogs(a, dialogs)
-		})
+		mountFileTreeDialogs(a, dialogs)
 	})
 }
 
@@ -251,7 +250,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			s.Height(32),
 			s.Padding(0, 10, 0, 0),
 			s.Align(s.Center),
-			s.Radius(lightPalette.PillRadius),
+			s.Radius(appPalette.PillRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		el := ui.Row().Style(
@@ -264,7 +263,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			c.Post(func() { menuOpen.Set(true) })
 		}).OnPointer(onRowContextPointer)
 		ui.Watch(func() bool { return expanded.Get() && hasChildren.Get() }, func(showChildGuide, _ bool) {
-			el.Draw(treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, showChildGuide, fileGuideSpec, lightPalette.GuideLine))
+			el.Draw(treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, showChildGuide, fileGuideSpec, appPalette.GuideLine))
 		})
 		el.Children(func() {
 			fileRowMenuAnchor(rowMenu, menuOpen, fileFolderRowHeight)
@@ -283,9 +282,9 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			}).Children(func() {
 				ui.Box().Label(func() string {
 					if expanded.Get() {
-						return "收起 " + rowData.Name
+						return l10n.F("收起 %s", rowData.Name)
 					}
-					return "展开 " + rowData.Name
+					return l10n.F("展开 %s", rowData.Name)
 				}).Role(ui.RoleButton).Style(
 					s.Width(16),
 					s.Height(16),
@@ -300,14 +299,14 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 				}).Children(func() {
 					ui.Show(hasChildren, func() {
 						ui.Show(expanded, func() {
-							ui.Icon(iconChevronDown).Style(s.Width(14), s.Height(14), s.TextColor(lightPalette.Chevron))
+							ui.Icon(iconChevronDown).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.Chevron))
 						}, func() {
-							ui.Icon(iconChevronRight).Style(s.Width(14), s.Height(14), s.TextColor(lightPalette.Chevron))
+							ui.Icon(iconChevronRight).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.Chevron))
 						})
 					})
 				})
 				ui.Box().Style(s.Width(4), s.Height(1), s.NoShrink(true))
-				ui.Icon(iconFolder).Style(s.Width(19), s.Height(19), s.TextColor(lightPalette.FolderIcon), s.NoShrink(true))
+				ui.Icon(iconFolder).Style(s.Width(19), s.Height(19), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
 				ui.Box().Style(s.Width(7), s.Height(1), s.NoShrink(true))
 				ui.Show(func() bool { return isRenaming.Is(rowPath) }, func() {
 					fileInlineRenameInput(a, rowData)
@@ -315,7 +314,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 					ui.Text(rowData.Name).Style(
 						s.FontSize(14),
 						s.FontWeight(s.Weight(400)),
-						s.TextColor(lightPalette.TextSecondary),
+						s.TextColor(appPalette.TextSecondary),
 						s.SingleLine(true),
 						s.Ellipsis("..."),
 						s.Grow(1),
@@ -336,7 +335,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 	).PopoverMenu(func(*ui.Menu) {
 		c.Post(func() { menuOpen.Set(true) })
 	}).OnPointer(onRowContextPointer)
-	if draw := treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, false, fileGuideSpec, lightPalette.GuideLine); draw != nil {
+	if draw := treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, false, fileGuideSpec, appPalette.GuideLine); draw != nil {
 		el.Draw(draw)
 	}
 	el.Children(func() {
@@ -349,7 +348,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			s.Padding(0, 14, 0, 11),
 			s.Gap(9),
 			s.Align(s.Center),
-			s.Radius(lightPalette.PillRadius),
+			s.Radius(appPalette.PillRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		var pill ui.Element
@@ -385,7 +384,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 				name()
 				ui.Text(rowData.SearchDir).Style(
 					s.FontSize(11),
-					s.TextColor(lightPalette.TextMuted),
+					s.TextColor(appPalette.TextMuted),
 					s.SingleLine(true),
 					s.Ellipsis("..."),
 				)

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 )
 
 const recentRemoveDuration = 200 * time.Millisecond
@@ -69,7 +70,7 @@ func recentRemoveButton(dir string, removing func() bool, color func() s.Color, 
 		hovered.Set(in)
 	}).Children(func() {
 		ui.Show(func() bool { return hovered.Get() && !removing() }, func() {
-			ui.Box().Role(ui.RoleButton).Label("从最近打开移除 "+dir).Style(
+			ui.Box().Role(ui.RoleButton).Label(l10n.F("从最近打开移除 %s", dir)).Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
 				s.Radius(6), s.Cursor(s.CursorPointer), s.Background(s.RGBA(127, 127, 127, 0.16)),
 			).OnClick(onRemove).Children(func() {

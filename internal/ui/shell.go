@@ -7,12 +7,22 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 	"mdx/internal/media"
+	"mdx/internal/settings"
 )
 
 var (
-	workspaceMotion     = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
-	outlineScrollMotion = ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.EaseOut}
+	workspaceMotion        = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
+	outlineScrollMotion    = ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.EaseOut}
+	settingsBackdropMotion = s.Of(
+		ui.Animate(&ui.Transition{
+			Opacity:   true,
+			Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
+		}),
+		s.Enter(s.Opacity(0)),
+		s.Exit(s.Opacity(0)),
+	)
 )
 
 // viewBridge coordinates reader and sidebar actions and shared document renderers.
@@ -55,6 +65,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 	return func() {
 		c := ui.Current()
 		a.SetPost(c.Post)
+		bindWindowTheme(c, a)
 
 		vb := newViewBridge(loader)
 
@@ -78,29 +89,66 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		})
 
 		// Cross-platform shortcuts (ui.Cmd maps to Command on macOS and Ctrl on Windows/Linux).
-		ui.Shortcut(ui.Cmd, ui.KeyS, func() { a.SaveActiveTab() })
-		ui.Shortcut(ui.Cmd, ui.KeyO, func() { a.OpenPrimaryDialog() })
-		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyO, func() { a.OpenFolderDialog() })
-		ui.Shortcut(ui.Cmd, ui.KeyW, func() {
+		whenInteractive := func(fn func()) func() {
+			return func() {
+				if a.SettingsOpen.Peek() {
+					return
+				}
+				fn()
+			}
+		}
+		ui.Shortcut(ui.Cmd, ui.KeyS, whenInteractive(func() { a.SaveActiveTab() }))
+		ui.Shortcut(ui.Cmd, ui.KeyO, whenInteractive(func() { a.OpenPrimaryDialog() }))
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyO, whenInteractive(func() { a.OpenFolderDialog() }))
+		ui.Shortcut(ui.Cmd, ui.KeyW, whenInteractive(func() {
 			if id := a.ActiveTabID.Peek(); id != "" {
 				a.RequestCloseTab(id)
 			}
+		}))
+		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyLeft, whenInteractive(func() { a.SelectAdjacentTab(-1) }))
+		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyRight, whenInteractive(func() { a.SelectAdjacentTab(1) }))
+		ui.Shortcut(ui.Cmd, ui.KeyComma, func() { a.OpenSettings(settings.SectionGeneral) })
+
+		ui.Dynamic(func() {
+			st := a.Settings.Get()
+			for _, id := range []settings.ActionID{
+				settings.ActionImmersiveMode,
+				settings.ActionTypewriterMode,
+				settings.ActionToggleReaderFold,
+			} {
+				actionID := id
+				if mods, key, ok := parseShortcut(st.Shortcut(actionID)); ok {
+					ui.Shortcut(mods, key, whenInteractive(func() { runViewAction(a, actionID) }))
+				}
+			}
 		})
-		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyLeft, func() { a.SelectAdjacentTab(-1) })
-		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyRight, func() { a.SelectAdjacentTab(1) })
-		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() { a.ToggleImmersiveMode() })
-		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyP, func() { a.ToggleTypewriterMode() })
-		ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() { a.ToggleSidebarOpen() })
 
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
-			s.Background(lightPalette.EditorBg),
+			s.Background(appPalette.EditorBg),
 		).Children(func() {
-			ui.Show(func() bool { return isWelcomeState(a) }, func() {
-				welcomeScreenView(a)
-			}, func() {
-				workspaceView(a, vb)
+			ui.DynamicOn(a.Lang.Get, func(_ l10n.Lang) {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					ui.Show(func() bool { return isWelcomeState(a) }, func() {
+						welcomeScreenView(a)
+					}, func() {
+						workspaceView(a, vb)
+					})
+				})
+			})
+
+			ui.Show(a.SettingsOpen, func() {
+				ui.Overlay(func() {
+					ui.Box().Label(func() string {
+						return l10n.TFor(a.Lang.Get(), "设置窗口遮罩")
+					}).Modal().Style(
+						s.Position(s.Absolute),
+						s.Insets(0),
+						s.Background(appPalette.BackdropOverlay),
+						settingsBackdropMotion,
+					)
+				})
 			})
 		})
 	}

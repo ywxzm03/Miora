@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"mdx/internal/fileio"
+	"mdx/internal/l10n"
 )
 
 // OpenFolderPath loads the root directory immediately and starts a bounded background search scan.
@@ -19,7 +20,7 @@ func (a *App) OpenFolderPath(dir string) {
 		if errors.Is(err, os.ErrNotExist) {
 			a.RemoveRecentDir(dir)
 		}
-		a.NotifyStatus("无法打开文件夹：" + err.Error())
+		a.NotifyStatus(l10n.F("无法打开文件夹：%s", err.Error()))
 		return
 	}
 	a.SidebarMode.Set(SidebarFiles)
@@ -53,7 +54,7 @@ func (a *App) RefreshWorkspace() {
 func (a *App) ToggleDir(dirPath string) {
 	if err := a.workspace.ToggleDir(dirPath); err != nil {
 		slog.Warn("toggle dir failed", "dir", dirPath, "err", err)
-		a.NotifyStatus("读取目录失败：" + err.Error())
+		a.NotifyStatus(l10n.F("读取目录失败：%s", err.Error()))
 		return
 	}
 	a.RebuildFileRows()
@@ -73,7 +74,7 @@ func (a *App) CancelRename(path string) {
 func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 	root := a.workspace.RootPath()
 	if root == "" {
-		a.NotifyStatus("请先打开文件夹")
+		a.NotifyStatus(l10n.T("请先打开文件夹"))
 		return
 	}
 	if baseDir == "" {
@@ -81,22 +82,22 @@ func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 	}
 	baseCanon, err := fileio.CanonicalPath(baseDir)
 	if err != nil {
-		a.NotifyStatus("新建失败：" + err.Error())
+		a.NotifyStatus(l10n.F("新建失败：%s", err.Error()))
 		return
 	}
 	if rel, relErr := filepath.Rel(root, baseCanon); relErr != nil || !filepath.IsLocal(rel) {
-		a.NotifyStatus("新建失败：目标目录不在当前工作区")
+		a.NotifyStatus(l10n.T("新建失败：目标目录不在当前工作区"))
 		return
 	}
 	go func() {
 		path, err := fileio.CreateUntitledItem(baseCanon, directory)
 		if err != nil {
 			a.post(func() {
-				kind := "新建文件"
+				kind := l10n.T("新建文件")
 				if directory {
-					kind = "新建文件夹"
+					kind = l10n.T("新建文件夹")
 				}
-				a.NotifyStatus(kind + "失败：" + err.Error())
+				a.NotifyStatus(l10n.F("%s失败：%s", kind, err.Error()))
 			})
 			return
 		}
@@ -164,7 +165,7 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 	oldCanon, err := fileio.CanonicalPath(oldPath)
 	if err != nil {
 		a.CancelRename(oldPath)
-		a.NotifyStatus("重命名失败：" + err.Error())
+		a.NotifyStatus(l10n.F("重命名失败：%s", err.Error()))
 		return
 	}
 	resume := func() { a.RenameWorkspaceItem(oldPath, newName, directory) }
@@ -199,11 +200,11 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 			if err != nil {
 				switch {
 				case errors.Is(err, fileio.ErrInvalidEntryName):
-					a.NotifyStatus("请输入有效的名称")
+					a.NotifyStatus(l10n.T("请输入有效的名称"))
 				case errors.Is(err, fs.ErrExist):
-					a.NotifyStatus("当前文件夹已有同名项目")
+					a.NotifyStatus(l10n.T("当前文件夹已有同名项目"))
 				default:
-					a.NotifyStatus("重命名失败：" + err.Error())
+					a.NotifyStatus(l10n.F("重命名失败：%s", err.Error()))
 				}
 				return
 			}

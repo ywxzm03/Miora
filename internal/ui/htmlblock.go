@@ -8,29 +8,34 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 )
 
 func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRenderCtx) {
+	summary := det.Summary
+	if summary == "" {
+		summary = l10n.T("详细信息")
+	}
 	open := ui.NewSignal(det.Open)
 	th := ctx.th
 
 	ui.Column().
 		Role(ui.RoleGroup).
-		Label(det.Summary).
+		Label(summary).
 		Style(
 			s.Width(s.Fill),
-			s.Background(lightPalette.EditorBg),
+			s.Background(appPalette.EditorBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 			s.Radius(8),
 			s.Overflow(s.Clip),
 		).
 		Children(func() {
 			ui.Row().
 				Role(ui.RoleDisclosure).
-				Label(det.Summary).
+				Label(summary).
 				Expanded(open).
 				Focusable().
 				Style(
@@ -39,12 +44,12 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 					s.Gap(8),
 					s.Align(s.Center),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(lightPalette.HoverBg)),
+					s.Hover(s.Background(appPalette.HoverBg)),
 				).
 				OnClick(func() { open.Update(func(v bool) bool { return !v }) }).
 				Children(func() {
-					disclosureChevron(open, lightPalette.TextSecondary)
-					ui.Text(det.Summary).Style(
+					disclosureChevron(open, appPalette.TextSecondary)
+					ui.Text(summary).Style(
 						s.FontSize(th.FontSize*0.95),
 						s.FontWeight(s.Weight(600)),
 						s.TextColor(th.Strong),
@@ -62,7 +67,7 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 					s.Padding(12, 16, 14, 16),
 					s.BorderWidth(1, 0, 0, 0),
 					s.BorderStyle(s.Solid),
-					s.BorderColor(lightPalette.BorderSubtle),
+					s.BorderColor(appPalette.BorderSubtle),
 				).Children(func() {
 					childSrc := mdxmd.NormalizePreviewMarkdown(body)
 					bodyBaseLine := blockStartLine + det.BodyLineOffset

@@ -4,16 +4,18 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
+
+	"mdx/internal/l10n"
 )
 
 func FileManagerActionLabel() string {
 	switch runtime.GOOS {
 	case "darwin":
-		return "打开于访达"
+		return l10n.T("打开于访达")
 	case "windows":
-		return "在文件资源管理器中打开"
+		return l10n.T("在文件资源管理器中打开")
 	default:
-		return "在文件管理器中打开"
+		return l10n.T("在文件管理器中打开")
 	}
 }
 

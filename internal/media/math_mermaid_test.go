@@ -1,6 +1,9 @@
 package media
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestMathRendererInlineAndDisplay(t *testing.T) {
 	r := NewMathRenderer()
@@ -44,6 +47,18 @@ func TestMermaidRendererDiagramsAndCache(t *testing.T) {
 	svg2, err := r.RenderSVG(src)
 	if err != nil || svg2 != svg1 {
 		t.Fatalf("expected cached *ui.SVG pointer reuse, err=%v same=%v", err, svg2 == svg1)
+	}
+
+	darkSVG, err := r.RenderSVGForTheme(src, true)
+	if err != nil {
+		t.Fatalf("dark mermaid render failed: %v", err)
+	}
+	if darkSVG == svg1 {
+		t.Fatal("dark mermaid SVG must not share cache entry with light SVG")
+	}
+	darkRaw, err := r.RenderRawSVGForTheme(src, true)
+	if err != nil || !bytes.Contains(darkRaw, []byte(mermaidDarkBg)) || !bytes.Contains(darkRaw, []byte(mermaidDarkPalette.Text)) {
+		t.Fatalf("dark raw SVG missing dark palette colors: err=%v", err)
 	}
 
 	if _, err := r.RenderSVG("notAValidDiagramType\n  foo"); err == nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"mdx/internal/l10n"
 	"mdx/internal/markdownview"
 )
 
@@ -536,12 +537,12 @@ func (l *liveReader) liveTableEditableCellReplacement(row liveGridRow, cell live
 		Start:       cell.start,
 		End:         cell.end,
 		Width:       cell.width,
-		Label:       "编辑表格单元格",
+		Label:       l10n.T("编辑表格单元格"),
 		AccessWidth: cell.width,
 		Editable:    cell.sourceBox,
 		Background:  background,
 		Content: func(el ui.Element, _ editor.Replacement) {
-			el.Role(role).Label("编辑表格单元格").Style(s.Width(s.Fill), s.Height(s.Fill))
+			el.Role(role).Label(l10n.T("编辑表格单元格")).Style(s.Width(s.Fill), s.Height(s.Fill))
 		},
 	}
 }
@@ -555,11 +556,11 @@ func (l *liveReader) liveTableCellReplacement(row liveGridRow, cell liveGridCell
 		Start:       cell.start,
 		End:         cell.end,
 		Width:       cell.width,
-		Label:       "编辑表格单元格",
+		Label:       l10n.T("编辑表格单元格"),
 		AccessWidth: cell.width,
 		Background:  background,
 		Content: func(el ui.Element, _ editor.Replacement) {
-			el.Role(role).Label("编辑表格单元格").Style(
+			el.Role(role).Label(l10n.T("编辑表格单元格")).Style(
 				s.Width(s.Fill),
 				s.Height(s.Fill),
 				s.Padding(row.padY, row.padX),

@@ -245,13 +245,13 @@ func TestReaderElasticEdges(t *testing.T) {
 		t.Fatal("reader still has a progress bar")
 	}
 	frame := tt.Image()
-	if pixel := frame.RGBAAt(frame.Bounds().Dx()/2, int(lightPalette.TopBarMinHeight)-1); pixel != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
+	if pixel := frame.RGBAAt(frame.Bounds().Dx()/2, int(appPalette.TopBarMinHeight)-1); pixel != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
 		t.Fatalf("header bottom pixel = %v, want white", pixel)
 	}
 	top := contentY()
 	tt.Scroll(p, 0, -100)
 	pull := contentY() - top
-	want := 55 / (1 + 55/(700-float64(lightPalette.TopBarMinHeight)))
+	want := 55 / (1 + 55/(700-float64(appPalette.TopBarMinHeight)))
 	if math.Abs(float64(pull)-want) > 1 || scrollY() != 0 {
 		t.Fatalf("top pull = %.2f, want %.2f, scroll offset = %g", pull, want, scrollY())
 	}

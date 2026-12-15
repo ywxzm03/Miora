@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 )
 
 const (
@@ -57,7 +58,7 @@ func rightHeaderView(
 			s.Padding(0, rightPadding(), 0, leftPadding()),
 			s.Align(s.Center),
 			s.NoShrink(true),
-			s.Background(lightPalette.EditorBg),
+			s.Background(appPalette.EditorBg),
 			s.Overflow(s.Clip),
 		)
 	})).Children(func() {
@@ -133,7 +134,7 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 			ui.Row().Style(s.Width(headerControlWidth), s.Gap(headerControlGap), s.Align(s.Center), s.NoShrink(true)).
 				Children(func() {
 					ui.Show(controlsHovered, func() {
-						ui.Box().Label("切换侧边栏").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
+						ui.Box().Label(l10n.T("切换侧边栏")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
 							a.ToggleSidebarOpen()
 						}).Children(func() {
 							ui.Icon(iconSidebarToggle).Style(s.Width(17), s.Height(17))
@@ -148,10 +149,10 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 }
 
 func typewriterToggleButton(a *app.App) {
-	ui.Box().Label("切换打字机模式").Role(ui.RoleButton).Style(s.Dynamic(func() s.Attr {
+	ui.Box().Label(l10n.T("切换打字机模式")).Role(ui.RoleButton).Style(s.Dynamic(func() s.Attr {
 		base := iconButtonStyle()
 		if a.TypewriterMode.Get() && a.ImmersiveMode.Get() {
-			return s.Of(base, s.Background(lightPalette.SelectionBg), s.TextColor(lightPalette.TextPrimary))
+			return s.Of(base, s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary))
 		}
 		return base
 	})).OnClick(a.ToggleTypewriterMode).Children(func() {
@@ -170,7 +171,7 @@ func immersiveToggleButton(a *app.App, exit bool) {
 	if exit {
 		icon = iconImmersiveExit
 	}
-	ui.Box().Label("切换沉浸模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleImmersiveMode).Children(func() {
+	ui.Box().Label(l10n.T("切换沉浸模式")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleImmersiveMode).Children(func() {
 		ui.Icon(icon).Style(s.Width(17), s.Height(17))
 	})
 }
@@ -185,13 +186,13 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 	displayTitle := ui.NewMemo(func() string {
 		return fitTabTitle(c, tab.Title, max(1, tabWidth()-tabChromeWidth))
 	})
-	ui.Row().Role(ui.RoleTab).Label("标签 "+tab.Title).Style(tabSlide, s.Dynamic(func() s.Attr {
+	ui.Row().Role(ui.RoleTab).Label(l10n.F("标签 %s", tab.Title)).Style(tabSlide, s.Dynamic(func() s.Attr {
 		base := s.Of(
 			s.Height(30),
 			s.Padding(0, tabPaddingRight, 0, tabPaddingLeft),
 			s.Gap(tabItemGap),
 			s.Align(s.Center),
-			s.Radius(lightPalette.CardRadius),
+			s.Radius(appPalette.CardRadius),
 			s.NoShrink(true),
 			s.Cursor(s.CursorPointer),
 		)
@@ -209,9 +210,9 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			ui.Icon(iconDoc).Style(s.Width(15), s.Height(15))
 			ui.Show(tab.Dirty, func() {
 				ui.Box().Style(s.Dynamic(func() s.Attr {
-					ring := lightPalette.EditorBg
+					ring := appPalette.EditorBg
 					if isActive.Is(tab.ID) {
-						ring = lightPalette.SelectionBg
+						ring = appPalette.SelectionBg
 					}
 					return s.Of(
 						s.Position(s.Absolute),
@@ -219,8 +220,8 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 						s.Left(-1),
 						s.Width(6),
 						s.Height(6),
-						s.Radius(lightPalette.PillRadius),
-						s.Background(lightPalette.DirtyDot),
+						s.Radius(appPalette.PillRadius),
+						s.Background(appPalette.DirtyDot),
 						s.BorderWidth(1),
 						s.BorderStyle(s.Solid),
 						s.BorderColor(ring),
@@ -258,14 +259,14 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			})
 		})
 
-		ui.Box().Label("关闭 "+tab.Title).Role(ui.RoleButton).Style(
+		ui.Box().Label(l10n.F("关闭 %s", tab.Title)).Role(ui.RoleButton).Style(
 			s.Width(tabCloseWidth),
 			s.Height(18),
 			s.Radius(4),
 			s.Align(s.Center),
 			s.Justify(s.Center),
-			s.TextColor(lightPalette.TextMuted),
-			s.Hover(s.Background(lightPalette.BorderSubtle), s.TextColor(lightPalette.TextPrimary)),
+			s.TextColor(appPalette.TextMuted),
+			s.Hover(s.Background(appPalette.BorderSubtle), s.TextColor(appPalette.TextPrimary)),
 		).OnClick(func() {
 			a.RequestCloseTab(tab.ID)
 		}).Children(func() {

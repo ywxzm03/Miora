@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	"mdx/internal/l10n"
 	"mdx/internal/markdownview"
 
 	mdxmd "mdx/internal/markdown"
@@ -160,7 +161,7 @@ func listItemMarkerView(th *markdown.Theme, ordered bool, num int, marker byte, 
 func listBulletDotView(depth int) {
 	switch depth % 4 {
 	case 0:
-		ui.Box().Label("无序列表圆点").Role(ui.RoleNone).Style(
+		ui.Box().Label(l10n.T("无序列表圆点")).Role(ui.RoleNone).Style(
 			s.Width(listBulletSize),
 			s.Height(listBulletSize),
 			s.Radius(999),
@@ -169,7 +170,7 @@ func listBulletDotView(depth int) {
 			s.NoShrink(true),
 		)
 	case 1:
-		ui.Box().Label("无序列表空心圆点").Role(ui.RoleNone).Style(
+		ui.Box().Label(l10n.T("无序列表空心圆点")).Role(ui.RoleNone).Style(
 			s.Width(listBulletSize),
 			s.Height(listBulletSize),
 			s.Radius(999),
@@ -180,7 +181,7 @@ func listBulletDotView(depth int) {
 			s.NoShrink(true),
 		)
 	case 2:
-		ui.Box().Label("无序列表方块点").Role(ui.RoleNone).Style(
+		ui.Box().Label(l10n.T("无序列表方块点")).Role(ui.RoleNone).Style(
 			s.Width(listBulletSize-1),
 			s.Height(listBulletSize-1),
 			s.Radius(1.5),
@@ -189,7 +190,7 @@ func listBulletDotView(depth int) {
 			s.NoShrink(true),
 		)
 	default:
-		ui.Box().Label("无序列表空心方块点").Role(ui.RoleNone).Style(
+		ui.Box().Label(l10n.T("无序列表空心方块点")).Role(ui.RoleNone).Style(
 			s.Width(listBulletSize-1),
 			s.Height(listBulletSize-1),
 			s.Radius(1.5),

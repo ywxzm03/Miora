@@ -47,15 +47,15 @@ func frontmatterBlockView(format, body string, th *markdown.Theme) {
 					s.Gap(8),
 					s.Align(s.Center),
 					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(lightPalette.HoverBg)),
+					s.Hover(s.Background(appPalette.HoverBg)),
 				).
 				OnClick(func() { open.Update(func(v bool) bool { return !v }) }).
 				Children(func() {
-					disclosureChevron(open, lightPalette.TextMuted)
+					disclosureChevron(open, appPalette.TextMuted)
 					ui.Text(title).Style(
 						s.FontSize(12.5),
 						s.FontWeight(s.Weight(500)),
-						s.TextColor(lightPalette.TextSecondary),
+						s.TextColor(appPalette.TextSecondary),
 					).Unselectable()
 				})
 

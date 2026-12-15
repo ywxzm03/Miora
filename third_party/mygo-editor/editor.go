@@ -289,6 +289,8 @@ type editor struct {
 	coming         []int
 	free           []*rowNode
 	pass           int
+	elemPass       int
+	placing        bool
 	frame          frame
 	overlayPainted uint64
 	bgPainted      uint64

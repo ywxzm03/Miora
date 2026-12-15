@@ -15,8 +15,10 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 	"mdx/internal/markdownview"
+	"mdx/internal/settings"
 )
 
 const (
@@ -48,6 +50,7 @@ type liveReader struct {
 	drag               liveBlockDrag
 	dragSignal         *ui.Signal[uint64]
 	changeCodeLanguage func(int, string) bool
+	getSettings        func() settings.Settings
 	focusEditor        func()
 }
 
@@ -77,6 +80,16 @@ func newLiveReader(tab *app.Tab, vb *viewBridge, openLink func(string), changeLa
 	l.ctx.onMediaLoad = l.st.Refresh
 	l.st.OnDefinition = l.followLink
 	return l
+}
+
+func (l *liveReader) applyTypography(c *ui.Context, gen settings.GeneralConfig) {
+	gen = gen.Normalized()
+	l.ctx.th.Font = gen.FontFamily
+	l.ctx.th.FontSize = float32(gen.FontSize)
+	l.ctx.th.LineHeight = gen.LineHeight
+	l.ready = false
+	l.update(c, l.st.Buffer.Snapshot(), l.st.Selection().Head)
+	l.st.Refresh()
 }
 
 // followLink opens the link whose source a Cmd+click landed on.
@@ -523,7 +536,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 			continue
 		}
 		first, after := snap.LineStart(startLine), snap.LineStart(lastLine+1)
-		view := editor.Block{Line: startLine, Height: 30, Label: "渲染内容", Interactive: len(block.images.Items) > 0}
+		view := editor.Block{Line: startLine, Height: 30, Label: l10n.T("渲染内容"), Interactive: len(block.images.Items) > 0}
 		if startLine <= line && line <= lastLine {
 			blockLine = line
 		}
@@ -612,9 +625,9 @@ func (l *liveReader) renderBlock(b liveBlock) {
 
 func (l *liveReader) renderDraggableCode(block liveBlock, lines liveLines, at int) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Stretch), s.Gap(5)).Children(func() {
-		ui.Box().Role(ui.RoleButton).Label("拖动代码块").KeepFocus().Style(
+		ui.Box().Role(ui.RoleButton).Label(l10n.T("拖动代码块")).KeepFocus().Style(
 			s.Width(l.ctx.th.QuoteBarWidth), s.NoShrink(true), s.Background(l.ctx.th.QuoteBar), s.Radius(l.ctx.th.QuoteBarWidth/2),
-			s.Cursor(s.CursorMove), s.Hover(s.Background(lightPalette.TextMuted)),
+			s.Cursor(s.CursorMove), s.Hover(s.Background(appPalette.TextMuted)),
 		).OnPointer(func(ev ui.PointerEvent) { l.dragHandlePointer(lines, at, ev) })
 		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { l.renderBlock(block) })
 	})
@@ -628,8 +641,8 @@ func (l *liveReader) orderedListReplacement(rep editor.Replacement, line int, la
 		s.LineHeight(1),
 	)
 	width := max(float32(20), ui.ShapeText(label, textStyle, 0).Width+6)
-	color := l.textColor(line, lightPalette.TextPrimary)
-	return l.listReplacement(rep, line, "拖动有序列表项 "+label, width, 20, 6, func(badge ui.Element) {
+	color := l.textColor(line, appPalette.TextPrimary)
+	return l.listReplacement(rep, line, l10n.F("拖动有序列表项 %s", label), width, 20, 6, func(badge ui.Element) {
 		badge.Children(func() {
 			ui.Text(label).Style(textStyle, s.TextColor(color)).Unselectable()
 		})
@@ -637,7 +650,7 @@ func (l *liveReader) orderedListReplacement(rep editor.Replacement, line int, la
 }
 
 func (l *liveReader) unorderedListReplacement(rep editor.Replacement, line int, depth int) editor.Replacement {
-	return l.listReplacement(rep, line, "拖动无序列表项", 20, 20, 10, func(badge ui.Element) {
+	return l.listReplacement(rep, line, l10n.T("拖动无序列表项"), 20, 20, 10, func(badge ui.Element) {
 		badge.Children(func() {
 			listBulletDotView(depth)
 		})
@@ -648,7 +661,7 @@ func (l *liveReader) taskListReplacement(rep editor.Replacement, task parser.Tas
 	rep.Text = ""
 	rep.Width = 24
 	rep.AccessWidth = 20
-	rep.Label = "任务列表项"
+	rep.Label = l10n.T("任务列表项")
 	rep.Interactive = true
 	rep.CaretAfter = true
 	rep.Content = func(el ui.Element, _ editor.Replacement) {
@@ -684,7 +697,7 @@ func (l *liveReader) listReplacement(rep editor.Replacement, line int, label str
 				s.Align(s.Center),
 				s.Justify(s.Center),
 				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(s.Hex("#E4E4E4"))),
+				s.Hover(s.Background(ld("#E4E4E4", "#32343C"))),
 			)
 			if draw != nil {
 				draw(badge)
@@ -882,7 +895,7 @@ func (l *liveReader) drawDragLine(p *ui.Painter, bounds ui.Rect) {
 	p.Clip(bounds, 0, func() {
 		p.Fill(
 			ui.Rect{X: bounds.X + 12, Y: y - 1.5, W: bounds.W - 24, H: 3},
-			s.Hex("#8CC8FF"),
+			ld("#8CC8FF", "#60A5FA"),
 			1.5,
 		)
 	})
@@ -1394,32 +1407,28 @@ func (l *liveReader) moveThroughBlock(ev editor.InputEvent) bool {
 	return false
 }
 
-// formatShortcut toggles the four inline Markdown formats.
+// formatShortcut dispatches configurable Markdown syntax shortcuts.
 func (l *liveReader) formatShortcut(ev editor.InputEvent) bool {
 	if ev.Kind != editor.InputKeyDown || l.st.ReadOnly || len(l.st.Selections()) != 1 {
 		return false
 	}
-	if ev.Mods != ui.Cmd && !(ev.Mods == ui.Ctrl && (ev.Key == ui.KeyI || ev.Key == ui.KeyE)) {
-		return false
+	st := settings.Default()
+	if l.getSettings != nil {
+		st = l.getSettings()
 	}
-	spec := liveFormatSpec{}
-	switch ev.Key {
-	case ui.KeyB:
-		spec = liveFormatSpec{liveFormatBold, "**", "**"}
-	case ui.KeyI:
-		spec = liveFormatSpec{liveFormatItalic, "*", "*"}
-	case ui.KeyU:
-		spec = liveFormatSpec{liveFormatStrike, "~~", "~~"}
-	case ui.KeyE:
-		spec = liveFormatSpec{liveFormatCode, "`", "`"}
-	default:
-		return false
+	if id, ok := matchShortcutAction(st, ev.Mods, ev.Key); ok && !isViewAction(id) {
+		return l.executeMarkdownAction(id)
 	}
-	sel := l.st.Selection()
-	if l.inCode(sel.Anchor) || l.inCode(sel.Head) {
-		return false
+	// Preserve Ctrl+I / Ctrl+E shortcuts on macOS when default bindings are active.
+	if ev.Mods == ui.Ctrl {
+		if ev.Key == ui.KeyI && !st.IsShortcutModified(settings.ActionItalic) {
+			return l.executeMarkdownAction(settings.ActionItalic)
+		}
+		if ev.Key == ui.KeyE && !st.IsShortcutModified(settings.ActionInlineCode) {
+			return l.executeMarkdownAction(settings.ActionInlineCode)
+		}
 	}
-	return l.toggleFormat(spec)
+	return false
 }
 
 // collapseOutOfInlineFormat puts an arrow key that collapses a selected
@@ -1684,15 +1693,15 @@ const (
 )
 
 var (
-	selectionToolbarBackground        = s.Hex("#F3F2EF")
-	selectionToolbarBorder            = s.Hex("#E7E6E3")
-	selectionToolbarHoverBackground   = s.Hex("#E6E5E2")
-	selectionToolbarPressedBackground = s.Hex("#DFDEDB")
-	selectionToolbarIcon              = s.Hex("#6E6D68")
-	selectionToolbarActiveBackground  = s.Hex("#45433D")
-	selectionToolbarActiveHover       = s.Hex("#535248")
-	selectionToolbarActivePressed     = s.Hex("#4F4E48")
-	selectionToolbarActiveIcon        = s.Hex("#F3F2EF")
+	selectionToolbarBackground        = ld("#F3F2EF", "#28292F")
+	selectionToolbarBorder            = ld("#E7E6E3", "#3A3C45")
+	selectionToolbarHoverBackground   = ld("#E6E5E2", "#353740")
+	selectionToolbarPressedBackground = ld("#DFDEDB", "#3F424D")
+	selectionToolbarIcon              = ld("#6E6D68", "#B8BCC6")
+	selectionToolbarActiveBackground  = ld("#45433D", "#E8EAF0")
+	selectionToolbarActiveHover       = ld("#535248", "#FFFFFF")
+	selectionToolbarActivePressed     = ld("#4F4E48", "#D4D7E0")
+	selectionToolbarActiveIcon        = ld("#F3F2EF", "#1B1C1F")
 )
 
 // formatActive reports whether the selection is wholly inside one span
@@ -1858,7 +1867,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 				}
 				hovered := ui.NewSignal(false)
 				pressed := ui.NewSignal(false)
-				ui.ButtonBase().Label(tool.title).KeepFocus().Style(
+				ui.ButtonBase().Label(l10n.T(tool.title)).KeepFocus().Style(
 					s.Width(selectionToolbarButtonSize), s.Height(selectionToolbarButtonSize),
 					s.Padding(0), s.Gap(0), s.Radius(8),
 					s.Background(func() s.Color {

@@ -1,0 +1,328 @@
+package ui
+
+import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"mdx/internal/app"
+	"mdx/internal/l10n"
+	"mdx/internal/settings"
+)
+
+const (
+	settingsNavRowHeight  = 38
+	settingsNavPillHeight = 34
+	settingsNavGap        = 4
+)
+
+var (
+	settingsNavPillMotion = ui.Animate(&ui.Transition{
+		Position:  true,
+		Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.18}},
+	})
+	settingsSectionMotion = s.Of(
+		ui.Animate(&ui.Transition{
+			Pose:      true,
+			Opacity:   true,
+			Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.1}},
+		}),
+		s.Enter(s.Translate(0, 6), s.Opacity(0)),
+	)
+)
+
+type settingsNavItem struct {
+	section settings.Section
+	label   string
+	icon    *ui.SVG
+}
+
+var settingsNavItems = []settingsNavItem{
+	{section: settings.SectionGeneral, label: "通用", icon: iconSliders},
+	{section: settings.SectionShortcuts, label: "快捷键", icon: iconKeyboard},
+	{section: settings.SectionAbout, label: "关于", icon: iconInfo},
+}
+
+func settingsNavMeta(sec settings.Section) settingsNavItem {
+	for _, it := range settingsNavItems {
+		if it.section == sec {
+			return it
+		}
+	}
+	return settingsNavItems[0]
+}
+
+func settingsNavIndex(sec settings.Section) int {
+	for i, it := range settingsNavItems {
+		if it.section == sec {
+			return i
+		}
+	}
+	return 0
+}
+
+// NewSettingsView returns the root native UI view for the standalone Settings window.
+func NewSettingsView(a *app.App) func() {
+	return func() {
+		c := ui.Current()
+		a.EnsurePost(c.Post)
+		bindWindowTheme(c, a)
+
+		ui.OnCleanup(func() {
+			a.SetRecordingShortcut(false)
+		})
+
+		ui.Shortcut(ui.Cmd, ui.KeyW, a.CloseSettings)
+
+		ui.ToastViewport(func(v ui.Element) {
+			v.Style(s.AlignSelf(s.Center), s.Margin(s.AutoMargin, 16, 22, 16))
+		})
+		ui.Watch(a.StatusSeq.Get, func(seq, prev uint64) {
+			if seq == 0 || seq == prev {
+				return
+			}
+			msg := a.StatusMessage.Peek()
+			if msg == "" {
+				return
+			}
+			c.AddToast(ui.Toast{
+				ID:      "mdx-settings-status",
+				Title:   msg,
+				Timeout: 2200 * time.Millisecond,
+			})
+		})
+
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(appPalette.EditorBg)).Children(func() {
+			ui.DynamicOn(a.Lang.Get, func(_ l10n.Lang) {
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Height(s.Fill),
+					s.Background(appPalette.EditorBg),
+				).Children(func() {
+					settingsSidebarView(a)
+					settingsContentPaneView(a)
+				})
+			})
+		})
+	}
+}
+
+func settingsSidebarView(a *app.App) {
+	bar := ui.Current().TitleBar()
+	ui.Column().Style(
+		s.Width(196),
+		s.Height(s.Fill),
+		s.NoShrink(true),
+		s.Background(appPalette.SidebarBg),
+		s.BorderWidth(0, 1, 0, 0),
+		s.BorderStyle(s.Solid),
+		s.BorderColor(appPalette.BorderSubtle),
+	).Children(func() {
+		// macOS 隐藏标题栏时为红绿灯预留占位；设置窗口固定居中，不开启拖拽
+		ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
+			ui.Box().Style(s.Dynamic(func() s.Attr {
+				b := bar.Get()
+				h := max(b.Bottom+6, 36)
+				return s.Of(s.Width(s.Fill), s.Height(h), s.NoShrink(true))
+			}))
+		})
+
+		ui.Row().Style(s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			if b.Left > 0 {
+				return s.Of(
+					s.Width(s.Fill),
+					s.Padding(6, 24, 10, 24),
+					s.Align(s.Center),
+					s.NoShrink(true),
+				)
+			}
+			return s.Of(
+				s.Width(s.Fill),
+				s.Height(max(float32(52), topBarHeight(b))),
+				s.Padding(0, 24),
+				s.Align(s.Center),
+				s.NoShrink(true),
+			)
+		})).Children(func() {
+			ui.Text(l10n.T("设置")).Style(
+				s.FontSize(15.5),
+				s.FontWeight(s.Weight(600)),
+				s.TextColor(appPalette.TextPrimary),
+				s.NoWrap(true),
+			)
+		})
+
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Grow(1),
+			s.Padding(4, 12, 16, 12),
+		).Children(func() {
+			ui.Box().Style(s.Width(s.Fill)).Children(func() {
+				// 弹性滑动的当前项胶囊背景
+				ui.Box().PassThrough(true).Style(
+					s.Position(s.Absolute),
+					s.Left(0),
+					s.Right(0),
+					s.Top(func() float32 {
+						idx := settingsNavIndex(a.SettingsSection.Get())
+						return float32(idx*(settingsNavRowHeight+settingsNavGap) + (settingsNavRowHeight-settingsNavPillHeight)/2)
+					}),
+					s.Height(settingsNavPillHeight),
+					s.Radius(10),
+					s.Background(appPalette.SelectionBg),
+					settingsNavPillMotion,
+				)
+
+				ui.Column().Role(ui.RoleTabList).Style(s.Width(s.Fill), s.Gap(settingsNavGap)).Children(func() {
+					for _, item := range settingsNavItems {
+						it := item
+						label := l10n.T(it.label)
+						active := func() bool { return a.SettingsSection.Get() == it.section }
+						ui.Row().Role(ui.RoleTab).Label(label).AccessSelected(active).Style(
+							s.Width(s.Fill),
+							s.Height(settingsNavRowHeight),
+							s.Padding(0, 12),
+							s.Gap(10),
+							s.Align(s.Center),
+							s.Radius(10),
+							s.Cursor(s.CursorPointer),
+							s.Dynamic(func() s.Attr {
+								if active() {
+									return s.TextColor(appPalette.TextPrimary)
+								}
+								return s.Of(s.TextColor(appPalette.TextSecondary), selectionHoverBackground)
+							}),
+						).OnClick(func() {
+							a.SelectSettingsSection(it.section)
+						}).Children(func() {
+							ui.Icon(it.icon).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+							ui.Text(label).Style(s.Dynamic(func() s.Attr {
+								w := s.Weight(450)
+								if active() {
+									w = s.Weight(600)
+								}
+								return s.Of(s.FontSize(13.5), s.FontWeight(w), s.NoWrap(true))
+							}))
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
+func settingsContentPaneView(a *app.App) {
+	bar := ui.Current().TitleBar()
+	ui.Column().Style(
+		s.Grow(1),
+		s.MinWidth(0),
+		s.Height(s.Fill),
+		s.Background(appPalette.EditorBg),
+	).Children(func() {
+		// 顶部标题栏（右侧避让 Windows/Linux 系统窗口按钮，固定窗口不可拖拽）
+		ui.Row().Style(s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			rightPad := max(b.Right+12, 20)
+			return s.Of(
+				s.Width(s.Fill),
+				s.Height(max(float32(52), topBarHeight(b))),
+				s.Padding(0, rightPad, 0, 26),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderStyle(s.Solid),
+				s.BorderColor(appPalette.BorderSubtle),
+				s.NoShrink(true),
+			)
+		})).Children(func() {
+			ui.Text(func() string {
+				return l10n.T(settingsNavMeta(a.SettingsSection.Get()).label)
+			}).Style(
+				s.FontSize(15.5),
+				s.FontWeight(s.Weight(600)),
+				s.TextColor(appPalette.TextPrimary),
+				s.NoWrap(true),
+			)
+
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+				ui.Show(func() bool {
+					return a.SettingsSection.Get() == settings.SectionShortcuts && a.Settings.Get().HasModifiedShortcuts()
+				}, func() {
+					settingsSecondaryButton(l10n.T("恢复全部默认"), iconReset, a.ResetAllShortcuts)
+				})
+			})
+		})
+
+		// 内容主体
+		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+			ui.DynamicOn(a.SettingsSection.Get, func(sec settings.Section) {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), settingsSectionMotion).Children(func() {
+					switch sec {
+					case settings.SectionGeneral:
+						settingsGeneralView(a)
+					case settings.SectionShortcuts:
+						settingsShortcutsView(a)
+					case settings.SectionAbout:
+						settingsPlaceholderView(iconInfo)
+					}
+				})
+			})
+		})
+	})
+}
+
+func settingsPlaceholderView(icon *ui.SVG) {
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Padding(32),
+		s.Gap(10),
+	).Children(func() {
+		ui.Box().Style(
+			s.Width(48),
+			s.Height(48),
+			s.Radius(14),
+			s.Background(appPalette.SidebarBg),
+			s.BorderWidth(1),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(appPalette.BorderSubtle),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		).Children(func() {
+			ui.Icon(icon).Style(s.Width(20), s.Height(20), s.TextColor(appPalette.TextMuted))
+		})
+		ui.Text(l10n.T("未实现")).Style(
+			s.FontSize(14),
+			s.FontWeight(s.Weight(500)),
+			s.TextColor(appPalette.TextMuted),
+		)
+	})
+}
+
+func settingsSecondaryButton(label string, icon *ui.SVG, onClick func()) {
+	ui.Row().Label(label).Role(ui.RoleButton).Style(
+		s.Height(30),
+		s.Padding(0, 12),
+		s.Gap(6),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Radius(8),
+		s.Background(appPalette.ControlBg),
+		s.BorderWidth(1),
+		s.BorderStyle(s.Solid),
+		s.BorderColor(appPalette.ButtonBorder),
+		s.TextColor(appPalette.TextSecondary),
+		s.Cursor(s.CursorPointer),
+		s.NoShrink(true),
+		s.Hover(s.Background(appPalette.HoverBg), s.BorderColor(appPalette.ButtonBorderHover), s.TextColor(appPalette.TextPrimary)),
+	).OnClick(onClick).Children(func() {
+		if icon != nil {
+			ui.Icon(icon).Style(s.Width(13), s.Height(13))
+		}
+		ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.NoWrap(true))
+	})
+}

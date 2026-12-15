@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 )
 
@@ -119,7 +120,7 @@ func (l *liveReader) liveCodeHeader(code liveCode, block editor.Block) {
 		}
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Height(liveCodeHeaderHeight), s.Gap(liveCodeRailGap)).Children(func() {
-		ui.Box().Role(ui.RoleButton).Label("拖动代码块").KeepFocus().Style(
+		ui.Box().Role(ui.RoleButton).Label(l10n.T("拖动代码块")).KeepFocus().Style(
 			s.Width(l.ctx.th.QuoteBarWidth), s.NoShrink(true), s.Background(l.ctx.th.QuoteBar),
 			s.Radius(l.ctx.th.QuoteBarWidth/2), s.Cursor(s.CursorMove),
 		).OnPointer(func(ev ui.PointerEvent) {

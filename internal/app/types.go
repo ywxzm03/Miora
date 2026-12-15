@@ -7,8 +7,10 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
+	"mdx/internal/export"
 	"mdx/internal/fileio"
 	"mdx/internal/markdown"
+	"mdx/internal/settings"
 )
 
 // SidebarMode 表示左侧栏当前展示的面板类型。
@@ -55,6 +57,19 @@ type UnifiedOpenDialog interface {
 	OpenAny(ctx context.Context) ([]string, error)
 }
 
+// SaveDialogOptions 描述原生保存对话框配置。
+type SaveDialogOptions struct {
+	Title       string
+	DefaultPath string
+	FilterName  string
+	Extension   string
+}
+
+// SaveFileDialog 可选能力接口：用于导出文档时选择输出文件位置。
+type SaveFileDialog interface {
+	SaveFile(ctx context.Context, opts SaveDialogOptions) (string, error)
+}
+
 // WatchHandle 表示一个可释放的单目录监听句柄。
 type WatchHandle interface {
 	Close() error
@@ -76,12 +91,19 @@ type PostFunc func(fn func())
 
 // Config configures a new App instance.
 type Config struct {
-	Dialogs                DialogService
-	Watcher                WatchService
-	Recent                 RecentStore
-	Post                   PostFunc
-	OutlineDebounce        time.Duration
-	SetWindowButtonsHidden func(bool)
+	Dialogs                 DialogService
+	Watcher                 WatchService
+	Recent                  RecentStore
+	Settings                settings.Store
+	Exporter                export.Service
+	Post                    PostFunc
+	OutlineDebounce         time.Duration
+	AutoSaveDebounce        time.Duration
+	SetWindowButtonsHidden  func(bool)
+	OnShortcutsChanged      func(st settings.Settings, paused bool)
+	OnSettingsWindowChanged func(open bool)
+	OnLanguageChanged       func(lang string)
+	OnThemeChanged          func(theme string)
 }
 
 // Tab 表示一个已打开的 Markdown 文档标签，Editor.Buffer 为正文唯一事实源。
@@ -95,14 +117,16 @@ type Tab struct {
 	Outline       *ui.Signal[markdown.OutlineIndex]
 	ActiveHeading *ui.Signal[int]
 
-	readOnly     bool
-	saved        savedDocument
-	lastTextVer  uint64
-	saving       bool
-	pendingSave  bool
-	outlineGen   uint64
-	outlineTimer *time.Timer
-	afterSave    []func(ok bool)
+	readOnly      bool
+	saved         savedDocument
+	lastTextVer   uint64
+	saving        bool
+	pendingSave   bool
+	outlineGen    uint64
+	outlineTimer  *time.Timer
+	autoSaveGen   uint64
+	autoSaveTimer *time.Timer
+	afterSave     []func(ok bool)
 }
 
 type savedDocument struct {

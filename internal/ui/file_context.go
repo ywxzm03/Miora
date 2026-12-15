@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 	"mdx/internal/platform"
 	"mdx/internal/workspace"
 )
@@ -53,37 +54,37 @@ func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d 
 		relative := relativeWorkspacePath(root, row.Path)
 
 		fileCreateMenuItems(m, a, fileCreateBaseDir(row))
-		m.Item("重命名").OnClick(func() { a.StartRename(row.Path) })
+		m.Item(l10n.T("重命名")).OnClick(func() { a.StartRename(row.Path) })
 		m.Separator()
-		m.Item("复制路径").OnClick(func() { c.WriteClipboard(row.Path) })
-		m.Item("复制相对路径").Disabled(relative == "").OnClick(func() { c.WriteClipboard(relative) })
+		m.Item(l10n.T("复制路径")).OnClick(func() { c.WriteClipboard(row.Path) })
+		m.Item(l10n.T("复制相对路径")).Disabled(relative == "").OnClick(func() { c.WriteClipboard(relative) })
 		m.Separator()
 
 		if row.IsDir {
 			m.Item(platform.FileManagerActionLabel()).Disabled(root == "").OnClick(func() {
 				if err := openInFileManager(root, true); err != nil {
-					a.NotifyStatus("打开位置失败：" + err.Error())
+					a.NotifyStatus(l10n.F("打开位置失败：%s", err.Error()))
 				}
 			})
 		} else {
 			m.Item(platform.FileManagerActionLabel()).OnClick(func() {
 				if err := openInFileManager(row.Path, false); err != nil {
-					a.NotifyStatus("打开位置失败：" + err.Error())
+					a.NotifyStatus(l10n.F("打开位置失败：%s", err.Error()))
 				}
 			})
 		}
 
 		m.Separator()
-		m.Item("删除").Danger().OnClick(func() { d.deleting.Set(target) })
+		m.Item(l10n.T("删除")).Danger().OnClick(func() { d.deleting.Set(target) })
 	}
 }
 
 func fileCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
 	disabled := a.WorkspaceRoot.Peek() == "" || baseDir == ""
-	m.Item(createFile).Disabled(disabled).OnClick(func() {
+	m.Item(l10n.T(createFile)).Disabled(disabled).OnClick(func() {
 		a.CreateUntitledItemIn(baseDir, false)
 	})
-	m.Item(createFolder).Disabled(disabled).OnClick(func() {
+	m.Item(l10n.T(createFolder)).Disabled(disabled).OnClick(func() {
 		a.CreateUntitledItemIn(baseDir, true)
 	})
 }
@@ -133,20 +134,20 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 			}
 			return false
 		})
-	in.Label("重命名").Style(
+	in.Label(l10n.T("重命名")).Style(
 		s.Grow(1),
 		s.MinWidth(0),
 		s.Height(24),
 		s.Padding(2, 6),
 		s.Radius(5),
 		s.Overflow(s.Clip),
-		s.Background(s.Hex("#FFFFFF")),
+		s.Background(appPalette.SurfaceElevated),
 		s.BorderWidth(1.5),
 		s.BorderColor(popoverMenuAccentBlue),
 		s.FontSize(14),
 		s.FontWeight(s.Weight(400)),
-		s.TextColor(lightPalette.TextPrimary),
-		s.CaretColor(lightPalette.TextPrimary),
+		s.TextColor(appPalette.TextPrimary),
+		s.CaretColor(appPalette.TextPrimary),
 	).OnPressOutside(commit)
 	in.Focus()
 	in.SetTextSelection(0, renameSelectionEnd(row.Name, row.IsDir))
@@ -180,11 +181,11 @@ func workspaceDeleteDialog(a *app.App, deleting *ui.Signal[fileActionTarget], ta
 	closed := false
 	ui.OnCleanup(func() { closed = true })
 
-	title := "删除文件"
-	message := "确定要删除「" + target.Name + "」吗？此操作无法撤销。"
+	title := l10n.T("删除文件")
+	message := l10n.F("确定要删除「%s」吗？此操作无法撤销。", target.Name)
 	if target.IsDir {
-		title = "删除文件夹"
-		message = "确定要删除文件夹「" + target.Name + "」及其全部内容吗？此操作无法撤销。"
+		title = l10n.T("删除文件夹")
+		message = l10n.F("确定要删除文件夹「%s」及其全部内容吗？此操作无法撤销。", target.Name)
 	}
 
 	confirm := func() {
@@ -199,7 +200,7 @@ func workspaceDeleteDialog(a *app.App, deleting *ui.Signal[fileActionTarget], ta
 			}
 			busy.Set(false)
 			if err != nil {
-				failure.Set("删除失败：" + err.Error())
+				failure.Set(l10n.F("删除失败：%s", err.Error()))
 				return
 			}
 			deleting.Set(fileActionTarget{})
@@ -208,13 +209,13 @@ func workspaceDeleteDialog(a *app.App, deleting *ui.Signal[fileActionTarget], ta
 
 	panel.Label(title).Style(s.Width(360), s.Padding(18), s.Gap(12)).Children(func() {
 		ui.Text(title).Style(s.FontSize(16), s.FontWeight(s.Semibold))
-		ui.Text(message).Style(s.FontSize(13.5), s.TextColor(lightPalette.TextSecondary), s.LineHeight(1.5))
+		ui.Text(message).Style(s.FontSize(13.5), s.TextColor(appPalette.TextSecondary), s.LineHeight(1.5))
 		ui.Show(func() bool { return failure.Get() != "" }, func() {
-			ui.Text(failure).Style(s.TextColor(s.Hex("#B91C1C")), s.FontSize(12))
+			ui.Text(failure).Style(s.TextColor(appPalette.DangerText), s.FontSize(12))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("取消").Disabled(busy).OnClick(func() { deleting.Set(fileActionTarget{}) })
-			ui.Button("确认删除").Disabled(busy).Style(
+			ui.Button(l10n.T("取消")).Disabled(busy).OnClick(func() { deleting.Set(fileActionTarget{}) })
+			ui.Button(l10n.T("确认删除")).Disabled(busy).Style(
 				s.Background(s.Hex("#DC2626")),
 				s.TextColor(s.RGB(255, 255, 255)),
 				s.Hover(s.Background(s.Hex("#B91C1C"))),

@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 	"mdx/internal/media"
 )
@@ -143,7 +144,7 @@ func renderLoadedImage(item mdxmd.ImageItem, src ui.ImageSource, onLink func(str
 	imgStyle := imageDisplayStyle(item, src)
 	label := item.Alt
 	if label == "" {
-		label = "图片"
+		label = l10n.T("图片")
 	}
 
 	emit := func() {
@@ -187,9 +188,9 @@ func renderLoadedImage(item mdxmd.ImageItem, src ui.ImageSource, onLink func(str
 }
 
 func renderLoadingImage(item mdxmd.ImageItem) {
-	caption := "加载图片中…"
+	caption := l10n.T("加载图片中…")
 	if alt := strings.TrimSpace(item.Alt); alt != "" && len([]rune(alt)) <= 24 {
-		caption = "加载图片中 · " + alt
+		caption = l10n.F("加载图片中 · %s", alt)
 	}
 	ui.Row().
 		Role(ui.RoleImage).
@@ -199,21 +200,21 @@ func renderLoadingImage(item mdxmd.ImageItem) {
 			s.Gap(8),
 			s.Padding(9, 14),
 			s.Radius(8),
-			s.Background(lightPalette.SidebarBg),
+			s.Background(appPalette.SidebarBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(lightPalette.BorderSubtle),
+			s.BorderColor(appPalette.BorderSubtle),
 		).
 		Children(func() {
-			ui.Icon(iconImage).Style(s.Width(15), s.Height(15), s.TextColor(lightPalette.TextMuted))
-			ui.Text(caption).Style(s.FontSize(12.5), s.TextColor(lightPalette.TextMuted)).Unselectable()
+			ui.Icon(iconImage).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted))
+			ui.Text(caption).Style(s.FontSize(12.5), s.TextColor(appPalette.TextMuted)).Unselectable()
 		})
 }
 
 func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
-	title := "图片加载失败"
+	title := l10n.T("图片加载失败")
 	if alt := strings.TrimSpace(item.Alt); alt != "" {
-		title = "图片加载失败 · " + alt
+		title = l10n.F("图片加载失败 · %s", alt)
 	}
 	ui.Row().
 		Role(ui.RoleImage).
@@ -224,24 +225,24 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 			s.Padding(9, 14),
 			s.Radius(8),
 			s.MaxWidth(s.Percent(100)),
-			s.Background(s.Hex("#FAFAFC")),
+			s.Background(appPalette.CardBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Dashed),
-			s.BorderColor(lightPalette.ButtonBorder),
+			s.BorderColor(appPalette.ButtonBorder),
 		).
 		Children(func() {
-			ui.Icon(iconImageBroken).Style(s.Width(16), s.Height(16), s.TextColor(lightPalette.TextMuted), s.NoShrink(true))
+			ui.Icon(iconImageBroken).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
 			ui.Column().Style(s.Gap(2), s.MinWidth(0)).Children(func() {
 				ui.Text(title).Style(
 					s.FontSize(12.5),
-					s.TextColor(lightPalette.TextSecondary),
+					s.TextColor(appPalette.TextSecondary),
 					s.SingleLine(true),
 					s.Ellipsis("..."),
 				).Unselectable()
 				if src := strings.TrimSpace(item.Src); src != "" && !strings.HasPrefix(strings.ToLower(src), "data:") {
 					ui.Text(src).Style(
 						s.FontSize(11.5),
-						s.TextColor(lightPalette.TextMuted),
+						s.TextColor(appPalette.TextMuted),
 						s.SingleLine(true),
 						s.Ellipsis("..."),
 					).Unselectable()
@@ -250,21 +251,21 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 			if canRetry {
 				ui.Box().
 					Role(ui.RoleButton).
-					Label("重试加载图片").
+					Label(l10n.T("重试加载图片")).
 					Style(
 						s.Padding(3, 9),
 						s.Radius(6),
 						s.NoShrink(true),
-						s.Background(lightPalette.EditorBg),
+						s.Background(appPalette.ControlBg),
 						s.BorderWidth(1),
 						s.BorderStyle(s.Solid),
-						s.BorderColor(lightPalette.ButtonBorder),
+						s.BorderColor(appPalette.ButtonBorder),
 						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(lightPalette.HoverBg)),
+						s.Hover(s.Background(appPalette.HoverBg)),
 					).
 					OnClick(onRetry).
 					Children(func() {
-						ui.Text("重试").Style(s.FontSize(12), s.TextColor(lightPalette.TextPrimary)).Unselectable()
+						ui.Text(l10n.T("重试")).Style(s.FontSize(12), s.TextColor(appPalette.TextPrimary)).Unselectable()
 					})
 			}
 		})
