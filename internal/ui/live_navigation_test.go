@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
@@ -229,6 +231,139 @@ func TestLiveReaderTableCaretClampsToCells(t *testing.T) {
 	tt.Type("x")
 	if got, want := st.Buffer.String(), "| 1 | 1x |\n| --- | --- |\n|  |  |\n"; got != want {
 		t.Errorf("typing at the row end = %q, want %q", got, want)
+	}
+}
+
+func TestLiveReaderEmptyTableCellCaretStaysInsideCell(t *testing.T) {
+	const source = "|  |  |\n| --- | --- |\n|  |  |\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	body := strings.LastIndex(source, "|  |  |")
+	tt.Frame()
+
+	field, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatal("editor is missing")
+	}
+	cells := liveTableCells(tt)
+	if len(cells) != 4 {
+		t.Fatalf("table has %d accessible cells, want 4", len(cells))
+	}
+	th := markdownTheme()
+	padX := float32(math.Round(float64(th.FontSize * th.LineHeight * liveTableCellPadX)))
+	for _, tc := range []struct {
+		name string
+		cell int
+		at   int
+	}{
+		{"header", 0, 2},
+		{"body", 2, body + 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st.Select(tc.at, tc.at)
+			tt.Frame()
+			rect, ok := st.Rect(st.Cursor())
+			if !ok {
+				t.Fatal("empty cell caret has no layout")
+			}
+			wantX := cells[tc.cell].Bounds.X + padX
+			if gotX := field.Bounds.X + rect.X; abs(gotX-wantX) > 1 {
+				t.Errorf("empty cell caret x = %g, want %g inside the cell", gotX, wantX)
+			}
+		})
+	}
+	saveScreenshot(t, tt, "empty-table-caret")
+
+	cell := cells[2].Bounds
+	tt.ClickAt(ui.Point{X: cell.X + cell.W/2, Y: cell.Y + cell.H/2})
+	tt.Frame()
+	if got := st.Cursor(); got != body+2 {
+		t.Fatalf("click in empty cell placed the caret at %d, want %d", got, body+2)
+	}
+	tt.Type("x")
+	if got, want := st.Buffer.String(), "|  |  |\n| --- | --- |\n| x |  |\n"; got != want {
+		t.Errorf("typing in empty cell = %q, want %q", got, want)
+	}
+}
+
+func TestLiveReaderDoubleDeleteEmptyFirstCellRemovesTable(t *testing.T) {
+	const before = "前文\n\n"
+	const table = "|  |  |\n| --- | --- |\n|  | 内容 |\n"
+	const after = "\n后文"
+	const source = before + table + after
+	const want = before + "后文"
+	header := strings.Index(source, "|  |  |")
+	body := strings.Index(source, "|  | 内容 |")
+
+	for _, key := range []struct {
+		name string
+		code ui.Key
+	}{
+		{"forward delete", ui.KeyDelete},
+		{"backspace (Mac Delete)", ui.KeyBackspace},
+	} {
+		t.Run(key.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			cells := liveTableCells(tt)
+			if len(cells) != 4 {
+				t.Fatalf("table has %d accessible cells, want 4", len(cells))
+			}
+			tt.ClickAt(cells[0].Bounds.Center())
+			if got := st.Cursor(); got != header+2 {
+				t.Fatalf("click in first cell placed caret at %d, want %d", got, header+2)
+			}
+			tt.Key(0, key.code)
+			if got := st.Buffer.String(); got != source {
+				t.Fatalf("first press changed document: %q", got)
+			}
+			tt.ClickAt(cells[0].Bounds.Center())
+			tt.Key(0, key.code)
+			if got := st.Buffer.String(); got != source {
+				t.Fatalf("press after a click changed document: %q", got)
+			}
+			tt.Key(0, key.code)
+			if got := st.Buffer.String(); got != want {
+				t.Fatalf("quick second press = %q, want %q", got, want)
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if got := st.Buffer.String(); got != source {
+				t.Fatalf("undo restored %q, want %q", got, source)
+			}
+		})
+	}
+
+	t.Run("slow second delete", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		st.Select(header+2, header+2)
+		tt.Frame()
+		tt.Key(0, ui.KeyDelete)
+		tt.Advance(liveTableDoubleDeleteWindow + 50*time.Millisecond)
+		tt.Key(0, ui.KeyDelete)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("slow second Delete removed table: %q", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		at   int
+	}{
+		{"second header cell", header + 5},
+		{"first body cell", body + 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			st.Select(tc.at, tc.at)
+			tt.Frame()
+			tt.Key(0, ui.KeyDelete)
+			tt.Key(0, ui.KeyDelete)
+			if got := st.Buffer.String(); got != source {
+				t.Fatalf("double Delete in %s removed table: %q", tc.name, got)
+			}
+		})
 	}
 }
 

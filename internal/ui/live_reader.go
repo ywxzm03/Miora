@@ -40,6 +40,7 @@ type liveReader struct {
 	tableGoal          liveTableGoal
 	tableMotion        *liveTableMotion
 	imageMotion        *liveImageMotion
+	tableDelete        liveTableDeletePress
 	blockLine          int
 	replacements       []editor.Replacement
 	blocks             []editor.Block
@@ -388,6 +389,7 @@ func (l *liveReader) detach() {
 	l.codes = nil
 	l.tableWidth = 0
 	l.tableGoal = liveTableGoal{}
+	l.tableDelete = liveTableDeletePress{}
 	l.drag = liveBlockDrag{}
 	l.dragSignal = nil
 	l.ctx.refDefs = ""
@@ -934,6 +936,10 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		l.finishTableMotion()
 	}
 	l.deferVersion = 0
+	previousDelete := l.tableDelete
+	if ev.Kind != editor.InputPointerMove && ev.Kind != editor.InputScroll {
+		l.tableDelete = liveTableDeletePress{}
+	}
 	if ev.Kind == editor.InputPointerDown {
 		l.tableGoal = liveTableGoal{}
 	}
@@ -956,7 +962,7 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		return true
 	}
 	if l.keepCaretInEmptyQuote(ev) || l.quotePointer(ev) || l.codePointer(ev) ||
-		l.navigateInactiveTableCell(ev) || l.tableInput(ev) {
+		l.navigateInactiveTableCell(ev) || l.tableInput(ev, previousDelete) {
 		return true
 	}
 	if l.codeInput(ev) {

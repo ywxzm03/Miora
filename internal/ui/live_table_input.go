@@ -3,10 +3,20 @@ package ui
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 )
+
+const liveTableDoubleDeleteWindow = 400 * time.Millisecond
+
+type liveTableDeletePress struct {
+	key     ui.Key
+	head    int
+	version uint64
+	at      time.Time
+}
 
 type liveTableGoal struct {
 	head    int
@@ -47,7 +57,7 @@ func (l *liveReader) tableCompositionRange(start, end int) (int, int) {
 }
 
 // tableInput handles cell navigation and edits whose source could include a table separator.
-func (l *liveReader) tableInput(ev editor.InputEvent) bool {
+func (l *liveReader) tableInput(ev editor.InputEvent, previousDelete liveTableDeletePress) bool {
 	if len(l.grid) == 0 || ev.Kind != editor.InputKeyDown && ev.Kind != editor.InputCommand && ev.Kind != editor.InputText {
 		return false
 	}
@@ -113,7 +123,20 @@ func (l *liveReader) tableInput(ev editor.InputEvent) bool {
 			return l.deleteTableSelection(sel)
 		}
 		if row >= 0 {
-			cell := l.grid[row].cells[l.grid[row].columnAt(sel.Head)]
+			gridRow := l.grid[row]
+			column := gridRow.columnAt(sel.Head)
+			cell := gridRow.cells[column]
+			if (cmd == editor.Backspace || cmd == editor.Delete) && ev.Kind == editor.InputKeyDown &&
+				(ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete) && ev.Mods == 0 && !ev.Repeat &&
+				gridRow.header && column == 0 && cell.empty && sel.Head == cell.start && snap.Version() == l.version {
+				if previousDelete.key == ev.Key && previousDelete.head == sel.Head &&
+					previousDelete.version == snap.Version() && ev.Time.Sub(previousDelete.at) <= liveTableDoubleDeleteWindow {
+					l.deleteWholeTable(snap, row)
+				} else {
+					l.tableDelete = liveTableDeletePress{key: ev.Key, head: sel.Head, version: snap.Version(), at: ev.Time}
+				}
+				return true
+			}
 			switch cmd {
 			case editor.Backspace:
 				return sel.Head <= cell.start || sel.Head > cell.end

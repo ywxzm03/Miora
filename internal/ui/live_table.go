@@ -392,9 +392,6 @@ func liveTableTextStyle(th *markdown.Theme, header bool) s.Attr {
 
 func (cell *liveGridCell) layoutSource(c *ui.Context, source string, th *markdown.Theme, header bool, padX, padY, width float32) {
 	spans := flattenRichPieces(cell.pieces, th)
-	if len(spans) == 0 {
-		return
-	}
 	weight := s.Weight(0)
 	if header {
 		weight = th.StrongWeight
