@@ -100,6 +100,19 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		ui.Shortcut(ui.Cmd, ui.KeyS, whenInteractive(func() { a.SaveActiveTab() }))
 		ui.Shortcut(ui.Cmd, ui.KeyO, whenInteractive(func() { a.OpenPrimaryDialog() }))
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyO, whenInteractive(func() { a.OpenFolderDialog() }))
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyC, whenInteractive(func() {
+			if vb.fileTree.FocusWithin() && !c.FocusTakesText() {
+				if target, ok := selectedFileTreeTarget(a, a.FileTreeSelected.Peek()); ok {
+					c.WriteClipboard(target.Path)
+					return
+				}
+			}
+			if tab := a.ActiveTab(); tab != nil && tab.Path != "" {
+				c.WriteClipboard(tab.Path)
+			} else if root := a.WorkspaceRoot.Peek(); root != "" {
+				c.WriteClipboard(root)
+			}
+		}))
 		ui.Shortcut(ui.Cmd, ui.KeyW, whenInteractive(func() {
 			if id := a.ActiveTabID.Peek(); id != "" {
 				a.RequestCloseTab(id)

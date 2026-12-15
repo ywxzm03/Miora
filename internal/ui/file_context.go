@@ -56,7 +56,7 @@ func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d 
 		fileCreateMenuItems(m, a, fileCreateBaseDir(row))
 		m.Item(l10n.T("重命名")).OnClick(func() { a.StartRename(row.Path) })
 		m.Separator()
-		m.Item(l10n.T("复制路径")).OnClick(func() { c.WriteClipboard(row.Path) })
+		m.Item(l10n.T("复制路径")).Shortcut(ui.Cmd|ui.Shift, ui.KeyC).OnClick(func() { c.WriteClipboard(row.Path) })
 		m.Item(l10n.T("复制相对路径")).Disabled(relative == "").OnClick(func() { c.WriteClipboard(relative) })
 		m.Separator()
 

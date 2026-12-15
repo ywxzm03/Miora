@@ -132,7 +132,7 @@ func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool]) {
 		m.Separator()
 
 		path, relative := workspaceActionPath(a, root)
-		m.Item(l10n.T("复制路径")).Disabled(path == "").OnClick(func() { c.WriteClipboard(path) })
+		m.Item(l10n.T("复制路径")).Shortcut(ui.Cmd|ui.Shift, ui.KeyC).Disabled(path == "").OnClick(func() { c.WriteClipboard(path) })
 		m.Item(l10n.T("复制相对路径")).Disabled(path == "").OnClick(func() { c.WriteClipboard(relative) })
 		m.Separator()
 		m.Item(platform.FileManagerActionLabel()).Disabled(path == "").OnClick(func() {

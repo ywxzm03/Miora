@@ -152,6 +152,14 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	if got := tt.Clipboard(); got != want {
 		t.Fatalf("absolute path clipboard = %q, want %q", got, want)
 	}
+	if err := tt.Focus("Code editor"); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetClipboard("")
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	if got := tt.Clipboard(); got != want {
+		t.Fatalf("copy path shortcut from editor = %q, want %q", got, want)
+	}
 
 	moveToFooter()
 	click(footerActions)
@@ -159,12 +167,14 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	for _, item := range []struct {
 		label string
 		mods  ui.Modifiers
+		key   ui.Key
 	}{
-		{"打开文件", ui.Cmd},
-		{"打开文件夹", ui.Cmd | ui.Shift},
+		{"打开文件", ui.Cmd, ui.KeyO},
+		{"打开文件夹", ui.Cmd | ui.Shift, ui.KeyO},
+		{"复制路径", ui.Cmd | ui.Shift, ui.KeyC},
 	} {
 		row, ok := tt.AccessByRole(ui.RoleMenuItem, item.label)
-		shortcut, shown := tt.Find(ui.ShortcutText(item.mods, ui.KeyO))
+		shortcut, shown := tt.Find(ui.ShortcutText(item.mods, item.key))
 		if !ok || !shown || shortcut.X <= row.Bounds.Center().X ||
 			shortcut.Center().Y < row.Bounds.Y || shortcut.Center().Y > row.Bounds.Y+row.Bounds.H {
 			t.Fatalf("shortcut is missing from the right side of %q: row %+v, shortcut %+v", item.label, row.Bounds, shortcut)

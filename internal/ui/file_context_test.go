@@ -727,6 +727,10 @@ func TestFileTreeFocusSurvivesOpenFileAndSupportsArrowNavigation(t *testing.T) {
 	if !fileTreeRowFocused(tt, "b.md") {
 		t.Fatal("Down must move the file tree selection to the next row")
 	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	if want := filepath.Join(a.WorkspaceRoot.Peek(), "b.md"); tt.Clipboard() != want {
+		t.Fatalf("copy path shortcut from file tree = %q, want %q", tt.Clipboard(), want)
+	}
 	tt.Key(0, ui.KeyUp)
 	if !fileTreeRowFocused(tt, "a.md") {
 		t.Fatal("Up must move the file tree selection to the previous row")

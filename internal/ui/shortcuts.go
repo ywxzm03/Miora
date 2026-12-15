@@ -231,6 +231,7 @@ var reservedAppShortcuts = map[string]string{
 	"CmdOrCtrl+Shift+Z": "重做",
 	"CmdOrCtrl+Y":       "重做",
 	"CmdOrCtrl+C":       "复制",
+	"CmdOrCtrl+Shift+C": "复制路径",
 	"CmdOrCtrl+V":       "粘贴",
 	"CmdOrCtrl+X":       "剪切",
 	"CmdOrCtrl+A":       "全选",
