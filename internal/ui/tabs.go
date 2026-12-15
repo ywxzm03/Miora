@@ -14,7 +14,7 @@ import (
 const (
 	headerGap          = 8
 	headerControlGap   = 6
-	headerControlWidth = 3*iconButtonSize + 2*headerControlGap
+	headerControlWidth = 2*iconButtonSize + headerControlGap
 	tabCapsuleMaxShare = 0.78
 	tabPaddingLeft     = 10
 	tabPaddingRight    = 8
@@ -135,21 +135,6 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 							a.ToggleSidebarOpen()
 						}).Children(func() {
 							ui.Icon(iconSidebarToggle).Style(s.Width(17), s.Height(17))
-						})
-
-						ui.Box().Label("切换模式").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
-							a.ToggleViewMode()
-						}).Children(func() {
-							ui.DynamicOn(a.ViewMode.Get, func(mode app.ViewMode) {
-								switch mode {
-								case app.ModeLive:
-									ui.Icon(iconModePreview).Style(s.Width(17), s.Height(17))
-								case app.ModePreview:
-									ui.Icon(iconModeEdit).Style(s.Width(17), s.Height(17))
-								case app.ModeEdit:
-									ui.Icon(iconModeLive).Style(s.Width(17), s.Height(17))
-								}
-							})
 						})
 
 						immersiveToggleButton(a, false)

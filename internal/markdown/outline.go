@@ -118,20 +118,6 @@ func ResolveAnchorBlock(doc *parser.Document, idx OutlineIndex, name string) int
 	return -1
 }
 
-// HeadingOrdinals 一次扫描生成块索引到标题序号的映射
-func HeadingOrdinals(doc *parser.Document) []int {
-	ordinals := make([]int, doc.Len())
-	ord := 0
-	for i := 1; i < doc.Len(); i++ {
-		if doc.Block(i).Kind != parser.Heading {
-			continue
-		}
-		ordinals[i] = ord
-		ord++
-	}
-	return ordinals
-}
-
 func nthHeadingBlock(doc *parser.Document, ord int) int {
 	seen := 0
 	for i := 1; i < doc.Len(); i++ {

@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
-	mdxmd "mdx/internal/markdown"
 	"mdx/internal/media"
 )
 
@@ -18,7 +17,6 @@ var (
 
 // viewBridge coordinates reader and sidebar actions and shared document renderers.
 type viewBridge struct {
-	mounts       map[string]*previewMount
 	editOutline  func(line int)
 	openFileMenu func()
 	fileTree     ui.Element
@@ -32,7 +30,6 @@ func newViewBridge(loader *media.Loader) *viewBridge {
 		loader = media.NewLoader(media.Options{})
 	}
 	return &viewBridge{
-		mounts:  make(map[string]*previewMount),
 		images:  loader,
 		math:    media.NewMathRenderer(),
 		mermaid: media.NewMermaidRenderer(),
@@ -40,38 +37,12 @@ func newViewBridge(loader *media.Loader) *viewBridge {
 }
 
 func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
-	tab, heading, ok := a.SelectOutlineHeading(ord)
+	_, heading, ok := a.SelectOutlineHeading(ord)
 	if !ok {
 		return
 	}
-	if a.ViewMode.Peek() != app.ModePreview {
-		if vb.editOutline != nil {
-			vb.editOutline(heading.SourceLine - 1)
-		}
-		return
-	}
-	if m, ok := vb.mounts[tab.ID]; ok {
-		if sentinel := m.sentinels[ord]; sentinel != nil && sentinel.Valid() {
-			sentinel.ScrollIntoView(ui.ScrollIntoViewOptions{
-				Align:     s.Start,
-				Animation: &outlineScrollMotion,
-			})
-			return
-		}
-		if m.virtual {
-			m.jumping = true
-			m.pinnedHeading = ord
-			m.pinnedSeen = false
-			if m.jumpCancel != nil {
-				m.jumpCancel()
-			}
-			m.jumpCancel = ui.Current().After(outlineScrollMotion.Duration, func() {
-				m.jumping = false
-			})
-		}
-		if !m.view.ScrollToAnchor(mdxmd.OutlineAnchor(ord), outlineScrollMotion) {
-			m.jumping = false
-		}
+	if vb.editOutline != nil {
+		vb.editOutline(heading.SourceLine - 1)
 	}
 }
 

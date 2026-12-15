@@ -644,7 +644,7 @@ func TestRecentDirsKeepsOriginalTopLevelFolderForNestedNavigation(t *testing.T) 
 	}
 }
 
-func TestSetCodeBlockLanguageUpdatesBufferDirtyAndPreview(t *testing.T) {
+func TestSetCodeBlockLanguageUpdatesBufferAndDirty(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "snippet.md")
 	orig := "# Demo\n\n```go\nfmt.Println(1)\n```\n"
@@ -657,16 +657,12 @@ func TestSetCodeBlockLanguageUpdatesBufferDirtyAndPreview(t *testing.T) {
 	h.waitUntil("tab open", func() bool { return h.app.ActiveTab() != nil })
 
 	tab := h.app.ActiveTab()
-	h.app.ToggleViewMode()
 	if !h.app.SetCodeBlockLanguage(tab, 3, "rust") {
 		t.Fatalf("expected fenced code block language update to succeed")
 	}
 	want := "# Demo\n\n```rust\nfmt.Println(1)\n```\n"
 	if got := tab.Editor.Buffer.Snapshot().String(); got != want {
 		t.Fatalf("buffer = %q, want %q", got, want)
-	}
-	if got := tab.PreviewText.Peek(); got != want {
-		t.Fatalf("PreviewText = %q, want %q", got, want)
 	}
 	if !tab.Dirty.Peek() {
 		t.Fatalf("expected tab.Dirty=true after switching language")

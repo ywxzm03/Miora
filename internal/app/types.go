@@ -19,15 +19,6 @@ const (
 	SidebarOutline
 )
 
-// ViewMode 表示右侧阅读区的显示模式
-type ViewMode uint8
-
-const (
-	ModeEdit ViewMode = iota
-	ModePreview
-	ModeLive
-)
-
 // ConflictKind 表示已打开标签对应磁盘文件的外部异常状态。
 type ConflictKind uint8
 
@@ -99,9 +90,6 @@ type Tab struct {
 	Title         string
 	Path          string
 	Editor        *editor.State
-	PreviewScroll *ui.ScrollState
-	PreviewText   *ui.Signal[string]
-	PreviewEpoch  *ui.Signal[uint64]
 	Dirty         *ui.Signal[bool]
 	Conflict      *ui.Signal[ConflictKind]
 	Outline       *ui.Signal[markdown.OutlineIndex]

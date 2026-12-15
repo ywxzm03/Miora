@@ -186,8 +186,6 @@ func (a *App) applyDiskReload(tab *Tab, res fileio.ReadResult, toast string) {
 	tab.readOnly = res.ReadOnly
 	tab.Dirty.Set(false)
 	tab.Conflict.Set(ConflictNone)
-	tab.PreviewText.Set(text)
-	tab.PreviewEpoch.Update(func(n uint64) uint64 { return n + 1 })
 	a.parseOutlineNow(tab)
 	if toast != "" {
 		a.NotifyStatus(toast)

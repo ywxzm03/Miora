@@ -82,17 +82,9 @@ func TestReaderScrollsWithSidebarOpen(t *testing.T) {
 	if tab.Editor.ScrollY() <= 0 {
 		t.Error("editor did not scroll with the sidebar open")
 	}
-	a.ToggleViewMode()
-	tt.Frame()
-	tab.PreviewScroll.ScrollTo(0, 0)
-	tt.Frame()
-	tt.Scroll(at, 0, 240)
-	if tab.PreviewScroll.Y() <= 0 {
-		t.Error("preview did not scroll with the sidebar open")
-	}
 }
 
-func TestReaderBottomEdgeInBothModes(t *testing.T) {
+func TestReaderBottomEdge(t *testing.T) {
 	a, tt := openReaderScrollFixture(t)
 	a.ToggleSidebarOpen()
 	tt.Advance(workspaceMotion.Duration)
@@ -102,72 +94,51 @@ func TestReaderBottomEdgeInBothModes(t *testing.T) {
 			a.ToggleImmersiveMode()
 			tt.Advance(workspaceMotion.Duration)
 		}
-		for a.ViewMode.Peek() != app.ModeEdit {
-			a.ToggleViewMode()
-			tt.Frame()
-		}
 		editor, ok := tt.AccessByRole(ui.RoleTextField, "")
 		if !ok || editor.Bounds.Y+editor.Bounds.H != 700 {
 			t.Errorf("immersive=%v: editor should reach the window bottom, got %+v", immersive, editor.Bounds)
 		}
-		for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
-			for a.ViewMode.Peek() != mode {
-				a.ToggleViewMode()
-				tt.Frame()
-			}
-			scrollY := func() float64 {
-				if mode == app.ModePreview {
-					return float64(tab.PreviewScroll.Y())
-				}
-				return tab.Editor.ScrollY()
-			}
-			if mode == app.ModePreview {
-				tab.PreviewScroll.ScrollTo(0, 0)
-			} else {
-				tab.Editor.Select(0, 0)
-				tab.Editor.ScrollTo(0)
-			}
-			tt.Frame()
-			before := scrollY()
-			tt.Scroll(ui.Point{X: 620, Y: 690}, 0, 90)
-			tt.Advance(300 * time.Millisecond)
-			if scrollY() <= before {
-				t.Errorf("immersive=%v mode=%v: wheel at the window bottom did not scroll", immersive, mode)
-			}
-			lightened, darkened := readerBottomFadePixels(tt)
-			if lightened == 0 || darkened != 0 {
-				t.Errorf("immersive=%v mode=%v: bottom edge should fade in place, got %d lightened and %d darkened pixels", immersive, mode, lightened, darkened)
-			}
+		tab.Editor.Select(0, 0)
+		tab.Editor.ScrollTo(0)
+		tt.Frame()
+		before := tab.Editor.ScrollY()
+		tt.Scroll(ui.Point{X: 620, Y: 690}, 0, 90)
+		tt.Advance(300 * time.Millisecond)
+		if tab.Editor.ScrollY() <= before {
+			t.Errorf("immersive=%v: wheel at the window bottom did not scroll", immersive)
+		}
+		lightened, darkened := readerBottomFadePixels(tt)
+		if lightened == 0 || darkened != 0 {
+			t.Errorf("immersive=%v: bottom edge should fade in place, got %d lightened and %d darkened pixels", immersive, lightened, darkened)
+		}
 
-			tt.Scroll(ui.Point{X: 620, Y: 690}, 0, 100000)
-			tt.Advance(time.Second)
-			var lastBottom float32
-			if mode == app.ModePreview {
-				last, ok := tt.Find("最后一行")
-				if !ok {
-					t.Fatal("missing last preview line")
-				}
-				lastBottom = last.Y + last.H
-			} else {
-				last, ok := tab.Editor.Rect(tab.Editor.Buffer.Len())
-				field, fieldOK := tt.AccessByRole(ui.RoleTextField, "")
-				if !ok || !fieldOK {
-					t.Fatal("missing last editor line")
-				}
-				lastBottom = field.Bounds.Y + last.Y + last.H
+		tt.Scroll(ui.Point{X: 620, Y: 690}, 0, 100000)
+		tt.Advance(time.Second)
+		last, ok := tab.Editor.Rect(tab.Editor.Buffer.Len())
+		field, fieldOK := tt.AccessByRole(ui.RoleTextField, "")
+		if !ok || !fieldOK {
+			t.Fatal("missing last editor line")
+		}
+		lastLine := tab.Editor.Buffer.LineCount() - 1
+		rowHeight := float32(math.Round(float64(tab.Editor.Font.Size * tab.Editor.LineHeight)))
+		for _, style := range tab.Editor.LineStyles() {
+			if style.Line == lastLine {
+				rowHeight = float32(math.Round(float64(style.Font.Size * style.LineHeight)))
+				break
 			}
-			if want := 700 - readerBottomPadding; math.Abs(float64(lastBottom)-float64(want)) > 1 {
-				t.Errorf("immersive=%v mode=%v: last line ends at %g, want %d", immersive, mode, lastBottom, want)
-			}
-			end := scrollY()
-			tt.Scroll(ui.Point{X: 620, Y: 620}, 0, -readerBottomPadding/2)
-			tt.Advance(300 * time.Millisecond)
-			if distance := end - scrollY(); distance <= 0 || distance >= readerBottomPadding {
-				t.Fatalf("immersive=%v mode=%v: expected to scroll back within the end padding, distance=%g", immersive, mode, distance)
-			}
-			if lightened, darkened := readerBottomFadePixels(tt); lightened != 0 || darkened != 0 {
-				t.Errorf("immersive=%v mode=%v: text near the end should stay sharp, got %d lightened and %d darkened pixels", immersive, mode, lightened, darkened)
-			}
+		}
+		lastBottom := field.Bounds.Y + last.Y + (rowHeight+last.H)/2
+		if want := 700 - readerBottomPadding; math.Abs(float64(lastBottom)-float64(want)) > 1 {
+			t.Errorf("immersive=%v: last line ends at %g, want %d", immersive, lastBottom, want)
+		}
+		end := tab.Editor.ScrollY()
+		tt.Scroll(ui.Point{X: 620, Y: 620}, 0, -readerBottomPadding/2)
+		tt.Advance(300 * time.Millisecond)
+		if distance := end - tab.Editor.ScrollY(); distance <= 0 || distance >= readerBottomPadding {
+			t.Fatalf("immersive=%v: expected to scroll back within the end padding, distance=%g", immersive, distance)
+		}
+		if lightened, darkened := readerBottomFadePixels(tt); lightened != 0 || darkened != 0 {
+			t.Errorf("immersive=%v: text near the end should stay sharp, got %d lightened and %d darkened pixels", immersive, lightened, darkened)
 		}
 	}
 }
@@ -192,94 +163,41 @@ func readerBottomFadePixels(tt *ui.Tester) (lightened, darkened int) {
 }
 
 func TestImmersiveTopEdgeStaysSharpAtDocumentStart(t *testing.T) {
-	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
-		name := "edit"
-		if mode == app.ModePreview {
-			name = "preview"
-		}
-		t.Run(name, func(t *testing.T) {
-			a, tt := openReaderScrollFixture(t)
-			if mode == app.ModePreview {
-				a.ToggleViewMode()
-				tt.Frame()
-			}
-			a.ToggleImmersiveMode()
-			tt.Advance(workspaceMotion.Duration)
-			assertReaderTopFade(t, tt, false)
-		})
-	}
+	a, tt := openReaderScrollFixture(t)
+	a.ToggleImmersiveMode()
+	tt.Advance(workspaceMotion.Duration)
+	assertReaderTopFade(t, tt, false)
 }
 
 func TestImmersiveTopEdgeFadesAfterScrolling(t *testing.T) {
-	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
-		name := "edit"
-		if mode == app.ModePreview {
-			name = "preview"
-		}
-		t.Run(name, func(t *testing.T) {
-			a, tt := openReaderScrollFixture(t)
-			if mode == app.ModePreview {
-				a.ToggleViewMode()
-				tt.Frame()
-			}
-			a.ToggleImmersiveMode()
-			tt.Advance(workspaceMotion.Duration)
-			tt.Scroll(ui.Point{X: 620, Y: 120}, 0, 240)
-			tt.Advance(100 * time.Millisecond)
-			tab := a.ActiveTab()
-			scrollY := float32(tab.Editor.ScrollY())
-			if mode == app.ModePreview {
-				scrollY = tab.PreviewScroll.Y()
-			}
-			if top := readerImmersiveTopPaddingForHeight(700); scrollY <= top {
-				t.Fatalf("scroll offset = %g, want past immersive top padding %g", scrollY, top)
-			}
-			assertReaderTopFade(t, tt, true)
-		})
+	a, tt := openReaderScrollFixture(t)
+	a.ToggleImmersiveMode()
+	tt.Advance(workspaceMotion.Duration)
+	tt.Scroll(ui.Point{X: 620, Y: 120}, 0, 240)
+	tt.Advance(100 * time.Millisecond)
+	scrollY := float32(a.ActiveTab().Editor.ScrollY())
+	if top := readerImmersiveTopPaddingForHeight(700); scrollY <= top {
+		t.Fatalf("scroll offset = %g, want past immersive top padding %g", scrollY, top)
 	}
+	assertReaderTopFade(t, tt, true)
 }
 
 func TestImmersiveTopPaddingFollowsWindowHeight(t *testing.T) {
-	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
-		name := "edit"
-		if mode == app.ModePreview {
-			name = "preview"
+	a, tt := openReaderScrollFixture(t)
+	a.ToggleImmersiveMode()
+	tt.Advance(workspaceMotion.Duration)
+	for _, height := range []float32{560, 700, 900} {
+		tt.Resize(1080, height)
+		tt.Advance(workspaceMotion.Duration)
+		editor, ok := tt.AccessByRole(ui.RoleTextField, "")
+		if !ok {
+			t.Fatalf("height %g: missing editor", height)
 		}
-		t.Run(name, func(t *testing.T) {
-			a, tt := openReaderScrollFixture(t)
-			if mode == app.ModePreview {
-				a.ToggleViewMode()
-				tt.Frame()
-			}
-			a.ToggleImmersiveMode()
-			tt.Advance(workspaceMotion.Duration)
-			tab := a.ActiveTab()
-
-			for _, height := range []float32{560, 700, 900} {
-				tt.Resize(1080, height)
-				tt.Advance(workspaceMotion.Duration)
-				got := float32(0)
-				if mode == app.ModePreview {
-					tab.PreviewScroll.ScrollTo(0, 0)
-					tt.Frame()
-					heading, ok := tt.AccessByRole(ui.RoleHeading, "滚动开头")
-					if !ok {
-						t.Fatalf("height %g: missing preview heading", height)
-					}
-					got = heading.Bounds.Y
-				} else {
-					editor, ok := tt.AccessByRole(ui.RoleTextField, "")
-					if !ok {
-						t.Fatalf("height %g: missing editor", height)
-					}
-					got = editor.Bounds.Y
-				}
-				want := readerImmersiveTopPaddingForHeight(height)
-				if got != want {
-					t.Fatalf("height %g: top padding = %g, want %g", height, got, want)
-				}
-			}
-		})
+		got := editor.Bounds.Y
+		want := readerImmersiveTopPaddingForHeight(height)
+		if got != want {
+			t.Fatalf("height %g: top padding = %g, want %g", height, got, want)
+		}
 	}
 }
 
@@ -308,97 +226,71 @@ func assertReaderTopFade(t *testing.T, tt *ui.Tester, want bool) {
 }
 
 func TestReaderElasticEdges(t *testing.T) {
-	for _, mode := range []app.ViewMode{app.ModeEdit, app.ModePreview} {
-		name := "edit"
-		if mode == app.ModePreview {
-			name = "preview"
-		}
-		t.Run(name, func(t *testing.T) {
-			a, tt := openReaderScrollFixture(t)
-			if mode == app.ModePreview {
-				a.ToggleViewMode()
-				tt.Frame()
-				a.ActiveTab().PreviewScroll.ScrollTo(0, 0)
-				tt.Frame()
-			}
-			tab := a.ActiveTab()
-			scrollY := func() float64 {
-				if mode == app.ModePreview {
-					return float64(tab.PreviewScroll.Y())
-				}
-				return tab.Editor.ScrollY()
-			}
-			contentY := func() float32 {
-				t.Helper()
-				if mode == app.ModePreview {
-					r, ok := tt.Find("滚动开头")
-					if !ok {
-						t.Fatal("missing preview heading")
-					}
-					return r.Y
-				}
-				info, ok := tt.AccessByRole(ui.RoleTextField, "")
-				if !ok {
-					t.Fatal("missing editor")
-				}
-				return info.Bounds.Y
-			}
-
-			p := ui.Point{X: 500, Y: 340}
-			if _, ok := tt.AccessByRole(ui.RoleProgress, "阅读进度"); ok {
-				t.Fatal("reader still has a progress bar")
-			}
-			frame := tt.Image()
-			if pixel := frame.RGBAAt(frame.Bounds().Dx()/2, int(lightPalette.TopBarMinHeight)-1); pixel != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
-				t.Fatalf("header bottom pixel = %v, want white", pixel)
-			}
-			top := contentY()
-			tt.Scroll(p, 0, -100)
-			pull := contentY() - top
-			want := 55 / (1 + 55/(700-float64(lightPalette.TopBarMinHeight)))
-			if math.Abs(float64(pull)-want) > 1 || scrollY() != 0 {
-				t.Fatalf("top pull = %.2f, want %.2f, scroll offset = %g", pull, want, scrollY())
-			}
-			tt.Advance(110 * time.Millisecond)
-			// 两次呈现共增加 32 ms，阻尼曲线在 20 ms 停留后开始衰减
-			if remaining := float64((contentY() - top) / pull); math.Abs(remaining-math.Exp(-12.5*0.122)) > 0.03 {
-				t.Fatalf("unexpected rebound at 110 ms: remaining=%g", remaining)
-			}
-			tt.Advance(700 * time.Millisecond)
-			if math.Abs(float64(contentY()-top)) > 0.5 {
-				t.Fatal("top rebound did not settle")
-			}
-			tt.Scroll(p, 0, -250)
-			if stronger := contentY() - top; stronger <= pull {
-				t.Fatalf("stronger input pulled %.2f, want more than %.2f", stronger, pull)
-			}
-			tt.Advance(900 * time.Millisecond)
-
-			tt.Scroll(p, 0, 250)
-			waitApp(t, tt, func() bool { return scrollY() > 0 })
-			middleY := scrollY()
-			tt.Scroll(p, 0, 100000)
-			tt.Advance(time.Second)
-			bottomY := scrollY()
-			if bottomY <= middleY {
-				t.Fatalf("bottom scroll offset = %g, want greater than %g", bottomY, middleY)
-			}
-			bottom := contentY()
-			tt.Scroll(p, 0, 100)
-			if contentY() >= bottom-1 || scrollY() != bottomY {
-				t.Fatal("bottom rebound did not move the page or changed the scroll offset")
-			}
-			tt.Advance(900 * time.Millisecond)
-			if math.Abs(float64(contentY()-bottom)) > 0.5 {
-				t.Fatal("bottom rebound did not settle")
-			}
-			if mode == app.ModeEdit {
-				tt.Key(0, ui.KeyPageDown)
-				waitApp(t, tt, func() bool { return scrollY() > 0 && scrollY() < bottomY })
-			}
-			assertNoReactiveIssues(t, tt)
-		})
+	a, tt := openReaderScrollFixture(t)
+	tab := a.ActiveTab()
+	scrollY := func() float64 {
+		return tab.Editor.ScrollY()
 	}
+	contentY := func() float32 {
+		t.Helper()
+		info, ok := tt.AccessByRole(ui.RoleTextField, "")
+		if !ok {
+			t.Fatal("missing editor")
+		}
+		return info.Bounds.Y
+	}
+
+	p := ui.Point{X: 500, Y: 340}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "阅读进度"); ok {
+		t.Fatal("reader still has a progress bar")
+	}
+	frame := tt.Image()
+	if pixel := frame.RGBAAt(frame.Bounds().Dx()/2, int(lightPalette.TopBarMinHeight)-1); pixel != (color.RGBA{R: 255, G: 255, B: 255, A: 255}) {
+		t.Fatalf("header bottom pixel = %v, want white", pixel)
+	}
+	top := contentY()
+	tt.Scroll(p, 0, -100)
+	pull := contentY() - top
+	want := 55 / (1 + 55/(700-float64(lightPalette.TopBarMinHeight)))
+	if math.Abs(float64(pull)-want) > 1 || scrollY() != 0 {
+		t.Fatalf("top pull = %.2f, want %.2f, scroll offset = %g", pull, want, scrollY())
+	}
+	tt.Advance(110 * time.Millisecond)
+	// 两次呈现共增加 32 ms，阻尼曲线在 20 ms 停留后开始衰减
+	if remaining := float64((contentY() - top) / pull); math.Abs(remaining-math.Exp(-12.5*0.122)) > 0.03 {
+		t.Fatalf("unexpected rebound at 110 ms: remaining=%g", remaining)
+	}
+	tt.Advance(700 * time.Millisecond)
+	if math.Abs(float64(contentY()-top)) > 0.5 {
+		t.Fatal("top rebound did not settle")
+	}
+	tt.Scroll(p, 0, -250)
+	if stronger := contentY() - top; stronger <= pull {
+		t.Fatalf("stronger input pulled %.2f, want more than %.2f", stronger, pull)
+	}
+	tt.Advance(900 * time.Millisecond)
+
+	tt.Scroll(p, 0, 250)
+	waitApp(t, tt, func() bool { return scrollY() > 0 })
+	middleY := scrollY()
+	tt.Scroll(p, 0, 100000)
+	tt.Advance(time.Second)
+	bottomY := scrollY()
+	if bottomY <= middleY {
+		t.Fatalf("bottom scroll offset = %g, want greater than %g", bottomY, middleY)
+	}
+	bottom := contentY()
+	tt.Scroll(p, 0, 100)
+	if contentY() >= bottom-1 || scrollY() != bottomY {
+		t.Fatal("bottom rebound did not move the page or changed the scroll offset")
+	}
+	tt.Advance(900 * time.Millisecond)
+	if math.Abs(float64(contentY()-bottom)) > 0.5 {
+		t.Fatal("bottom rebound did not settle")
+	}
+	tt.Key(0, ui.KeyPageDown)
+	waitApp(t, tt, func() bool { return scrollY() > 0 && scrollY() < bottomY })
+	assertNoReactiveIssues(t, tt)
 }
 
 func TestReaderEdgeCarriesVelocityFromTouchpadMomentum(t *testing.T) {
