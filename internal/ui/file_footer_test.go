@@ -156,9 +156,18 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	moveToFooter()
 	click(footerActions)
 	saveScreenshot(t, tt, "file-footer-actions")
-	for _, label := range []string{"打开文件", "打开文件夹"} {
-		if _, ok := tt.Find(label); !ok {
-			t.Fatalf("missing %q", label)
+	for _, item := range []struct {
+		label string
+		mods  ui.Modifiers
+	}{
+		{"打开文件", ui.Cmd},
+		{"打开文件夹", ui.Cmd | ui.Shift},
+	} {
+		row, ok := tt.AccessByRole(ui.RoleMenuItem, item.label)
+		shortcut, shown := tt.Find(ui.ShortcutText(item.mods, ui.KeyO))
+		if !ok || !shown || shortcut.X <= row.Bounds.Center().X ||
+			shortcut.Center().Y < row.Bounds.Y || shortcut.Center().Y > row.Bounds.Y+row.Bounds.H {
+			t.Fatalf("shortcut is missing from the right side of %q: row %+v, shortcut %+v", item.label, row.Bounds, shortcut)
 		}
 	}
 	tt.Key(0, ui.KeyEscape)

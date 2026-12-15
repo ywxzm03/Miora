@@ -127,8 +127,8 @@ func fileActionsMenu(c *ui.Context, a *app.App, open *ui.Signal[bool]) {
 		root := a.WorkspaceRoot.Peek()
 		fileCreateMenuItems(m, a, fileFooterCreateBaseDir(a, root))
 		m.Separator()
-		m.Item(l10n.T("打开文件")).OnClick(a.OpenFilesDialog)
-		m.Item(l10n.T("打开文件夹")).OnClick(a.OpenFolderDialog)
+		m.Item(l10n.T("打开文件")).Shortcut(ui.Cmd, ui.KeyO).OnClick(a.OpenFilesDialog)
+		m.Item(l10n.T("打开文件夹")).Shortcut(ui.Cmd|ui.Shift, ui.KeyO).OnClick(a.OpenFolderDialog)
 		m.Separator()
 
 		path, relative := workspaceActionPath(a, root)
