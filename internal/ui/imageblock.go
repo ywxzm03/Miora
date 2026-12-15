@@ -123,10 +123,10 @@ func loadImageItem(loader *media.Loader, baseDir string, item mdxmd.ImageItem, o
 	})
 }
 
-func renderImageItem(item mdxmd.ImageItem, result imageLoadResult, onLink func(string), retry func()) {
+func renderImageItem(item mdxmd.ImageItem, result imageLoadResult, onLink func(string), retry func(), extraStyle ...s.Attr) {
 	switch result.status {
 	case imgReady:
-		renderLoadedImage(item, result.src, onLink)
+		renderLoadedImage(item, result.src, onLink, extraStyle...)
 	case imgFailed:
 		kind, _ := media.Classify(item.Src)
 		renderFailedImage(item, kind == media.KindRemote, retry)
@@ -135,7 +135,7 @@ func renderImageItem(item mdxmd.ImageItem, result imageLoadResult, onLink func(s
 	}
 }
 
-func renderLoadedImage(item mdxmd.ImageItem, src ui.ImageSource, onLink func(string)) {
+func renderLoadedImage(item mdxmd.ImageItem, src ui.ImageSource, onLink func(string), extraStyle ...s.Attr) {
 	fit := ui.Contain
 	if (item.Width > 0 || item.WidthPct > 0) && item.Height > 0 {
 		fit = ui.FillBox
@@ -157,6 +157,9 @@ func renderLoadedImage(item mdxmd.ImageItem, src ui.ImageSource, onLink func(str
 			el = ui.Image(func() ui.ImageSource { return src })
 		}
 		el.Fit(fit).Style(imgStyle).Label(label)
+		if len(extraStyle) > 0 {
+			el.Style(extraStyle...)
+		}
 		if item.Title != "" {
 			el.Tooltip(item.Title)
 		}
@@ -268,21 +271,7 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 }
 
 func imageDisplayStyle(item mdxmd.ImageItem, src ui.ImageSource) s.Attr {
-	natW, natH := imageNaturalSize(src)
-	dispW, dispH := natW, natH
-	if item.Width > 0 && item.Height > 0 {
-		dispW, dispH = item.Width, item.Height
-	} else if item.Width > 0 {
-		dispW = item.Width
-		if natW > 0 && natH > 0 {
-			dispH = dispW * (natH / natW)
-		}
-	} else if item.Height > 0 {
-		dispH = item.Height
-		if natW > 0 && natH > 0 {
-			dispW = dispH * (natW / natH)
-		}
-	}
+	dispW, dispH := imageUnscaledDisplaySize(item, src)
 	scale := imageDisplayScale(item)
 	dispW, dispH = dispW*scale, dispH*scale
 
@@ -306,6 +295,25 @@ func imageDisplayStyle(item mdxmd.ImageItem, src ui.ImageSource) s.Attr {
 	return s.Of(attrs...)
 }
 
+func imageUnscaledDisplaySize(item mdxmd.ImageItem, src ui.ImageSource) (w, h float32) {
+	natW, natH := imageNaturalSize(src)
+	w, h = natW, natH
+	if item.Width > 0 && item.Height > 0 {
+		w, h = item.Width, item.Height
+	} else if item.Width > 0 {
+		w = item.Width
+		if natW > 0 && natH > 0 {
+			h = w * (natH / natW)
+		}
+	} else if item.Height > 0 {
+		h = item.Height
+		if natW > 0 && natH > 0 {
+			w = h * (natW / natH)
+		}
+	}
+	return w, h
+}
+
 func imageDisplayScale(item mdxmd.ImageItem) float32 {
 	if item.Zoom <= 0 {
 		return 1
@@ -314,7 +322,11 @@ func imageDisplayScale(item mdxmd.ImageItem) float32 {
 }
 
 func imageDisplayWidthPercent(item mdxmd.ImageItem) float32 {
-	return min(100, item.WidthPct*imageDisplayScale(item))
+	return imageDisplayWidthPercentAtScale(item, imageDisplayScale(item))
+}
+
+func imageDisplayWidthPercentAtScale(item mdxmd.ImageItem, scale float32) float32 {
+	return min(100, item.WidthPct*scale)
 }
 
 func imageFillWidth(item mdxmd.ImageItem) mdxmd.ImageItem {

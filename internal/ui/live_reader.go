@@ -39,6 +39,7 @@ type liveReader struct {
 	tableWidth         float32
 	tableGoal          liveTableGoal
 	tableMotion        *liveTableMotion
+	imageMotion        *liveImageMotion
 	blockLine          int
 	replacements       []editor.Replacement
 	blocks             []editor.Block
@@ -526,6 +527,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		}
 		replacements = append(replacements, editor.Replacement{Start: first, End: max(after, block.end)})
 		view.Content = func(el ui.Element, _ editor.Block) {
+			el.Style(s.Width(s.Fill))
 			if quote, quoted := l.projection.quoteAt(startLine); quoted {
 				el.Style(s.PaddingLeft(quoteInset * float32(quote.depth)))
 			}
@@ -1708,6 +1710,7 @@ func (l *liveReader) formatActive(kind liveFormatKind, start, end int) bool {
 func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func() float32, immersive *ui.Animated, scroll *ui.Signal[float32]) {
 	l.focusEditor = func() { editorEl.Focus(ui.FocusOptions{PreventScroll: true}) }
 	l.mountTableMotion(editorEl)
+	l.mountImageMotion(editorEl)
 	size := editorEl.Size()
 	ui.Watch(func() float32 { return size.Get().Width }, func(width, prev float32) {
 		if width <= 0 || width == prev {

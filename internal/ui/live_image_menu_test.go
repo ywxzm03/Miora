@@ -43,7 +43,7 @@ func TestLiveImageViewerOpensFromMenuAndDoubleClick(t *testing.T) {
 					t.Errorf("viewer got the wrong image: %q, %v", title, src)
 				}
 				opened++
-			})
+			}, liveImageStyles{})
 	}, 640, 480)
 	t.Cleanup(tt.Close)
 	picture, ok := tt.Find("测试图片")
@@ -386,6 +386,41 @@ func TestLiveImageAlignMenuRewritesMarkdownSource(t *testing.T) {
 	}
 }
 
+func TestLiveImageAlignTransitionMovesSmoothly(t *testing.T) {
+	a, tt, _ := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	picture, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("rendered image is missing")
+	}
+	startX := picture.X
+	openLiveImageMenu(t, tt)
+	if err := tt.Hover("对齐方式"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(500 * time.Millisecond)
+	if err := tt.Click("右对齐"); err != nil {
+		t.Fatal(err)
+	}
+	targetX := startX + st.TextWidth() - picture.W
+	tt.Advance(60 * time.Millisecond)
+	moving, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("image disappeared during alignment transition")
+	}
+	if moving.X <= startX+1 || moving.X >= targetX-1 {
+		t.Fatalf("image X = %g during transition, want between %g and %g", moving.X, startX, targetX)
+	}
+	tt.Advance(workspaceMotion.Duration)
+	settled, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("image disappeared after alignment transition")
+	}
+	if abs(settled.X-targetX) > 1 {
+		t.Fatalf("settled image X = %g, want %g", settled.X, targetX)
+	}
+}
+
 func TestLiveImageAlignMenuRewritesHTMLAndCSS(t *testing.T) {
 	const img = `<img src="fixture.png" alt="测试图片">`
 	for _, tc := range []struct {
@@ -543,6 +578,98 @@ func TestLiveImageZoomUsesSubmenuAndCustomInput(t *testing.T) {
 	assertLiveImageWidth(t, tt, 120)
 	if got := a.ActiveTab().Editor.Buffer.String(); !strings.Contains(got, `style="zoom: 75%;"`) {
 		t.Fatalf("custom zoom source = %q, want zoom: 75%%", got)
+	}
+}
+
+func TestLiveImageZoomTransitionResizesSmoothly(t *testing.T) {
+	for _, test := range []struct {
+		name, markup, preset string
+		scale                float32
+		reduced              bool
+	}{
+		{name: "Markdown shrink", preset: "50%", scale: 0.5},
+		{
+			name: "CSS grow", preset: "150%", scale: 1.5,
+			markup: `<img src="fixture.png" alt="测试图片" style="width: 40%; height: 80px;">`,
+		},
+		{name: "reduced motion", preset: "50%", scale: 0.5, reduced: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, tt, _ := openLiveImageFixture(t, false)
+			tt.SetReduceMotion(test.reduced)
+			st := a.ActiveTab().Editor
+			if test.markup != "" {
+				snap := st.Buffer.Snapshot()
+				st.Buffer.Edit(editor.Edit{Start: snap.LineStart(2), End: snap.LineEnd(2), Text: test.markup})
+				tt.Frame()
+			}
+			picture, ok := tt.Find("测试图片")
+			if !ok {
+				t.Fatal("rendered image is missing")
+			}
+			textY := func() float32 {
+				at := strings.Index(st.Buffer.String(), "后续正文")
+				rect, ok := st.Rect(at)
+				if at < 0 || !ok {
+					t.Fatal("text following the image has no layout")
+				}
+				return rect.Y
+			}
+			beforeY := textY()
+			openLiveImageMenu(t, tt)
+			if err := tt.Hover("缩放图片"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(500 * time.Millisecond)
+			if err := tt.Click(test.preset); err != nil {
+				t.Fatal(err)
+			}
+			startY := textY()
+			start, ok := tt.Find("测试图片")
+			if !ok {
+				t.Fatal("image disappeared in the first frame")
+			}
+			tt.Advance(55 * time.Millisecond)
+			moving, ok := tt.Find("测试图片")
+			if !ok {
+				t.Fatal("image disappeared during zoom transition")
+			}
+			middleY := textY()
+			blockHeight := float32(st.LineTop(3) - st.LineTop(2))
+			tt.Advance(workspaceMotion.Duration)
+			settled, ok := tt.Find("测试图片")
+			if !ok {
+				t.Fatal("image disappeared after zoom transition")
+			}
+			endY := textY()
+			wantW, wantH := picture.W*test.scale, picture.H*test.scale
+			if abs(settled.W-wantW) > 1 || abs(settled.H-wantH) > 1 {
+				t.Fatalf("settled image = %gx%g, want %gx%g", settled.W, settled.H, wantW, wantH)
+			}
+			if test.reduced {
+				if start != settled || moving != settled || startY != endY || middleY != endY {
+					t.Fatalf("reduced motion changed geometry after the first frame: %+v, %+v, %+v", start, moving, settled)
+				}
+				return
+			}
+			for _, frame := range []struct {
+				name                       string
+				before, start, middle, end float32
+			}{
+				{"image width", picture.W, start.W, moving.W, settled.W},
+				{"image height", picture.H, start.H, moving.H, settled.H},
+				{"following text Y", beforeY, startY, middleY, endY},
+			} {
+				if abs(frame.start-frame.before) > 2 || frame.middle <= min(frame.before, frame.end)+2 ||
+					frame.middle >= max(frame.before, frame.end)-2 {
+					t.Errorf("%s did not change smoothly: before %.1f, first %.1f, middle %.1f, end %.1f",
+						frame.name, frame.before, frame.start, frame.middle, frame.end)
+				}
+			}
+			if abs(blockHeight-moving.H) > 2 {
+				t.Fatalf("image block reserves %g high during transition, image renders %g high", blockHeight, moving.H)
+			}
+		})
 	}
 }
 
@@ -737,6 +864,23 @@ func TestLiveImagePercentWidthReservesItsHeightAfterResize(t *testing.T) {
 		following, next := tt.Find("后续图片")
 		if !ok || !next || abs(picture.W-st.TextWidth()/2) > 1 || following.Y < picture.Y+picture.H {
 			t.Fatalf("at window width %g: image %+v and next image %+v, editor text width %g", width, picture, following, st.TextWidth())
+		}
+	}
+}
+
+func TestLiveImageBlockHeightMatchesScaledImage(t *testing.T) {
+	a, tt, _ := openLiveImageFixtureSize(t, false, 1768, 374)
+	st := a.ActiveTab().Editor
+	for _, width := range []float32{1080, 920} {
+		tt.Resize(width, 700)
+		tt.Advance(250 * time.Millisecond)
+		picture, ok := tt.Find("测试图片")
+		if !ok {
+			t.Fatal("rendered image is missing")
+		}
+		got := float32(st.LineTop(3) - st.LineTop(2))
+		if abs(got-picture.H) > 1 {
+			t.Fatalf("at width %g, image block reserves %g high, image renders %g high", width, got, picture.H)
 		}
 	}
 }

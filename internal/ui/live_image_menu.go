@@ -17,17 +17,19 @@ import (
 )
 
 func (l *liveReader) renderLiveImages(block liveBlock) {
-	width := l.st.TextWidth()
-	if quote, ok := l.projection.quoteAt(l.st.Buffer.Snapshot().LineOf(block.start)); ok {
-		width -= liveQuoteInset(l.ctx.th) * float32(quote.depth)
-	}
+	width := l.imageContentWidth(block)
+	index := 0
 	imageBlockLayout(block.images, func(item mdxmd.ImageItem) {
+		itemIndex := index
+		index++
 		source := liveRange{item.Start, item.End}
 		if len(block.images.Items) == 1 {
 			source = block.liveRange
 		}
 		loadImageItem(l.ctx.images, l.ctx.baseDir, item, l.ctx.onMediaLoad, func(result imageLoadResult, retry func()) {
-			l.liveImageItem(item, source, width, result, retry, openLiveImageWindow)
+			styles := l.imageZoomStyles(block.start, itemIndex, item, width, result)
+			styles.wrapper = append(l.imageAlignPose(block, itemIndex), styles.wrapper...)
+			l.liveImageItem(item, source, width, result, retry, openLiveImageWindow, styles)
 		})
 	})
 }
@@ -151,7 +153,7 @@ func imageRemovalRange(src string, block mdxmd.ImageBlock, item mdxmd.ImageItem)
 	return start, end, true
 }
 
-func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, width float32, result imageLoadResult, retry func(), openImage func(string, ui.ImageSource)) {
+func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, width float32, result imageLoadResult, retry func(), openImage func(string, ui.ImageSource), styles liveImageStyles) {
 	c := ui.Current()
 	snap := l.st.Buffer.Snapshot()
 	setZoom := func(percent float32) {
@@ -163,14 +165,16 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 			return
 		}
 		src := current.String()
-		block, target, ok := l.imageBlockTarget(item)
+		liveBlock, target, ok := l.liveImageBlockTarget(item)
 		if !ok {
 			return
 		}
+		block := liveBlock.images
 		start, end, replacement, ok := mdxmd.RewriteImageZoom(src, block, target, percent)
 		if !ok || src[start:end] == replacement {
 			return
 		}
+		l.startImageZoomMotion(liveBlock, target, item, imageDisplayScale(mdxmd.ImageItem{Zoom: percent / 100}))
 		sel := l.st.Selection()
 		l.st.Buffer.Edit(editor.Edit{Start: start, End: end, Text: replacement})
 		delta := len(replacement) - (end - start)
@@ -197,10 +201,11 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		if current.Version() != snap.Version() {
 			return
 		}
-		block, _, ok := l.imageBlockTarget(item)
+		liveBlock, _, ok := l.liveImageBlockTarget(item)
 		if !ok {
 			return
 		}
+		block := liveBlock.images
 		src := current.String()
 		edits, ok := mdxmd.RewriteImageAlign(src, block, align)
 		if !ok || len(edits) != 1 {
@@ -210,6 +215,7 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		if edit.Start < 0 || edit.End < edit.Start || edit.End > len(src) {
 			return
 		}
+		l.startImageAlignMotion(liveBlock, block.Align, align)
 		sel := l.st.Selection()
 		l.st.Buffer.Edit(editor.Edit{Start: edit.Start, End: edit.End, Text: edit.Text})
 		delta := len(edit.Text) - (edit.End - edit.Start)
@@ -271,6 +277,9 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 	}
 	if item.WidthPct > 0 && result.status == imgReady {
 		wrapper.Style(s.Width(s.Length(max(0, width) * imageDisplayWidthPercent(item) / 100)))
+	}
+	if len(styles.wrapper) > 0 {
+		wrapper.Style(styles.wrapper...)
 	}
 	wrapper.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind != ui.PointerPress || ev.Button != 0 {
@@ -348,7 +357,7 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 			if display.WidthPct > 0 && result.status == imgReady {
 				display = imageFillWidth(display)
 			}
-			renderImageItem(display, result, nil, retry)
+			renderImageItem(display, result, nil, retry, styles.image...)
 		})
 	})
 
@@ -385,14 +394,19 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 }
 
 func (l *liveReader) imageBlockTarget(item mdxmd.ImageItem) (mdxmd.ImageBlock, int, bool) {
+	block, index, ok := l.liveImageBlockTarget(item)
+	return block.images, index, ok
+}
+
+func (l *liveReader) liveImageBlockTarget(item mdxmd.ImageItem) (liveBlock, int, bool) {
 	for _, block := range l.projection.blocks {
 		for index, candidate := range block.images.Items {
 			if candidate.Start == item.Start && candidate.End == item.End {
-				return block.images, index, true
+				return block, index, true
 			}
 		}
 	}
-	return mdxmd.ImageBlock{}, 0, false
+	return liveBlock{}, 0, false
 }
 
 func liveImagePanelStyle(panel ui.Element, width float32) {
