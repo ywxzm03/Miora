@@ -11,8 +11,10 @@ import (
 	"mdx/internal/markdownview"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 	"mdx/internal/media"
+	"mdx/internal/settings"
 )
 
 // previewRenderCtx 在顶层视图、列表和 details 内容之间共享 Markdown 渲染依赖。
@@ -67,9 +69,12 @@ func readerEdgeFadeOpacity(distance, padding, fadeHeight float32) float32 {
 	return min(1, max(0, distance-padding)/fadeHeight)
 }
 
-func readerTextMaxWidth(readerWidth, immersive, horizontalPadding float32) float32 {
-	capWidth := readerNormalTextMaxWidth +
-		(readerImmersiveTextMaxWidth-readerNormalTextMaxWidth)*immersive
+func readerTextMaxWidth(readerWidth, immersive, horizontalPadding, immersiveCap float32) float32 {
+	if immersiveCap <= 0 {
+		immersiveCap = readerImmersiveTextMaxWidth
+	}
+	normalCap := max(float32(480), immersiveCap-(readerImmersiveTextMaxWidth-readerNormalTextMaxWidth))
+	capWidth := normalCap + (immersiveCap-normalCap)*immersive
 	return min(max(0, readerWidth-2*horizontalPadding), capWidth)
 }
 
@@ -160,16 +165,16 @@ func conflictBannerView(a *app.App, tab *app.Tab) {
 		).Children(func() {
 			ui.Text(func() string {
 				if tab.Conflict.Get() == app.ConflictDeleted {
-					return "原文件已在磁盘被删除，保存将按原路径重新创建"
+					return l10n.T("原文件已在磁盘被删除，保存将按原路径重新创建")
 				}
-				return "磁盘文件已被其他程序修改，当前内存保留你的未保存更改"
+				return l10n.T("磁盘文件已被其他程序修改，当前内存保留你的未保存更改")
 			}).Style(s.FontSize(12.5), s.TextColor(lightPalette.TextPrimary))
 
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Show(func() bool { return tab.Conflict.Get() == app.ConflictChanged }, func() {
-					bannerButton("从磁盘重载", func() { a.ReloadTab(tab) })
+					bannerButton(l10n.T("从磁盘重载"), func() { a.ReloadTab(tab) })
 				})
-				bannerButton("覆盖保存", func() { a.ForceSaveTab(tab) })
+				bannerButton(l10n.T("覆盖保存"), func() { a.ForceSaveTab(tab) })
 			})
 		})
 	})
@@ -201,6 +206,20 @@ var editorCursorMotion = &ui.Animation{
 	Ease:     ui.EaseOut,
 }
 
+func applyEditorTypography(ed *editor.State, gen settings.GeneralConfig) {
+	gen = gen.Normalized()
+	ed.Font = editor.Font{
+		Family: editorFontFamily(gen.FontFamily),
+		Size:   float32(gen.FontSize),
+	}
+	ed.LineHeight = gen.LineHeight
+	if gen.CursorMotion {
+		ed.CursorMotion = editorCursorMotion
+	} else {
+		ed.CursorMotion = nil
+	}
+}
+
 func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.SoftWrap = true
 	ed.LineNumbers = editor.LineNumbersOff
@@ -211,10 +230,8 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.NoScrollPastEnd = true
 	ed.NoScrollbars = true
 	ed.Theme = editorTheme(baseTheme)
-	ed.Font = editor.Font{Size: 16.5}
-	ed.LineHeight = 1.65
+	applyEditorTypography(ed, settings.DefaultGeneral())
 	ed.Bindings = editorBindings
-	ed.CursorMotion = editorCursorMotion
 }
 
 // editorInputMayMoveViewport 覆盖会改变编辑器滚动位置或触发自动显露光标的输入
@@ -239,7 +256,9 @@ func readerTabView(
 	editScroll *ui.Signal[float32],
 ) {
 	c := ui.Current()
+	initialGeneral := a.Settings.Peek().General
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
+	applyEditorTypography(tab.Editor, initialGeneral)
 	tab.Editor.Typewriter = a.TypewriterMode.Peek() && a.ImmersiveMode.Peek()
 	baseOnScroll := tab.Editor.OnScroll
 	tab.Editor.OnScroll = func(y float64) {
@@ -264,6 +283,8 @@ func readerTabView(
 		live = newLiveReader(tab, vb, c.OpenURL, func(line int, language string) bool {
 			return a.SetCodeBlockLanguage(tab, line, language)
 		})
+		live.ctx.th = markdownThemeFor(initialGeneral)
+		live.getSettings = a.Settings.Peek
 	}
 	baseInput := tab.Editor.OnInput
 	baseComposition := tab.Editor.CompositionRange
@@ -277,6 +298,11 @@ func readerTabView(
 		}
 	}
 	tab.Editor.OnInput = func(ev editor.InputEvent) bool {
+		if ev.Kind == editor.InputKeyDown {
+			if id, ok := matchViewAction(a.Settings.Peek(), ev.Mods, ev.Key); ok {
+				return runViewAction(a, id)
+			}
+		}
 		movesViewport := editorInputMayMoveViewport(ev.Kind)
 		if movesViewport {
 			stopOutlineScroll()
@@ -358,9 +384,10 @@ func readerTabView(
 		wrap := ui.Box().Style(
 			s.Width(s.Fill),
 			s.MaxWidth(func() float32 {
+				immersiveCap := float32(a.Settings.Get().General.ReadingWidth)
 				return min(
 					readerWidth(),
-					readerTextMaxWidth(readerWidth(), immersive.Get(), editorHorizontalPadding)+
+					readerTextMaxWidth(readerWidth(), immersive.Get(), editorHorizontalPadding, immersiveCap)+
 						2*editorHorizontalPadding,
 				)
 			}),
@@ -403,6 +430,20 @@ func readerTabView(
 					return
 				}
 				tab.Editor.Typewriter = on
+				edEl.Relayout()
+			})
+			ui.Watch(func() settings.GeneralConfig {
+				return a.Settings.Get().General
+			}, func(gen, prev settings.GeneralConfig) {
+				if gen == prev {
+					return
+				}
+				applyEditorTypography(tab.Editor, gen)
+				if live != nil {
+					live.applyTypography(c, gen)
+				} else {
+					tab.Editor.Refresh()
+				}
 				edEl.Relayout()
 			})
 			// 将留白附在最后一行之后，使它随正文滚动

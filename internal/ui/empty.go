@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 )
 
 // isWelcomeState 判断应用是否仍处于启动欢迎页。
@@ -92,7 +93,7 @@ func welcomeHero(a *app.App) {
 			s.TextColor(lightPalette.TextPrimary),
 			s.NoWrap(true),
 		)
-		ui.Text("一款轻量级 Markdown 编辑器").Style(
+		ui.Text(l10n.T("一款轻量级 Markdown 编辑器")).Style(
 			s.MarginTop(6),
 			s.FontSize(13),
 			s.TextColor(lightPalette.TextMuted),
@@ -107,14 +108,14 @@ func welcomeHero(a *app.App) {
 func welcomeOpenActions(a *app.App) {
 	// macOS 支持文件与文件夹混选
 	if a.SupportsUnifiedOpen() {
-		welcomeActionButton("打开", ui.ShortcutText(ui.Cmd, ui.KeyO), true, a.OpenAnyDialog)
+		welcomeActionButton(l10n.T("打开"), ui.ShortcutText(ui.Cmd, ui.KeyO), true, a.OpenAnyDialog)
 		return
 	}
 
 	// Windows 的文件与文件夹选择器相互独立
 	ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-		welcomeActionButton("打开文件", ui.ShortcutText(ui.Cmd, ui.KeyO), true, a.OpenFilesDialog)
-		welcomeActionButton("打开文件夹", ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyO), false, a.OpenFolderDialog)
+		welcomeActionButton(l10n.T("打开文件"), ui.ShortcutText(ui.Cmd, ui.KeyO), true, a.OpenFilesDialog)
+		welcomeActionButton(l10n.T("打开文件夹"), ui.ShortcutText(ui.Cmd|ui.Shift, ui.KeyO), false, a.OpenFolderDialog)
 	})
 }
 
@@ -158,7 +159,7 @@ func welcomeActionButton(label, shortcut string, primary bool, onClick func()) {
 func welcomeRecentSection(a *app.App) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 		ui.Box().Style(s.Padding(0, 4)).Children(func() {
-			ui.Text("最近打开").Style(
+			ui.Text(l10n.T("最近打开")).Style(
 				s.FontSize(12),
 				s.FontWeight(s.Weight(500)),
 				s.TextColor(lightPalette.TextMuted),
@@ -230,7 +231,7 @@ func recentDirRow(a *app.App, dir string, removing func() bool, remove func()) {
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
 			recentRemoveButton(dir, removing, func() s.Color { return lightPalette.RecentIconHover }, remove)
-			ui.Icon(iconChevronRight).Label("打开最近文件夹 "+dir).Style(
+			ui.Icon(iconChevronRight).Label(l10n.F("打开最近文件夹 %s", dir)).Style(
 				s.Width(13),
 				s.Height(13),
 				s.TextColor(pick(lightPalette.RecentIcon, lightPalette.RecentIconHover)),

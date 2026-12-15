@@ -3,33 +3,67 @@ package main
 import (
 	"log"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/export"
 	"mdx/internal/fileio"
+	"mdx/internal/l10n"
 	"mdx/internal/platform"
+	"mdx/internal/settings"
 	mdxui "mdx/internal/ui"
 )
 
-func buildMenu(a *app.App, documentWindow func() *mygo.Window) *mygo.Menu {
-	return mygo.NewMenu([]*mygo.MenuItem{
+func buildMenu(a *app.App, documentWindow func() *mygo.Window) (*mygo.Menu, map[settings.ActionID]*mygo.MenuItem) {
+	documentAction := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
+		return func(*mygo.MenuItem, *mygo.Window) {
+			if !a.SettingsOpen.Peek() {
+				fn()
+			}
+		}
+	}
+	st := a.Settings.Peek()
+	immersiveItem := &mygo.MenuItem{
+		Label:       l10n.T("沉浸模式"),
+		Accelerator: settings.MenuAccelerator(st.Shortcut(settings.ActionImmersiveMode)),
+		Click:       documentAction(func() { a.ToggleImmersiveMode() }),
+	}
+	typewriterItem := &mygo.MenuItem{
+		Label:       l10n.T("打字机模式"),
+		Accelerator: settings.MenuAccelerator(st.Shortcut(settings.ActionTypewriterMode)),
+		Click:       documentAction(func() { a.ToggleTypewriterMode() }),
+	}
+	readerFoldItem := &mygo.MenuItem{
+		Label:       l10n.T("折叠 / 展开阅读页"),
+		Accelerator: settings.MenuAccelerator(st.Shortcut(settings.ActionToggleReaderFold)),
+		Click:       documentAction(func() { a.ToggleSidebarOpen() }),
+	}
+	dynamicItems := map[settings.ActionID]*mygo.MenuItem{
+		settings.ActionImmersiveMode:    immersiveItem,
+		settings.ActionTypewriterMode:   typewriterItem,
+		settings.ActionToggleReaderFold: readerFoldItem,
+	}
+	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu},
-		{Label: "文件", Submenu: []*mygo.MenuItem{
-			{Label: "打开文件…", Accelerator: "CmdOrCtrl+O", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.OpenFilesDialog()
-			}},
-			{Label: "打开文件夹…", Accelerator: "CmdOrCtrl+Shift+O", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.OpenFolderDialog()
+		{Label: l10n.T("文件"), Submenu: []*mygo.MenuItem{
+			{Label: l10n.T("打开文件…"), Accelerator: "CmdOrCtrl+O", Click: documentAction(func() { a.OpenFilesDialog() })},
+			{Label: l10n.T("打开文件夹…"), Accelerator: "CmdOrCtrl+Shift+O", Click: documentAction(func() { a.OpenFolderDialog() })},
+			mygo.Separator(),
+			{Label: l10n.T("保存"), Accelerator: "CmdOrCtrl+S", Click: documentAction(func() { a.SaveActiveTab() })},
+			{Label: l10n.T("导出"), Submenu: []*mygo.MenuItem{
+				{Label: l10n.T("导出为 PDF…"), Click: documentAction(func() { a.ExportActiveTab(export.FormatPDF) })},
+				{Label: l10n.T("导出为 HTML…"), Click: documentAction(func() { a.ExportActiveTab(export.FormatHTML) })},
 			}},
 			mygo.Separator(),
-			{Label: "保存", Accelerator: "CmdOrCtrl+S", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.SaveActiveTab()
+			{Label: l10n.T("设置…"), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.OpenSettings(settings.SectionGeneral)
 			}},
 			mygo.Separator(),
-			{Label: "关闭标签页", Accelerator: "CmdOrCtrl+W", Click: func(_ *mygo.MenuItem, focused *mygo.Window) {
+			{Label: l10n.T("关闭标签页"), Accelerator: "CmdOrCtrl+W", Click: func(_ *mygo.MenuItem, focused *mygo.Window) {
 				if focused != nil && focused != documentWindow() {
 					focused.Close()
 					return
@@ -41,21 +75,17 @@ func buildMenu(a *app.App, documentWindow func() *mygo.Window) *mygo.Menu {
 			{Role: mygo.RoleClose},
 		}},
 		{Role: mygo.RoleEditMenu},
-		{Label: "视图", Submenu: []*mygo.MenuItem{
-			{Label: "沉浸模式", Accelerator: "CmdOrCtrl+Shift+Enter", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ToggleImmersiveMode()
-			}},
-			{Label: "显示 / 隐藏侧边栏", Accelerator: "CmdOrCtrl+\\", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ToggleSidebarOpen()
-			}},
-			{Label: "切换文件 / 大纲", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ToggleSidebarMode()
-			}},
+		{Label: l10n.T("视图"), Submenu: []*mygo.MenuItem{
+			readerFoldItem,
+			immersiveItem,
+			typewriterItem,
+			{Label: l10n.T("切换文件 / 大纲"), Click: documentAction(func() { a.ToggleSidebarMode() })},
 			mygo.Separator(),
 			{Role: mygo.RoleToggleFullScreen},
 		}},
 		{Role: mygo.RoleWindowMenu},
 	})
+	return menu, dynamicItems
 }
 
 func openArgPaths(a *app.App, args []string) {
@@ -69,21 +99,83 @@ func openArgPaths(a *app.App, args []string) {
 	a.OpenPaths(paths, false)
 }
 
+func settingsWindowRect(parent *mygo.Window) mygo.Rectangle {
+	const (
+		idealW = 860
+		idealH = 632
+		minW   = 520
+		minH   = 400
+		margin = 56
+	)
+	if parent == nil || parent.IsDestroyed() {
+		return mygo.Rectangle{Width: idealW, Height: idealH}
+	}
+	b := parent.Bounds()
+	w := min(idealW, max(minW, b.Width-margin))
+	h := min(idealH, max(minH, b.Height-margin))
+	return mygo.Rectangle{
+		X:      b.X + (b.Width-w)/2,
+		Y:      b.Y + (b.Height-h)/2,
+		Width:  w,
+		Height: h,
+	}
+}
+
 func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
 
 	var (
-		win     *mygo.Window
-		pending []string
+		win          *mygo.Window
+		settingsWin  *mygo.Window
+		pending      []string
+		dynamicMenus map[settings.ActionID]*mygo.MenuItem
+		menuReady    bool
 	)
+	syncSettingsBounds := func() {
+		if settingsWin == nil || settingsWin.IsDestroyed() || win == nil || win.IsDestroyed() {
+			return
+		}
+		rect := settingsWindowRect(win)
+		if settingsWin.Bounds() != rect {
+			settingsWin.SetBounds(rect)
+		}
+	}
+	setModalLock := func(parent, modal *mygo.Window) {
+		var pHandle, mHandle uintptr
+		if parent != nil && !parent.IsDestroyed() {
+			pHandle = parent.NativeHandle()
+		}
+		if modal != nil && !modal.IsDestroyed() {
+			mHandle = modal.NativeHandle()
+		}
+		mygo.RunOnMain(func() {
+			platform.SetParentModalLock(pHandle, mHandle)
+		})
+	}
 
 	dialogs := platform.NewDialogs()
-	controller := app.New(app.Config{
-		Dialogs: dialogs,
-		Watcher: platform.Watcher{},
-		Recent:  fileio.NewRecentFileStore(fileio.DefaultRecentStorePath()),
+	var controller *app.App
+	refreshMenu := func() {
+		if !menuReady || controller == nil {
+			return
+		}
+		menu, items := buildMenu(controller, func() *mygo.Window { return win })
+		dynamicMenus = items
+		if controller.RecordingShortcut.Peek() {
+			for _, item := range dynamicMenus {
+				item.SetAccelerator("")
+			}
+		}
+		mygo.App.SetMenu(menu)
+	}
+	controller = app.New(app.Config{
+		Dialogs:  dialogs,
+		Watcher:  platform.Watcher{},
+		Recent:   fileio.NewRecentFileStore(fileio.DefaultRecentStorePath()),
+		Settings: settings.NewFileStore(settings.DefaultStorePath()),
+		Exporter: export.New(platform.NewPDFPrinter()),
 		SetWindowButtonsHidden: func(hidden bool) {
 			if win == nil {
 				return
@@ -91,6 +183,70 @@ func main() {
 			mygo.RunOnMain(func() {
 				platform.SetWindowButtonsHidden(win.NativeHandle(), hidden)
 			})
+		},
+		OnShortcutsChanged: func(st settings.Settings, paused bool) {
+			for id, item := range dynamicMenus {
+				if paused {
+					item.SetAccelerator("")
+				} else {
+					item.SetAccelerator(settings.MenuAccelerator(st.Shortcut(id)))
+				}
+			}
+		},
+		OnLanguageChanged: func(lang string) {
+			mygo.App.SetLocale(lang)
+			refreshMenu()
+			if settingsWin != nil && !settingsWin.IsDestroyed() {
+				settingsWin.SetTitle(l10n.T("设置"))
+			}
+		},
+		OnSettingsWindowChanged: func(open bool) {
+			if !open {
+				setModalLock(nil, nil)
+				if settingsWin != nil && !settingsWin.IsDestroyed() {
+					w := settingsWin
+					settingsWin = nil
+					w.Close()
+				}
+				return
+			}
+			if settingsWin != nil && !settingsWin.IsDestroyed() {
+				if !settingsWin.IsFocused() {
+					settingsWin.Focus()
+				}
+				return
+			}
+			rect := settingsWindowRect(win)
+			var pos *mygo.Point
+			if win != nil && !win.IsDestroyed() {
+				pos = &mygo.Point{X: rect.X, Y: rect.Y}
+			}
+			w := mygo.NewWindow(mygo.WindowOptions{
+				Title:             l10n.T("设置"),
+				Hidden:            true,
+				Parent:            win,
+				Modal:             runtime.GOOS != "darwin", // A macOS sheet has no traffic lights
+				Position:          pos,
+				Width:             rect.Width,
+				Height:            rect.Height,
+				DisableResize:     true,
+				DisableMove:       true,
+				DisableMinimize:   true,
+				DisableMaximize:   true,
+				DisableFullScreen: true,
+				TitleBarStyle:     mygo.TitleBarHiddenInset,
+				BackgroundColor:   "#FFFFFF",
+				Content:           ui.View(mdxui.NewSettingsView(controller)),
+			})
+			settingsWin = w
+			w.OnClosed(func() {
+				if settingsWin == w {
+					settingsWin = nil
+					controller.CloseSettings()
+				}
+			})
+			w.Show()
+			setModalLock(win, w)
 		},
 	})
 
@@ -125,7 +281,25 @@ func main() {
 	})
 
 	mygo.App.WhenReady(func() {
-		mygo.App.SetMenu(buildMenu(controller, func() *mygo.Window { return win }))
+		mygo.App.SetLanguages("zh-Hans", "en")
+		mygo.App.OnLocaleChanged(func(locale string) {
+			if controller.Settings.Peek().General.Language == settings.LanguageSystem {
+				l10n.SetSystemLocale(locale)
+				controller.SyncLanguage()
+				refreshMenu()
+				if settingsWin != nil && !settingsWin.IsDestroyed() {
+					settingsWin.SetTitle(l10n.T("设置"))
+				}
+			}
+		})
+		pref := controller.Settings.Peek().General.Language
+		mygo.App.SetLocale(pref)
+		if pref == settings.LanguageSystem {
+			l10n.SetSystemLocale(mygo.App.Locale())
+		}
+		controller.SyncLanguage()
+		menuReady = true
+		refreshMenu()
 
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         "MDX",
@@ -139,6 +313,16 @@ func main() {
 		})
 		dialogs.SetWindow(win)
 
+		win.OnMove(syncSettingsBounds)
+		win.OnResize(syncSettingsBounds)
+		win.OnEnterFullScreen(syncSettingsBounds)
+		win.OnLeaveFullScreen(syncSettingsBounds)
+		win.OnFocus(func() {
+			if settingsWin != nil && !settingsWin.IsDestroyed() {
+				settingsWin.Focus()
+			}
+		})
+
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if !controller.HasDirtyTabs() {
 				return
@@ -150,6 +334,12 @@ func main() {
 		})
 
 		win.OnClosed(func() {
+			setModalLock(nil, nil)
+			if settingsWin != nil && !settingsWin.IsDestroyed() {
+				w := settingsWin
+				settingsWin = nil
+				w.Destroy()
+			}
 			controller.Shutdown()
 		})
 

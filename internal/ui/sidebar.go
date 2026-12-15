@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 )
 
 func sidebarView(a *app.App, vb *viewBridge) {
@@ -102,17 +103,21 @@ func sidebarModeLayers(a *app.App, progress *ui.Animated, travel float32, files,
 func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Animated) {
 	ui.Row().Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center)).
 		IgnoreInput(a.SearchOpen).AccessHidden(a.SearchOpen).Children(func() {
-		sidebarModeLayers(a, modeProgress, 0, func() { sidebarTitle("文件") }, func() { sidebarTitle("大纲") })
+		filesTitle := "文件"
+		if l10n.Current() == l10n.En {
+			filesTitle = "Files"
+		}
+		sidebarModeLayers(a, modeProgress, 0, func() { sidebarTitle(filesTitle) }, func() { sidebarTitle(l10n.T("大纲")) })
 
 		ui.Show(hovered, func() {
-			sidebarHeaderButton(s.Left(12), "切换侧栏视图", a.ToggleSidebarMode, func() {
+			sidebarHeaderButton(s.Left(12), l10n.T("切换侧栏视图"), a.ToggleSidebarMode, func() {
 				ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
 					ui.Icon(iconSwitchToOutline).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
 				}, func() {
 					ui.Icon(iconSwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.OutlineToggleIcon))
 				})
 			})
-			sidebarHeaderButton(s.Right(12), "搜索", a.ToggleSearchOpen, func() {
+			sidebarHeaderButton(s.Right(12), l10n.T("搜索"), a.ToggleSearchOpen, func() {
 				ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(lightPalette.HeaderIcon))
 			})
 		})
@@ -139,8 +144,8 @@ func sidebarSearchView(a *app.App) {
 	).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.TextInput(a.SearchQuery).
-				Placeholder("搜索...").
-				Label("侧栏搜索").
+				Placeholder(l10n.T("搜索...")).
+				Label(l10n.T("侧栏搜索")).
 				OnChange(a.RebuildFileRows).
 				Style(
 					s.Width(s.Fill), s.MinWidth(0), s.Height(30), s.Padding(0, 8, 0, 28),
@@ -158,7 +163,7 @@ func sidebarSearchView(a *app.App) {
 				ui.Icon(iconSearch).Style(s.Width(15), s.Height(15), s.TextColor(lightPalette.TextMuted))
 			})
 		})
-		ui.Box().Label("取消搜索").Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleSearchOpen).Children(func() {
+		ui.Box().Label(l10n.T("取消搜索")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleSearchOpen).Children(func() {
 			ui.Icon(iconClose).Style(s.Width(17), s.Height(17))
 		})
 	})

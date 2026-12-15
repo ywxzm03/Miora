@@ -11,59 +11,82 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
+	"mdx/internal/export"
 	"mdx/internal/fileio"
+	"mdx/internal/l10n"
 	"mdx/internal/markdown"
+	"mdx/internal/settings"
 	"mdx/internal/workspace"
 )
 
-const defaultOutlineDebounce = 150 * time.Millisecond
+const (
+	defaultOutlineDebounce  = 150 * time.Millisecond
+	defaultAutoSaveDebounce = 800 * time.Millisecond
+)
 
 // App 表示单窗口 MDX 应用的根状态控制器。
 type App struct {
-	Tabs             *ui.Signal[[]*Tab]
-	ActiveTabID      *ui.Signal[string]
-	ImmersiveMode    *ui.Signal[bool]
-	TypewriterMode   *ui.Signal[bool]
-	SidebarMode      *ui.Signal[SidebarMode]
-	SidebarOpen      *ui.Signal[bool]
-	SidebarWidth     *ui.Signal[float32]
-	SearchOpen       *ui.Signal[bool]
-	SearchQuery      *ui.Signal[string]
-	WorkspaceRoot    *ui.Signal[string]
-	FileRows         *ui.Signal[[]workspace.FileTreeRow]
-	FileTreeFocus    *ui.Signal[string]
-	FileTreeSelected *ui.Signal[string]
-	RenamingPath     *ui.Signal[string]
-	RecentDirs       *ui.Signal[[]string]
-	ScanTruncated    *ui.Signal[bool]
-	StatusMessage    *ui.Signal[string]
-	StatusSeq        *ui.Signal[uint64]
+	Tabs              *ui.Signal[[]*Tab]
+	ActiveTabID       *ui.Signal[string]
+	ImmersiveMode     *ui.Signal[bool]
+	TypewriterMode    *ui.Signal[bool]
+	SidebarMode       *ui.Signal[SidebarMode]
+	SidebarOpen       *ui.Signal[bool]
+	SidebarWidth      *ui.Signal[float32]
+	SearchOpen        *ui.Signal[bool]
+	SearchQuery       *ui.Signal[string]
+	WorkspaceRoot     *ui.Signal[string]
+	FileRows          *ui.Signal[[]workspace.FileTreeRow]
+	FileTreeFocus     *ui.Signal[string]
+	FileTreeSelected  *ui.Signal[string]
+	RenamingPath      *ui.Signal[string]
+	RecentDirs        *ui.Signal[[]string]
+	ScanTruncated     *ui.Signal[bool]
+	StatusMessage     *ui.Signal[string]
+	StatusSeq         *ui.Signal[uint64]
+	SettingsOpen      *ui.Signal[bool]
+	SettingsSection   *ui.Signal[settings.Section]
+	Settings          *ui.Signal[settings.Settings]
+	Lang              *ui.Signal[l10n.Lang]
+	Exporting         *ui.Signal[bool]
+	RecordingShortcut *ui.Signal[bool]
 
-	workspace              *workspace.Index
-	workspaceTopLevel      string // 当前工作区会话最初打开的顶级目录
-	dialogs                DialogService
-	watcher                WatchService
-	recent                 RecentStore
-	recentSaveDone         chan struct{}
-	dirWatches             map[string]WatchHandle
-	dirWatchRef            map[string]int
-	opening                map[*pendingOpen]struct{}
-	renames                []*pendingRename
-	savingPaths            map[*Tab]string
-	saveFunc               func(path string, content []byte) (fileio.FileStamp, error)
-	postMu                 sync.RWMutex
-	postFn                 PostFunc
-	setWindowButtonsHidden func(bool)
-	outlineDebounce        time.Duration
-	closing                bool
-	ctx                    context.Context
-	cancel                 context.CancelFunc
+	workspace               *workspace.Index
+	workspaceTopLevel       string // 当前工作区会话最初打开的顶级目录
+	dialogs                 DialogService
+	watcher                 WatchService
+	recent                  RecentStore
+	recentSaveDone          chan struct{}
+	settingsStore           settings.Store
+	settingsSaveDone        chan struct{}
+	exporter                export.Service
+	onShortcutsChanged      func(settings.Settings, bool)
+	onSettingsWindowChanged func(bool)
+	onLanguageChanged       func(string)
+	dirWatches              map[string]WatchHandle
+	dirWatchRef             map[string]int
+	opening                 map[*pendingOpen]struct{}
+	renames                 []*pendingRename
+	savingPaths             map[*Tab]string
+	saveFunc                func(path string, content []byte) (fileio.FileStamp, error)
+	postMu                  sync.RWMutex
+	postFn                  PostFunc
+	setWindowButtonsHidden  func(bool)
+	outlineDebounce         time.Duration
+	autoSaveDebounce        time.Duration
+	closing                 bool
+	ctx                     context.Context
+	cancel                  context.CancelFunc
 }
 
 func New(cfg Config) *App {
 	debounce := cfg.OutlineDebounce
 	if debounce <= 0 {
 		debounce = defaultOutlineDebounce
+	}
+	autoSaveDebounce := cfg.AutoSaveDebounce
+	if autoSaveDebounce <= 0 {
+		autoSaveDebounce = defaultAutoSaveDebounce
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var initialRecent []string
@@ -74,38 +97,63 @@ func New(cfg Config) *App {
 			initialRecent = normalizeRecentDirs(loaded)
 		}
 	}
+	initialSettings := settings.Default()
+	if cfg.Settings != nil {
+		if loaded, err := cfg.Settings.Load(); err != nil {
+			slog.Warn("load settings failed", "err", err)
+		} else {
+			initialSettings = loaded.Normalized()
+		}
+	}
+	exp := cfg.Exporter
+	if exp == nil {
+		exp = export.New(nil)
+	}
+	initialLang := l10n.ApplyPreference(initialSettings.General.Language)
 	return &App{
-		Tabs:                   ui.NewSignalFunc([]*Tab(nil), nil),
-		ActiveTabID:            ui.NewSignal(""),
-		ImmersiveMode:          ui.NewSignal(false),
-		TypewriterMode:         ui.NewSignal(false),
-		SidebarMode:            ui.NewSignal(SidebarFiles),
-		SidebarOpen:            ui.NewSignal(true),
-		SidebarWidth:           ui.NewSignal[float32](260),
-		SearchOpen:             ui.NewSignal(false),
-		SearchQuery:            ui.NewSignal(""),
-		WorkspaceRoot:          ui.NewSignal(""),
-		FileRows:               ui.NewSignalFunc([]workspace.FileTreeRow(nil), nil),
-		FileTreeFocus:          ui.NewSignal(""),
-		FileTreeSelected:       ui.NewSignal(""),
-		RenamingPath:           ui.NewSignal(""),
-		RecentDirs:             ui.NewSignalFunc(initialRecent, nil),
-		ScanTruncated:          ui.NewSignal(false),
-		StatusMessage:          ui.NewSignal(""),
-		StatusSeq:              ui.NewSignal[uint64](0),
-		workspace:              workspace.NewIndex(),
-		dialogs:                cfg.Dialogs,
-		watcher:                cfg.Watcher,
-		recent:                 cfg.Recent,
-		dirWatches:             make(map[string]WatchHandle),
-		dirWatchRef:            make(map[string]int),
-		opening:                make(map[*pendingOpen]struct{}),
-		savingPaths:            make(map[*Tab]string),
-		postFn:                 cfg.Post,
-		setWindowButtonsHidden: cfg.SetWindowButtonsHidden,
-		outlineDebounce:        debounce,
-		ctx:                    ctx,
-		cancel:                 cancel,
+		Tabs:                    ui.NewSignalFunc([]*Tab(nil), nil),
+		ActiveTabID:             ui.NewSignal(""),
+		ImmersiveMode:           ui.NewSignal(false),
+		TypewriterMode:          ui.NewSignal(false),
+		SidebarMode:             ui.NewSignal(SidebarFiles),
+		SidebarOpen:             ui.NewSignal(true),
+		SidebarWidth:            ui.NewSignal[float32](260),
+		SearchOpen:              ui.NewSignal(false),
+		SearchQuery:             ui.NewSignal(""),
+		WorkspaceRoot:           ui.NewSignal(""),
+		FileRows:                ui.NewSignalFunc([]workspace.FileTreeRow(nil), nil),
+		FileTreeFocus:           ui.NewSignal(""),
+		FileTreeSelected:        ui.NewSignal(""),
+		RenamingPath:            ui.NewSignal(""),
+		RecentDirs:              ui.NewSignalFunc(initialRecent, nil),
+		ScanTruncated:           ui.NewSignal(false),
+		StatusMessage:           ui.NewSignal(""),
+		StatusSeq:               ui.NewSignal[uint64](0),
+		SettingsOpen:            ui.NewSignal(false),
+		SettingsSection:         ui.NewSignal(settings.SectionGeneral),
+		Settings:                ui.NewSignalFunc(initialSettings, nil),
+		Lang:                    ui.NewSignal(initialLang),
+		Exporting:               ui.NewSignal(false),
+		RecordingShortcut:       ui.NewSignal(false),
+		workspace:               workspace.NewIndex(),
+		dialogs:                 cfg.Dialogs,
+		watcher:                 cfg.Watcher,
+		recent:                  cfg.Recent,
+		settingsStore:           cfg.Settings,
+		exporter:                exp,
+		onShortcutsChanged:      cfg.OnShortcutsChanged,
+		onSettingsWindowChanged: cfg.OnSettingsWindowChanged,
+		onLanguageChanged:       cfg.OnLanguageChanged,
+		dirWatches:              make(map[string]WatchHandle),
+		dirWatchRef:             make(map[string]int),
+		opening:                 make(map[*pendingOpen]struct{}),
+		savingPaths:             make(map[*Tab]string),
+		postFn:                  cfg.Post,
+		setWindowButtonsHidden:  cfg.SetWindowButtonsHidden,
+		outlineDebounce:         debounce,
+		autoSaveDebounce:        autoSaveDebounce,
+		ctx:                     ctx,
+		cancel:                  cancel,
 	}
 }
 
@@ -113,6 +161,15 @@ func New(cfg Config) *App {
 func (a *App) SetPost(fn PostFunc) {
 	a.postMu.Lock()
 	a.postFn = fn
+	a.postMu.Unlock()
+}
+
+// EnsurePost installs fn as the dispatcher only when no dispatcher is set yet.
+func (a *App) EnsurePost(fn PostFunc) {
+	a.postMu.Lock()
+	if a.postFn == nil {
+		a.postFn = fn
+	}
 	a.postMu.Unlock()
 }
 
@@ -141,6 +198,7 @@ func (a *App) Shutdown() {
 		if tab.outlineTimer != nil {
 			tab.outlineTimer.Stop()
 		}
+		a.cancelAutoSave(tab)
 	}
 	for dir, h := range a.dirWatches {
 		_ = h.Close()
@@ -195,7 +253,7 @@ func (a *App) OpenAnyDialog() {
 		paths, err := u.OpenAny(a.ctx)
 		if err != nil {
 			slog.Warn("open dialog failed", "err", err)
-			a.post(func() { a.NotifyStatus("打开失败：" + err.Error()) })
+			a.post(func() { a.NotifyStatus(l10n.F("打开失败：%s", err.Error())) })
 			return
 		}
 		if len(paths) == 0 {
@@ -213,7 +271,7 @@ func (a *App) OpenFilesDialog() {
 		paths, err := a.dialogs.OpenFiles(a.ctx)
 		if err != nil {
 			slog.Warn("open files dialog failed", "err", err)
-			a.post(func() { a.NotifyStatus("打开文件失败：" + err.Error()) })
+			a.post(func() { a.NotifyStatus(l10n.F("打开文件失败：%s", err.Error())) })
 			return
 		}
 		if len(paths) == 0 {
@@ -235,7 +293,7 @@ func (a *App) OpenFolderDialog() {
 		dir, err := a.dialogs.OpenFolder(a.ctx)
 		if err != nil {
 			slog.Warn("open folder dialog failed", "err", err)
-			a.post(func() { a.NotifyStatus("打开文件夹失败：" + err.Error()) })
+			a.post(func() { a.NotifyStatus(l10n.F("打开文件夹失败：%s", err.Error())) })
 			return
 		}
 		if dir == "" {
@@ -254,7 +312,7 @@ func (a *App) OpenPaths(paths []string, notifyErr bool) {
 		info, err := os.Stat(p)
 		if err != nil {
 			if notifyErr {
-				a.NotifyStatus("无法打开：" + filepath.Base(p))
+				a.NotifyStatus(l10n.F("无法打开：%s", filepath.Base(p)))
 			}
 			continue
 		}
@@ -312,7 +370,7 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 			delete(a.opening, request)
 			if err != nil {
 				slog.Warn("read file failed", "path", path, "err", err)
-				a.NotifyStatus("无法打开文件：" + filepath.Base(path) + " (" + err.Error() + ")")
+				a.NotifyStatus(l10n.F("无法打开文件：%s (%s)", filepath.Base(path), err.Error()))
 				return
 			}
 			a.mountLoadedTab(res)
@@ -404,14 +462,14 @@ func (a *App) ToggleSidebarOpen() {
 func (a *App) ToggleImmersiveMode() {
 	if a.ImmersiveMode.Peek() {
 		a.setImmersiveMode(false)
-		a.NotifyStatus("已退出沉浸模式")
+		a.NotifyStatus(l10n.T("已退出沉浸模式"))
 		return
 	}
 	if a.ActiveTabID.Peek() == "" {
 		return
 	}
 	a.setImmersiveMode(true)
-	a.NotifyStatus("已进入沉浸状态")
+	a.NotifyStatus(l10n.T("已进入沉浸状态"))
 }
 
 func (a *App) setImmersiveMode(active bool) {
@@ -428,14 +486,14 @@ func (a *App) setImmersiveMode(active bool) {
 func (a *App) ToggleTypewriterMode() {
 	if a.TypewriterMode.Peek() {
 		a.TypewriterMode.Set(false)
-		a.NotifyStatus("已关闭打字机模式")
+		a.NotifyStatus(l10n.T("已关闭打字机模式"))
 		return
 	}
 	if a.ActiveTabID.Peek() == "" {
 		return
 	}
 	a.TypewriterMode.Set(true)
-	a.NotifyStatus("已开启打字机模式")
+	a.NotifyStatus(l10n.T("已开启打字机模式"))
 }
 
 // ToggleSearchOpen shows or hides the sidebar search field, clearing the query when closed.
@@ -489,6 +547,12 @@ func (a *App) SyncTabText(tab *Tab) {
 		dirty = true
 	}
 	tab.Dirty.Set(dirty)
+
+	if dirty && !tab.readOnly && tab.Conflict.Peek() == ConflictNone && a.Settings.Peek().General.AutoSave {
+		a.scheduleAutoSave(tab)
+	} else if !dirty {
+		a.cancelAutoSave(tab)
+	}
 
 	a.scheduleOutlineParse(tab)
 	a.syncCursorHeading(tab)

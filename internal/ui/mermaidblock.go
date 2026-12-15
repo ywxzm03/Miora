@@ -1,20 +1,20 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mdx/internal/markdownview"
 
+	"mdx/internal/l10n"
 	"mdx/internal/media"
 )
 
 func mermaidBlockView(b *markdown.CodeBlockView, mermaidRenderer *media.MermaidRenderer, th *markdown.Theme) {
 	ui.Column().
 		Role(ui.RoleGroup).
-		Label("Mermaid 图表").
+		Label(l10n.T("Mermaid 图表")).
 		Style(
 			s.Width(s.Fill),
 			s.Background(lightPalette.EditorBg),
@@ -50,7 +50,7 @@ func mermaidBlockView(b *markdown.CodeBlockView, mermaidRenderer *media.MermaidR
 						}
 						ui.Image(svg).
 							Fit(ui.Contain).
-							Label("Mermaid 图表").
+							Label(l10n.T("Mermaid 图表")).
 							Style(imgStyle)
 					})
 				})
@@ -68,7 +68,7 @@ func renderMermaidError(th *markdown.Theme, src string, err error) {
 			s.BorderStyle(s.Solid),
 			s.BorderColor(s.Hex("#FECACA")),
 		).Children(func() {
-			ui.Text(fmt.Sprintf("Mermaid 渲染失败：%v", err)).Style(
+			ui.Text(l10n.F("Mermaid 渲染失败：%v", err)).Style(
 				s.FontSize(12.5),
 				s.TextColor(s.Hex("#B91C1C")),
 			)

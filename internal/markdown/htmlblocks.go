@@ -116,9 +116,6 @@ func ParseDetailsBlock(raw string) (DetailsBlock, bool) {
 	}
 	bodyRaw = strings.TrimRight(bodyRaw, " \t\r\n")
 
-	if summary == "" {
-		summary = "详细信息"
-	}
 	return DetailsBlock{
 		Open:           defaultOpen,
 		Summary:        summary,

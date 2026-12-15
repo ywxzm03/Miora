@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+
+	"mdx/internal/l10n"
 )
 
 // pasteImage turns a clipboard PNG into an image block instead of letting
@@ -62,7 +64,7 @@ func (l *liveReader) pasteImage(ev editor.InputEvent) bool {
 	}
 	text := strings.Join(images, "\n\n")
 	l.insertPastedImageBlock(text)
-	c.Toast("已粘贴图片")
+	c.Toast(l10n.T("已粘贴图片"))
 	return true
 }
 
@@ -70,11 +72,11 @@ func (l *liveReader) insertPastedImage(encoded []byte, ext string) bool {
 	c := ui.Current()
 	src, err := l.writePastedImage(encoded, ext)
 	if err != nil {
-		c.Toast("无法保存粘贴的图片")
+		c.Toast(l10n.T("无法保存粘贴的图片"))
 		return true
 	}
 	l.insertPastedImageBlock(pastedImageHTML(src))
-	c.Toast("已粘贴图片")
+	c.Toast(l10n.T("已粘贴图片"))
 	return true
 }
 

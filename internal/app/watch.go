@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"mdx/internal/fileio"
+	"mdx/internal/l10n"
 )
 
 func (a *App) watchTabDir(filePath string) {
@@ -101,7 +102,7 @@ func (a *App) handleDirWatchEvent(dir string) {
 					return
 				}
 				if !tab.Dirty.Peek() && tab.Editor.Buffer.Version() == item.textVer {
-					a.applyDiskReload(tab, res, "文件已从磁盘重载")
+					a.applyDiskReload(tab, res, l10n.T("文件已从磁盘重载"))
 					return
 				}
 				tab.Conflict.Set(ConflictChanged)

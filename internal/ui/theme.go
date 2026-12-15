@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/syntax"
 	"mdx/internal/markdownview"
+	"mdx/internal/settings"
 )
 
 // palette 定义应用配色与尺寸常量。
@@ -181,6 +182,22 @@ func markdownTheme() *markdown.Theme {
 			{Size: 1.16, Weight: s.Weight(600), Color: lightPalette.TextSecondary, Top: 0.98, Bottom: 0.3},
 		},
 	}
+}
+
+func markdownThemeFor(gen settings.GeneralConfig) *markdown.Theme {
+	gen = gen.Normalized()
+	th := markdownTheme()
+	th.Font = gen.FontFamily
+	th.FontSize = float32(gen.FontSize)
+	th.LineHeight = gen.LineHeight
+	return th
+}
+
+func editorFontFamily(family string) string {
+	if family == "" {
+		return "system-ui"
+	}
+	return family
 }
 
 func editorTheme(base *ui.Theme) *editor.Theme {

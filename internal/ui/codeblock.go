@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/syntax"
 	"mdx/internal/markdownview"
 
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 )
 
@@ -32,9 +33,9 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 	}
 
 	displayInit, _ := mdxmd.NormalizeCodeLanguage(initialLang)
-	groupLabel := "代码块"
+	groupLabel := l10n.T("代码块")
 	if displayInit != "" {
-		groupLabel = "代码块 " + displayInit
+		groupLabel = l10n.F("代码块 %s", displayInit)
 	}
 
 	ui.Column().
@@ -111,7 +112,7 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 	).Children(func() {
 		trigger := ui.Row().
 			Role(ui.RoleButton).
-			Label("切换代码块语言").
+			Label(l10n.T("切换代码块语言")).
 			Focusable().
 			Style(s.Dynamic(func() s.Attr {
 				base := s.Of(
@@ -140,9 +141,9 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 			ui.Text(func() string {
 				display, _ := mdxmd.NormalizeCodeLanguage(currentLang.Get())
 				if display == "" {
-					return "纯文本"
+					return l10n.T("纯文本")
 				}
-				return display
+				return l10n.T(display)
 			}).Style(
 				s.FontSize(12),
 				s.FontWeight(s.Weight(500)),
@@ -155,7 +156,7 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 		ui.Spacer()
 
 		ui.Row().
-			Label("代码块右上角").
+			Label(l10n.T("代码块右上角")).
 			Style(
 				s.Width(56),
 				s.Height(32),
@@ -170,12 +171,12 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 				ui.Show(func() bool { return copyHovered.Get() || copied.Get() }, func() {
 					ui.Box().
 						Role(ui.RoleButton).
-						Label("复制代码").
+						Label(l10n.T("复制代码")).
 						Tooltip(func() string {
 							if copied.Get() {
-								return "已复制"
+								return l10n.T("已复制")
 							}
-							return "复制代码"
+							return l10n.T("复制代码")
 						}).
 						Focusable().
 						Style(
@@ -230,8 +231,8 @@ func codeLanguagePopover(
 		)
 
 		ui.TextInput(filter).
-			Placeholder("搜索语言…").
-			Label("搜索代码语言").
+			Placeholder(l10n.T("搜索语言…")).
+			Label(l10n.T("搜索代码语言")).
 			Style(
 				s.Width(s.Fill),
 				s.Radius(6),
@@ -273,9 +274,10 @@ func codeLanguagePopover(
 							textWeight = s.Weight(600)
 							textColor = lightPalette.TextPrimary
 						}
+						choiceLabel := l10n.T(choice.Label)
 						ui.Row().
 							Role(ui.RoleOption).
-							Label("选择语言 " + choice.Label).
+							Label(l10n.F("选择语言 %s", choiceLabel)).
 							Style(rowStyle).
 							OnClick(func() {
 								open.Set(false)
@@ -283,7 +285,7 @@ func codeLanguagePopover(
 								onSelect(choice.ID)
 							}).
 							Children(func() {
-								ui.Text(choice.Label).Style(
+								ui.Text(choiceLabel).Style(
 									s.FontSize(12.5),
 									s.FontWeight(textWeight),
 									s.TextColor(textColor),
@@ -295,7 +297,7 @@ func codeLanguagePopover(
 					}
 					if matched == 0 {
 						ui.Box().Style(s.Width(s.Fill), s.Padding(10, 8), s.Align(s.Center)).Children(func() {
-							ui.Text("无匹配语言").Style(s.FontSize(12), s.TextColor(lightPalette.TextMuted)).Unselectable()
+							ui.Text(l10n.T("无匹配语言")).Style(s.FontSize(12), s.TextColor(lightPalette.TextMuted)).Unselectable()
 						})
 					}
 				})

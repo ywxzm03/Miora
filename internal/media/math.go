@@ -10,6 +10,7 @@ import (
 
 	"github.com/caelyreth/untie"
 	"github.com/caelyreth/untie/display"
+	untiesvg "github.com/caelyreth/untie/encode/svg"
 )
 
 //go:embed assets/STIXTwoMath.otf
@@ -93,6 +94,21 @@ func (m *MathRenderer) Render(tex string, displayMode bool, fontSize float32) (*
 		return nil, err
 	}
 	return nil, errors.New("math layout produced empty box")
+}
+
+// RenderSVG encodes a TeX expression as standalone SVG and returns its baseline descent.
+func (m *MathRenderer) RenderSVG(tex string, displayMode bool, fontSize float32) (svg string, descent float32, err error) {
+	box, err := m.Render(tex, displayMode, fontSize)
+	if err != nil {
+		return "", 0, err
+	}
+	opts := untiesvg.DefaultOptions()
+	opts.Padding = 1
+	data, err := untiesvg.Marshal(box, &opts)
+	if err != nil {
+		return "", 0, err
+	}
+	return string(data), box.Descent + opts.Padding, nil
 }
 
 type systemFontCandidate struct {

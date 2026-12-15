@@ -1,0 +1,96 @@
+package settings
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestDefaultShortcutsAreUniqueAndOnlyExistingOnesFilled(t *testing.T) {
+	def := Default()
+	expectedDefaults := map[ActionID]string{
+		ActionBold:           "CmdOrCtrl+B",
+		ActionItalic:         "CmdOrCtrl+I",
+		ActionStrikethrough:  "CmdOrCtrl+U",
+		ActionInlineCode:     "CmdOrCtrl+E",
+		ActionImmersiveMode:  "CmdOrCtrl+Shift+Enter",
+		ActionTypewriterMode: "CmdOrCtrl+Shift+P",
+	}
+	seen := make(map[string]ActionID, len(expectedDefaults))
+	for _, sp := range ShortcutSpecs() {
+		got := def.Shortcut(sp.ID)
+		if want := expectedDefaults[sp.ID]; got != want {
+			t.Fatalf("action %q default = %q, want %q", sp.ID, got, want)
+		}
+		if got == "" {
+			continue
+		}
+		if prev, dup := seen[got]; dup {
+			t.Fatalf("duplicate default shortcut %q for %q and %q", got, prev, sp.ID)
+		}
+		seen[got] = sp.ID
+	}
+}
+
+func TestNormalizeAccelerator(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"shift+cmdorctrl+enter", "CmdOrCtrl+Shift+Enter"},
+		{"Cmd+\\", "CmdOrCtrl+Backslash"},
+		{"cmd+shift+.", "CmdOrCtrl+Shift+Period"},
+		{"alt+cmd+c", "CmdOrCtrl+Alt+C"},
+		{"  ", ""},
+	}
+	for _, tc := range cases {
+		if got := NormalizeAccelerator(tc.in); got != tc.want {
+			t.Fatalf("NormalizeAccelerator(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestConflictDetectionAndStoreRoundTrip(t *testing.T) {
+	store := NewFileStore(filepath.Join(t.TempDir(), "settings.json"))
+	st := Default()
+	if sp, ok := st.ConflictWith(ActionBold, "CmdOrCtrl+I"); !ok || sp.ID != ActionItalic {
+		t.Fatalf("expected conflict with italic, got (%+v, %v)", sp, ok)
+	}
+	if _, ok := st.ConflictWith(ActionItalic, "CmdOrCtrl+I"); ok {
+		t.Fatal("action should not conflict with itself")
+	}
+
+	st.Shortcuts[ActionBold] = "" // intentionally cleared default
+	st.Shortcuts[ActionHeading1] = "CmdOrCtrl+Shift+1"
+	st.General = GeneralConfig{
+		Language:     LanguageEn,
+		FontSize:     20,
+		FontFamily:   FontFamilySerif,
+		LineHeight:   1.9,
+		ReadingWidth: 1060,
+		CursorMotion: false,
+		AutoSave:     true,
+	}
+
+	if err := store.Save(st); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	loaded, err := store.Load()
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if got := loaded.Shortcut(ActionBold); got != "" {
+		t.Fatalf("cleared bold shortcut = %q, want empty", got)
+	}
+	if got := loaded.Shortcut(ActionHeading1); got != "CmdOrCtrl+Shift+1" {
+		t.Fatalf("heading1 shortcut = %q, want CmdOrCtrl+Shift+1", got)
+	}
+	if got := loaded.Shortcut(ActionHeading2); got != "" {
+		t.Fatalf("untouched heading2 shortcut = %q, want empty", got)
+	}
+	if !loaded.IsShortcutModified(ActionBold) || !loaded.IsShortcutModified(ActionHeading1) || loaded.IsShortcutModified(ActionItalic) {
+		t.Fatal("IsShortcutModified mismatch")
+	}
+	if loaded.General != st.General {
+		t.Fatalf("loaded general = %+v, want %+v", loaded.General, st.General)
+	}
+}

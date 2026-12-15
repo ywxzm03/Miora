@@ -8,6 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
+
+	"mdx/internal/l10n"
 )
 
 type liveTableMenuTarget struct {
@@ -132,12 +134,12 @@ func (l *liveReader) buildTableMenu(m *ui.Menu, target liveTableMenuTarget, edit
 			edited()
 		}
 	}
-	m.Item("向上增加一行").OnClick(apply(func(snap editor.Snapshot) { l.insertTableRow(snap, row, column, true) }))
-	m.Item("向下增加一行").OnClick(apply(func(snap editor.Snapshot) { l.insertTableRow(snap, row, column, false) }))
-	m.Item("向左增加一列").OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column, true) }))
-	m.Item("向右增加一列").OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column+1, true) }))
+	m.Item(l10n.T("向上增加一行")).OnClick(apply(func(snap editor.Snapshot) { l.insertTableRow(snap, row, column, true) }))
+	m.Item(l10n.T("向下增加一行")).OnClick(apply(func(snap editor.Snapshot) { l.insertTableRow(snap, row, column, false) }))
+	m.Item(l10n.T("向左增加一列")).OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column, true) }))
+	m.Item(l10n.T("向右增加一列")).OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column+1, true) }))
 	m.Separator()
-	m.Submenu("列对齐方式", func(sub *ui.Menu) {
+	m.Submenu(l10n.T("列对齐方式"), func(sub *ui.Menu) {
 		align := row.cells[column].align
 		if align == parser.AlignNone {
 			align = parser.AlignLeft
@@ -146,15 +148,15 @@ func (l *liveReader) buildTableMenu(m *ui.Menu, target liveTableMenuTarget, edit
 			label string
 			align parser.Align
 		}{{"左对齐", parser.AlignLeft}, {"居中对齐", parser.AlignCenter}, {"右对齐", parser.AlignRight}} {
-			sub.Item(option.label).Radio(align == option.align).OnClick(apply(func(snap editor.Snapshot) {
+			sub.Item(l10n.T(option.label)).Radio(align == option.align).OnClick(apply(func(snap editor.Snapshot) {
 				l.alignTableColumn(snap, target.row, column, option.align)
 			}))
 		}
 	})
 	m.Separator()
-	m.Item("删除当前行").Danger().Disabled(row.header && row.rowCount == 1).OnClick(apply(func(snap editor.Snapshot) { l.deleteTableRow(snap, target.row, column) }))
-	m.Item("删除当前列").Danger().Disabled(row.columns == 1).OnClick(apply(func(snap editor.Snapshot) {
+	m.Item(l10n.T("删除当前行")).Danger().Disabled(row.header && row.rowCount == 1).OnClick(apply(func(snap editor.Snapshot) { l.deleteTableRow(snap, target.row, column) }))
+	m.Item(l10n.T("删除当前列")).Danger().Disabled(row.columns == 1).OnClick(apply(func(snap editor.Snapshot) {
 		l.editTableColumn(snap, target.row, column, false)
 	}))
-	m.Item("删除表格").Danger().OnClick(apply(func(snap editor.Snapshot) { l.deleteWholeTable(snap, target.row) }))
+	m.Item(l10n.T("删除表格")).Danger().OnClick(apply(func(snap editor.Snapshot) { l.deleteWholeTable(snap, target.row) }))
 }

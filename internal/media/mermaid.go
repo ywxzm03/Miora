@@ -24,6 +24,20 @@ func NewMermaidRenderer() *MermaidRenderer {
 	}
 }
 
+// RenderRawSVG renders Mermaid syntax directly to standalone SVG bytes.
+func (m *MermaidRenderer) RenderRawSVG(src string) ([]byte, error) {
+	key := strings.TrimSpace(src)
+	if key == "" {
+		return nil, errors.New("empty mermaid diagram")
+	}
+	return mermaid.Render(
+		key,
+		mermaid.WithTheme(mermaid.Default),
+		mermaid.WithBackground("#FFFFFF"),
+		mermaid.WithPadding(16),
+	)
+}
+
 func (m *MermaidRenderer) RenderSVG(src string) (*ui.SVG, error) {
 	key := strings.TrimSpace(src)
 	if key == "" {
@@ -37,12 +51,7 @@ func (m *MermaidRenderer) RenderSVG(src string) (*ui.SVG, error) {
 	}
 	m.mu.Unlock()
 
-	raw, err := mermaid.Render(
-		key,
-		mermaid.WithTheme(mermaid.Default),
-		mermaid.WithBackground("#FFFFFF"),
-		mermaid.WithPadding(16),
-	)
+	raw, err := m.RenderRawSVG(src)
 	if err != nil {
 		return nil, err
 	}

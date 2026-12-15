@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 	"mdx/internal/workspace"
 )
 
@@ -138,7 +139,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			// 搜索命中扫描上限时提示
 			ui.Show(func() bool { return a.ScanTruncated.Get() && searching() }, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(4, 14)).Children(func() {
-					ui.Text("文件过多，仅索引前 20,000 项").Style(
+					ui.Text(l10n.T("文件过多，仅索引前 20,000 项")).Style(
 						s.FontSize(11),
 						s.TextColor(lightPalette.TextMuted),
 					)
@@ -149,9 +150,9 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).PopoverMenu(blankMenu).Children(func() {
 					sidebarEmptyNotice(func() string {
 						if searching() {
-							return "无匹配结果"
+							return l10n.T("无匹配结果")
 						}
-						return "暂无文件"
+						return l10n.T("暂无文件")
 					})
 					ui.Box().Style(s.Grow(1))
 				})
@@ -283,9 +284,9 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			}).Children(func() {
 				ui.Box().Label(func() string {
 					if expanded.Get() {
-						return "收起 " + rowData.Name
+						return l10n.F("收起 %s", rowData.Name)
 					}
-					return "展开 " + rowData.Name
+					return l10n.F("展开 %s", rowData.Name)
 				}).Role(ui.RoleButton).Style(
 					s.Width(16),
 					s.Height(16),

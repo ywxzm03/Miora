@@ -8,6 +8,7 @@ import (
 	"github.com/caelyreth/untie/render"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"mdx/internal/l10n"
 	"mdx/internal/markdownview"
 
 	"mdx/internal/media"
@@ -29,7 +30,7 @@ func displayMathView(mathRenderer *media.MathRenderer, th *markdown.Theme, tex s
 	ink := th.Text
 	ui.Column().
 		Role(ui.RoleImage).
-		Label("数学公式").
+		Label(l10n.T("数学公式")).
 		Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),

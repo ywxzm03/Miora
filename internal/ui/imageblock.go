@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 	"mdx/internal/media"
 )
@@ -143,7 +144,7 @@ func renderLoadedImage(item mdxmd.ImageItem, src ui.ImageSource, onLink func(str
 	imgStyle := imageDisplayStyle(item, src)
 	label := item.Alt
 	if label == "" {
-		label = "图片"
+		label = l10n.T("图片")
 	}
 
 	emit := func() {
@@ -187,9 +188,9 @@ func renderLoadedImage(item mdxmd.ImageItem, src ui.ImageSource, onLink func(str
 }
 
 func renderLoadingImage(item mdxmd.ImageItem) {
-	caption := "加载图片中…"
+	caption := l10n.T("加载图片中…")
 	if alt := strings.TrimSpace(item.Alt); alt != "" && len([]rune(alt)) <= 24 {
-		caption = "加载图片中 · " + alt
+		caption = l10n.F("加载图片中 · %s", alt)
 	}
 	ui.Row().
 		Role(ui.RoleImage).
@@ -211,9 +212,9 @@ func renderLoadingImage(item mdxmd.ImageItem) {
 }
 
 func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
-	title := "图片加载失败"
+	title := l10n.T("图片加载失败")
 	if alt := strings.TrimSpace(item.Alt); alt != "" {
-		title = "图片加载失败 · " + alt
+		title = l10n.F("图片加载失败 · %s", alt)
 	}
 	ui.Row().
 		Role(ui.RoleImage).
@@ -250,7 +251,7 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 			if canRetry {
 				ui.Box().
 					Role(ui.RoleButton).
-					Label("重试加载图片").
+					Label(l10n.T("重试加载图片")).
 					Style(
 						s.Padding(3, 9),
 						s.Radius(6),
@@ -264,7 +265,7 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 					).
 					OnClick(onRetry).
 					Children(func() {
-						ui.Text("重试").Style(s.FontSize(12), s.TextColor(lightPalette.TextPrimary)).Unselectable()
+						ui.Text(l10n.T("重试")).Style(s.FontSize(12), s.TextColor(lightPalette.TextPrimary)).Unselectable()
 					})
 			}
 		})

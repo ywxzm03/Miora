@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
+	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 )
 
@@ -25,7 +26,7 @@ func outlineTreeView(a *app.App, vb *viewBridge) {
 	ui.DynamicOn(a.ActiveTabID.Get, func(tabID string) {
 		tab := a.TabByID(tabID)
 		if tab == nil {
-			sidebarEmptyNotice(func() string { return "暂无大纲" })
+			sidebarEmptyNotice(func() string { return l10n.T("暂无大纲") })
 			return
 		}
 
@@ -40,9 +41,9 @@ func outlineTreeView(a *app.App, vb *viewBridge) {
 		ui.Show(func() bool { return len(rowsMemo.Get()) == 0 }, func() {
 			sidebarEmptyNotice(func() string {
 				if a.SearchQuery.Get() != "" {
-					return "无匹配结果"
+					return l10n.T("无匹配结果")
 				}
-				return "暂无大纲"
+				return l10n.T("暂无大纲")
 			})
 		}, func() {
 			ui.ScrollView().Style(
