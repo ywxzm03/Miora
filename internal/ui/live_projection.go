@@ -891,17 +891,26 @@ func (p *liveProjection) table(snap editor.Snapshot, table int) {
 			if column < len(tableBlock.Align) {
 				align = tableBlock.Align[column]
 			}
-			start := b.Start
+			start, end := b.Start, b.End
 			if start == b.End && start > row.Start && start < view.end && source[start] == '|' {
 				// Keep one padding character as the editable range of an empty cell.
 				if ch := source[start-1]; ch == ' ' || ch == '\t' {
 					start--
 				}
 			}
+			if b.Start < b.End {
+				// 保留用户键入的尾随空格，最后一个空格仍作为竖线前的排版间隔
+				for end < view.end && (source[end] == ' ' || source[end] == '\t') {
+					end++
+				}
+				if end > b.End && end < view.end && source[end] == '|' {
+					end--
+				}
+			}
 			inlines := d.Inlines(c)
 			p.collectFormats(inlines, 0)
 			p.collectInlineSyntax(source, inlines, 0)
-			view.cells = append(view.cells, liveTableCell{liveRange: liveRange{start, b.End}, inlines: inlines, align: align, empty: b.Start == b.End})
+			view.cells = append(view.cells, liveTableCell{liveRange: liveRange{start, end}, inlines: inlines, align: align, empty: b.Start == b.End})
 			column++
 		}
 		rows = append(rows, view)

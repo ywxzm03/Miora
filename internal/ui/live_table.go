@@ -393,6 +393,16 @@ func liveTableTextStyle(th *markdown.Theme, header bool) s.Attr {
 
 func (cell *liveGridCell) layoutSource(c *ui.Context, source string, th *markdown.Theme, header bool, padX, padY, width float32) {
 	spans := flattenRichPieces(cell.pieces, th)
+	sources := flattenRichSources(cell.pieces)
+	if !cell.empty {
+		contentEnd := len(strings.TrimRight(source, " \t"))
+		if contentEnd < len(source) {
+			spans = append(spans, ui.Span{Text: source[contentEnd:]})
+			for offset := contentEnd; offset < len(source); offset++ {
+				sources = append(sources, cell.start+offset)
+			}
+		}
+	}
 	weight := s.Weight(0)
 	if header {
 		weight = th.StrongWeight
@@ -408,7 +418,7 @@ func (cell *liveGridCell) layoutSource(c *ui.Context, source string, th *markdow
 	layout := ui.ShapeRichTextWith(spans, attrs, ui.TextShape{
 		Width: width, Align: liveTableTextAlign(cell.align),
 	})
-	offsets := liveTableRichSourceOffsets(cell.start, source, spans, flattenRichSources(cell.pieces))
+	offsets := liveTableRichSourceOffsets(cell.start, source, spans, sources)
 	cell.sourceBox = &editor.ReplacementText{
 		Layout:        layout,
 		Spans:         spans,

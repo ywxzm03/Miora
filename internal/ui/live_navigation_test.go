@@ -210,6 +210,42 @@ func TestLiveReaderTableVerticalExitsIntoProseAtGoalX(t *testing.T) {
 	}
 }
 
+func TestLiveReaderTableTrailingSpacesKeepCaretInCell(t *testing.T) {
+	const header = "| A | B |\n| --- | --- |\n"
+	for _, test := range []struct {
+		name, row, want string
+	}{
+		{"padded", "|  | Tail |\n", "| 文字  后 | Tail |\n"},
+		{"no padding before pipe", "|a| Tail |\n", "|a文字  后 | Tail |\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, header+test.row)
+			st := a.ActiveTab().Editor
+			at := len(header) + 2
+			st.Select(at, at)
+			tt.Frame()
+			tt.Type("文字")
+			at += len("文字")
+			previous, ok := st.Rect(at)
+			if !ok || st.Cursor() != at {
+				t.Fatalf("typing placed caret at %d, want %d", st.Cursor(), at)
+			}
+			for _, text := range []string{" ", " ", "后"} {
+				tt.Type(text)
+				at += len(text)
+				rect, ok := st.Rect(st.Cursor())
+				if !ok || st.Cursor() != at || rect.Y != previous.Y || rect.X <= previous.X || rect.X-previous.X > 30 {
+					t.Fatalf("after typing %q, caret = %d at %+v, want %d near %+v", text, st.Cursor(), rect, at, previous)
+				}
+				previous = rect
+			}
+			if got, want := st.Buffer.String(), header+test.want; got != want {
+				t.Fatalf("table after typing = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestLiveReaderTableCaretClampsToCells(t *testing.T) {
 	const source = "| 1 | 1 |\n| --- | --- |\n|  |  |\n"
 	a, tt := openLiveReader(t, source)

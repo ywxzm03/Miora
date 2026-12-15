@@ -161,8 +161,17 @@ func (l *liveReader) tableInput(ev editor.InputEvent, previousDelete liveTableDe
 			}
 		}
 	}
-	if ev.Kind == editor.InputText && (strings.ContainsAny(ev.Text, "|\r\n") || sel.Anchor != sel.Head) {
-		return l.replaceTableSelection(sel, tableCellText(ev.Text))
+	if ev.Kind == editor.InputText {
+		if strings.ContainsAny(ev.Text, "|\r\n") || sel.Anchor != sel.Head {
+			return l.replaceTableSelection(sel, tableCellText(ev.Text))
+		}
+		if row >= 0 && strings.TrimRight(ev.Text, " \t") != ev.Text {
+			gridRow := l.grid[row]
+			cell := gridRow.cells[gridRow.columnAt(sel.Head)]
+			if sel.Head == cell.end && cell.end < gridRow.lineEnd && snap.Slice(cell.end, cell.end+1) == "|" {
+				return l.replaceTableSelection(sel, ev.Text)
+			}
+		}
 	}
 	return false
 }
@@ -600,6 +609,10 @@ func (l *liveReader) replaceTableSelection(sel editor.Selection, text string) bo
 			if insert {
 				out.WriteString(text)
 				caret = start + out.Len()
+				if strings.TrimRight(text, " \t") != text && to == cell.end &&
+					to < row.lineEnd && snap.Slice(to, to+1) == "|" {
+					out.WriteByte(' ')
+				}
 			}
 			if from < to && from == cell.start && to == cell.end &&
 				(!insert || text == "") &&
