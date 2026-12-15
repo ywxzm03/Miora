@@ -8,6 +8,8 @@ import (
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
+
+	"mdx/internal/settings"
 )
 
 func TestLiveReaderTripleClickSelectsToLineEnd(t *testing.T) {
@@ -59,6 +61,8 @@ func TestLiveReaderTripleClickDragSelectsToParagraphEnd(t *testing.T) {
 func TestLiveReaderTableCaretUsesCells(t *testing.T) {
 	const source = "Before\n\n| HeaderA | HeaderB |\n| :--- | ---: |\n| AlphaCC | BravoDD |\n| AlphaEE | DeltaFF |\n| | EmptyLeft |\n| EmptyRight | |\n\nAfter\n"
 	a, tt := openLiveReader(t, source)
+	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.FontFamily = settings.FontFamilySystem })
+	tt.Frame()
 	st := a.ActiveTab().Editor
 	offset := func(word string, column int) int { return strings.Index(source, word) + column }
 	for _, move := range []struct {

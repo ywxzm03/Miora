@@ -49,6 +49,22 @@ func TestNormalizeAccelerator(t *testing.T) {
 	}
 }
 
+func TestDefaultFontAndExplicitSystemFont(t *testing.T) {
+	store := NewFileStore(filepath.Join(t.TempDir(), "settings.json"))
+	got, err := store.Load()
+	if err != nil || got.General.FontFamily != FontFamilySerif {
+		t.Fatalf("default font = %q, load error = %v, want serif", got.General.FontFamily, err)
+	}
+	got.General.FontFamily = FontFamilySystem
+	if err := store.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.Load()
+	if err != nil || got.General.FontFamily != FontFamilySystem {
+		t.Fatalf("saved font = %q, load error = %v, want system", got.General.FontFamily, err)
+	}
+}
+
 func TestConflictDetectionAndStoreRoundTrip(t *testing.T) {
 	store := NewFileStore(filepath.Join(t.TempDir(), "settings.json"))
 	st := Default()

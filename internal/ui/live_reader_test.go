@@ -2015,6 +2015,7 @@ func TestLiveReaderCmdHoverHighlightsOnlyLinks(t *testing.T) {
 	link := rectFor("链接")
 	plainBelow := ui.Rect{X: plain.X, Y: plain.Y + plain.H, W: plain.W, H: 12}
 	linkBelow := ui.Rect{X: link.X, Y: link.Y + link.H, W: link.W, H: 12}
+	baselineBlue := countBlue(linkBelow)
 
 	tt.HoldModifiers(ui.Cmd)
 	tt.MoveTo(ui.Point{X: plain.X + plain.W/2, Y: plain.Y + plain.H/2})
@@ -2030,14 +2031,14 @@ func TestLiveReaderCmdHoverHighlightsOnlyLinks(t *testing.T) {
 	tt.MoveTo(ui.Point{X: link.X + link.W/2, Y: link.Y + link.H/2})
 	tt.Frame()
 	tt.Frame()
-	if n := countBlue(linkBelow); n < 10 {
-		t.Fatalf("link underline missing on Cmd+hover: %d px", n)
+	if n := countBlue(linkBelow); n < baselineBlue+10 {
+		t.Fatalf("link underline missing on Cmd+hover: %d extra px", n-baselineBlue)
 	}
 	tt.HoldModifiers(0)
 	tt.Frame()
 	tt.Frame()
-	if n := countBlue(linkBelow); n != 0 {
-		t.Fatalf("link underline stayed after releasing Cmd: %d px", n)
+	if n := countBlue(linkBelow); n != baselineBlue {
+		t.Fatalf("link underline stayed after releasing Cmd: %d extra px", n-baselineBlue)
 	}
 }
 

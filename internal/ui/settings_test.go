@@ -141,8 +141,8 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 		t.Fatal("Settings window should no longer have an 导出 tab")
 	}
 
-	// 验证通用页默认值（跟随系统语言、系统默认字体、17 px、行高 1.7、阅读宽度 900 px、光标动效开、自动保存关）
-	if def := a.Settings.Peek().General; def.Language != "" || def.FontFamily != "" || def.FontSize != 17 || def.LineHeight != 1.7 || def.ReadingWidth != 900 || !def.CursorMotion || def.AutoSave {
+	// 验证通用页默认值
+	if def := a.Settings.Peek().General; def.Language != "" || def.FontFamily != settings.FontFamilySerif || def.FontSize != 17 || def.LineHeight != 1.7 || def.ReadingWidth != 900 || !def.CursorMotion || def.AutoSave {
 		t.Fatalf("unexpected default general settings: %+v", def)
 	}
 	settingsScreenshot(t, tt, "01-settings-general-default")
@@ -195,13 +195,13 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 
 	// 打开字体风格下拉框，验证包含 系统默认、衬线字体 与本机已安装字体（并过滤隐藏 . 字体），并测试关键词搜索
 	waitApp(t, tt, func() bool {
-		return tt.HasText("系统默认")
+		return tt.HasText("衬线字体")
 	})
 	if err := tt.Click("字体风格"); err != nil {
 		t.Fatalf("open font family select: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("衬线字体") || !tt.HasText("Songti SC") || tt.HasText(".AppleSystemUIFont") {
+	if !tt.HasText("系统默认") || !tt.HasText("Songti SC") || tt.HasText(".AppleSystemUIFont") {
 		t.Fatalf("unexpected font family dropdown options: %q", tt.Texts())
 	}
 	settingsScreenshot(t, tt, "02-settings-general-fonts")

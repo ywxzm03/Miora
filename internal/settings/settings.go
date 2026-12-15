@@ -180,7 +180,7 @@ type GeneralConfig struct {
 	Theme        string  `json:"theme,omitempty"`
 	Language     string  `json:"language,omitempty"`
 	FontSize     int     `json:"font_size,omitempty"`
-	FontFamily   string  `json:"font_family,omitempty"`
+	FontFamily   string  `json:"font_family"`
 	LineHeight   float32 `json:"line_height,omitempty"`
 	ReadingWidth int     `json:"reading_width,omitempty"`
 	CursorMotion bool    `json:"cursor_motion"`
@@ -193,7 +193,7 @@ func DefaultGeneral() GeneralConfig {
 		Theme:        ThemeSystem,
 		Language:     LanguageSystem,
 		FontSize:     DefaultFontSize,
-		FontFamily:   FontFamilySystem,
+		FontFamily:   FontFamilySerif,
 		LineHeight:   DefaultLineHeight,
 		ReadingWidth: DefaultReadingWidth,
 		CursorMotion: true,
