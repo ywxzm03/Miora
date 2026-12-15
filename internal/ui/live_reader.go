@@ -504,7 +504,25 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	}
 	blankLines := l.projection.blankLines
 	previousStyles := l.st.LineStyles()
+	gapEnd := 0
+	tableGapHeight := float32(0)
 	for i, blankLine := range blankLines {
+		if i == gapEnd {
+			gapEnd = i + 1
+			for gapEnd < len(blankLines) && blankLines[gapEnd] == blankLines[gapEnd-1]+1 {
+				gapEnd++
+			}
+			tableGapHeight = 0
+			last := blankLines[gapEnd-1]
+			if row := l.tableRowAt(last + 1); row >= 0 && l.grid[row].header && l.projection.contentLines.contains(blankLine) {
+				// 表格前跳过的空行共享一段间距，正在编辑的空行保持原高度
+				skipped := gapEnd - i
+				if blankLine <= line && line <= last {
+					skipped--
+				}
+				tableGapHeight = liveBlankLineHeight / float32(max(1, skipped))
+			}
+		}
 		if blankLine == line {
 			continue
 		}
@@ -519,7 +537,11 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		style := &styles[styleIndex]
 		style.Navigation.Skip = l.projection.contentLines.contains(blankLine)
 		style.LineHeight = l.st.LineHeight
-		lastInGap := i+1 == len(blankLines) || blankLines[i+1] != blankLine+1
+		if tableGapHeight > 0 {
+			style.LineHeight = tableGapHeight
+			continue
+		}
+		lastInGap := i+1 == gapEnd
 		// An existing full-height blank keeps its height when typing makes it a separator.
 		wasFullHeight := len(previousStyles) > 0 && previousStyles[0].Line == blankLine && previousStyles[0].LineHeight == l.st.LineHeight
 		if style.Navigation.Skip && lastInGap && !wasFullHeight {
