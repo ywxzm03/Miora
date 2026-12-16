@@ -249,6 +249,10 @@ func romanListLabel(num int) string {
 }
 
 func listTaskCheckboxView(th *markdown.Theme, firstLineH float32, checked bool) {
+	listTaskCheckboxBox(th, firstLineH, checked, true)
+}
+
+func listTaskCheckboxBox(th *markdown.Theme, firstLineH float32, checked, withRole bool) {
 	size := th.FontSize * 0.92
 	ui.Row().Style(s.Height(firstLineH), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		styleAttr := s.Of(
@@ -262,7 +266,10 @@ func listTaskCheckboxView(th *markdown.Theme, firstLineH float32, checked bool) 
 		} else {
 			styleAttr = s.Of(styleAttr, s.BorderWidth(1.5), s.BorderStyle(s.Solid), s.BorderColor(listMarkerColor))
 		}
-		cb := ui.Box().Role(ui.RoleCheckBox).Checked(checked).ReadOnly(true).Style(styleAttr)
+		cb := ui.Box().Style(styleAttr)
+		if withRole {
+			cb.Role(ui.RoleCheckBox).Checked(checked).ReadOnly(true)
+		}
 		if checked {
 			cb.Draw(func(p *ui.Painter, r ui.Rect) {
 				var path ui.Path
@@ -323,6 +330,9 @@ func listItemBodyView(d *parser.Document, itemIdx, depth int, tight, inQuote boo
 				if tbl, ok := mdxmd.ParseHTMLTable(raw); ok {
 					childCtx := listChildRenderCtx(ctx, inQuote)
 					previewTableView(tbl, nil, &childCtx)
+					return
+				}
+				if rawSVG, ok := mdxmd.ExtractSanitizedSVGBlock(raw); ok && svgBlockView(rawSVG) {
 					return
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, c); ok {

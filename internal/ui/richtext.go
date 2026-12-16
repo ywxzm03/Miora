@@ -440,6 +440,9 @@ func (rb *richBuilder) emitText(text string, start, end int, st richStyle, link 
 	}
 	if st.strike {
 		attrs = append(attrs, s.Strikethrough(true))
+		if !st.explicitC && !st.inLink {
+			color = th.Muted
+		}
 	}
 	if st.underline {
 		attrs = append(attrs, s.Underline(true))

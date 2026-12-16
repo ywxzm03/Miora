@@ -12,6 +12,22 @@ import (
 	mdxmd "mdx/internal/markdown"
 )
 
+func svgBlockView(rawSVG string) bool {
+	svg, err := ui.ParseSVG([]byte(rawSVG))
+	if err != nil {
+		return false
+	}
+	w, h := svg.Size()
+	imgStyle := s.Of(s.MaxWidth(s.Percent(100)), s.NoShrink(true))
+	if w > 0 && h > 0 {
+		imgStyle = s.Of(imgStyle, s.Width(w), s.Height(h))
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Padding(6, 0), s.Align(s.Center)).Children(func() {
+		ui.Image(svg).Fit(ui.Contain).Label(l10n.T("SVG 图像")).Style(imgStyle)
+	})
+	return true
+}
+
 func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRenderCtx) {
 	summary := det.Summary
 	if summary == "" {
@@ -29,8 +45,9 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
 			s.BorderColor(appPalette.BorderSubtle),
-			s.Radius(8),
+			s.Radius(6),
 			s.Overflow(s.Clip),
+			s.Cursor(s.CursorDefault),
 		).
 		Children(func() {
 			ui.Row().
@@ -38,20 +55,22 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 				Label(summary).
 				Expanded(open).
 				Focusable().
+				FocusRing(false).
 				Style(
 					s.Width(s.Fill),
-					s.Padding(10, 14),
-					s.Gap(8),
+					s.Padding(5, 11),
+					s.Gap(6),
 					s.Align(s.Center),
-					s.Cursor(s.CursorPointer),
+					s.Cursor(s.CursorDefault),
 					s.Hover(s.Background(appPalette.HoverBg)),
 				).
 				OnClick(func() { open.Update(func(v bool) bool { return !v }) }).
 				Children(func() {
 					disclosureChevron(open, appPalette.TextSecondary)
 					ui.Text(summary).Style(
-						s.FontSize(th.FontSize*0.95),
-						s.FontWeight(s.Weight(600)),
+						s.FontSize(th.FontSize*0.86),
+						s.LineHeight(1.35),
+						s.FontWeight(s.Weight(500)),
 						s.TextColor(th.Strong),
 						s.LetterSpacing(markdownLetterSpacing),
 					).Unselectable()
@@ -64,21 +83,28 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 				}
 				ui.Column().Style(
 					s.Width(s.Fill),
-					s.Padding(12, 16, 14, 16),
-					s.BorderWidth(1, 0, 0, 0),
-					s.BorderStyle(s.Solid),
-					s.BorderColor(appPalette.BorderSubtle),
+					s.NoShrink(true),
+					s.Overflow(s.Clip),
+					disclosurePanelMotion,
 				).Children(func() {
-					childSrc := mdxmd.NormalizePreviewMarkdown(body)
-					bodyBaseLine := blockStartLine + det.BodyLineOffset
-					childCtx := ctx.nestedDocument()
-					childCtx.onChangeLang = func(sourceLine int, newLang string) bool {
-						if sourceLine <= 0 {
-							return false
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Padding(8, 12, 10, 12),
+						s.BorderWidth(1, 0, 0, 0),
+						s.BorderStyle(s.Solid),
+						s.BorderColor(appPalette.BorderSubtle),
+					).Children(func() {
+						childSrc := mdxmd.NormalizePreviewMarkdown(body)
+						bodyBaseLine := blockStartLine + det.BodyLineOffset
+						childCtx := ctx.nestedDocument()
+						childCtx.onChangeLang = func(sourceLine int, newLang string) bool {
+							if sourceLine <= 0 {
+								return false
+							}
+							return ctx.onChangeLang(bodyBaseLine+sourceLine-1, newLang)
 						}
-						return ctx.onChangeLang(bodyBaseLine+sourceLine-1, newLang)
-					}
-					nestedPreviewMarkdownView(childSrc, &childCtx)
+						nestedPreviewMarkdownView(childSrc, &childCtx)
+					})
 				})
 			})
 		})

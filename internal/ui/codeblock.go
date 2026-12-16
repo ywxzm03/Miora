@@ -41,6 +41,8 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 	ui.Column().
 		Role(ui.RoleGroup).
 		Label(groupLabel).
+		Focusable().
+		FocusRing(false).
 		Style(
 			s.Width(s.Fill),
 			s.Background(th.CodeBlockBackground),
@@ -50,6 +52,7 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 			s.Radius(th.CodeBlockRadius),
 			s.Overflow(s.Clip),
 			s.LetterSpacing(0),
+			s.Cursor(s.CursorDefault),
 		).
 		Children(func() {
 			codeBlockHeaderView(b.Code, localLang, selectLang)
@@ -114,13 +117,14 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 			Role(ui.RoleButton).
 			Label(l10n.T("切换代码块语言")).
 			Focusable().
+			FocusRing(false).
 			Style(s.Dynamic(func() s.Attr {
 				base := s.Of(
 					s.Align(s.Center),
 					s.Gap(3),
 					s.Padding(3, 7),
 					s.Radius(6),
-					s.Cursor(s.CursorPointer),
+					s.Cursor(s.CursorDefault),
 					s.TextColor(appPalette.TextMuted),
 					s.Hover(s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary)),
 				)
@@ -179,13 +183,14 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 							return l10n.T("复制代码")
 						}).
 						Focusable().
+						FocusRing(false).
 						Style(
 							s.Width(26),
 							s.Height(26),
 							s.Radius(6),
 							s.Align(s.Center),
 							s.Justify(s.Center),
-							s.Cursor(s.CursorPointer),
+							s.Cursor(s.CursorDefault),
 							s.TextColor(appPalette.TextSecondary),
 							s.Hover(s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary)),
 						).

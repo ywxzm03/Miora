@@ -1,0 +1,241 @@
+package ui
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/mdxeditor"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"mdx/internal/l10n"
+	mdxmd "mdx/internal/markdown"
+)
+
+var (
+	liveMathHoverBg = s.LightDark(s.RGBA(0, 0, 0, 0.024), s.RGBA(255, 255, 255, 0.032))
+	liveMathOpenBg  = s.LightDark(s.RGBA(0, 0, 0, 0.036), s.RGBA(255, 255, 255, 0.048))
+)
+
+func (l *liveReader) renderLiveMathBlock(block liveBlock) {
+	c := ui.Current()
+	snap := l.st.Buffer.Snapshot()
+	sourceRange := block.liveRange
+	hasSource := sourceRange.end > sourceRange.start && sourceRange.end <= snap.Len()
+	var source string
+	if hasSource {
+		source = snap.Slice(sourceRange.start, sourceRange.end)
+	}
+	tex := extractMathBlockTeX(source)
+	empty := strings.TrimSpace(tex) == ""
+
+	sourceOpen := ui.NewSignal(false)
+	sourceText := ui.NewSignal(source)
+	hovered := ui.NewSignal(false)
+
+	l.watchLiveBlockSourceEdit(snap, sourceRange, source, sourceOpen, sourceText)
+
+	wrapper := ui.Column().
+		Role(ui.RoleButton).
+		Label(l10n.T("数学公式")).
+		Focusable().
+		FocusRing(false).
+		OnHover(hovered.Set).
+		Style(s.Dynamic(func() s.Attr {
+			open := sourceOpen.Get()
+			over := hovered.Get()
+			base := s.Of(
+				s.Width(s.Fill),
+				s.Align(s.Center),
+				s.Radius(6),
+				s.BorderWidth(1),
+				s.BorderStyle(s.Solid),
+				s.Cursor(s.CursorDefault),
+			)
+			if empty {
+				border := appPalette.BorderSubtle
+				bg := appPalette.CardBg
+				if open || over {
+					border = appPalette.ButtonBorderHover
+					bg = appPalette.HoverBg
+				}
+				return s.Of(base, s.Padding(10, 14), s.Background(bg), s.BorderColor(border))
+			}
+			switch {
+			case open:
+				return s.Of(base, s.Padding(10, 8), s.Background(liveMathOpenBg), s.BorderColor(appPalette.BorderSubtle))
+			case over:
+				return s.Of(base, s.Padding(10, 8), s.Background(liveMathHoverBg), s.BorderColor(appPalette.BorderSubtle))
+			default:
+				return s.Of(base, s.Padding(10, 8), s.Background(s.Transparent), s.BorderColor(s.Transparent))
+			}
+		}))
+
+	if hasSource && !l.st.ReadOnly {
+		wrapper.OnClick(func() {
+			if sourceOpen.Peek() {
+				sourceOpen.Set(false)
+				return
+			}
+			sourceText.Set(source)
+			sourceOpen.Set(true)
+		})
+	}
+
+	wrapper.Children(func() {
+		if empty {
+			emptyMathPlaceholderView(l.ctx.th)
+			return
+		}
+		displayMathContent(l.ctx.math, l.ctx.th, tex)
+	})
+
+	if hasSource && !l.st.ReadOnly {
+		l.attachLiveBlockSourcePopover(c, wrapper, sourceOpen, sourceText, l10n.T("公式源码"))
+	}
+}
+
+func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string) {
+	c := ui.Current()
+	snap := l.st.Buffer.Snapshot()
+	sourceRange := block.liveRange
+	hasSource := sourceRange.end > sourceRange.start && sourceRange.end <= snap.Len()
+	var source string
+	if hasSource {
+		source = snap.Slice(sourceRange.start, sourceRange.end)
+	}
+
+	sourceOpen := ui.NewSignal(false)
+	sourceText := ui.NewSignal(source)
+	hovered := ui.NewSignal(false)
+
+	l.watchLiveBlockSourceEdit(snap, sourceRange, source, sourceOpen, sourceText)
+
+	wrapper := ui.Column().
+		Role(ui.RoleButton).
+		Label(l10n.T("Mermaid 图表")).
+		Focusable().
+		FocusRing(false).
+		OnHover(hovered.Set).
+		Style(s.Dynamic(func() s.Attr {
+			border := appPalette.BorderSubtle
+			if !l.st.ReadOnly && (sourceOpen.Get() || hovered.Get()) {
+				border = appPalette.ButtonBorderHover
+			}
+			return s.Of(
+				s.Width(s.Fill),
+				s.Background(appPalette.EditorBg),
+				s.BorderWidth(1),
+				s.BorderStyle(s.Solid),
+				s.BorderColor(border),
+				s.Radius(l.ctx.th.CodeBlockRadius),
+				s.Overflow(s.Clip),
+				s.LetterSpacing(0),
+				s.Cursor(s.CursorDefault),
+			)
+		}))
+
+	if hasSource && !l.st.ReadOnly {
+		wrapper.OnClick(func() {
+			if sourceOpen.Peek() {
+				sourceOpen.Set(false)
+				return
+			}
+			sourceText.Set(source)
+			sourceOpen.Set(true)
+		})
+	}
+
+	wrapper.Children(func() {
+		ui.Dynamic(func() {
+			mermaidDiagramContent(l.ctx.mermaid, l.ctx.th, diagram)
+		})
+	})
+
+	if hasSource && !l.st.ReadOnly {
+		l.attachLiveBlockSourcePopover(c, wrapper, sourceOpen, sourceText, l10n.T("Mermaid 源码"))
+	}
+}
+
+func (l *liveReader) watchLiveBlockSourceEdit(snap editor.Snapshot, sourceRange liveRange, source string, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string]) {
+	ui.Watch(sourceOpen.Get, func(open, wasOpen bool) {
+		if updated := sourceText.Peek(); wasOpen && !open && updated != source {
+			current := l.st.Buffer.Snapshot()
+			if !l.st.ReadOnly && current.Version() == snap.Version() {
+				l.st.Buffer.Edit(editor.Edit{Start: sourceRange.start, End: sourceRange.end, Text: updated})
+			}
+		}
+	})
+}
+
+func (l *liveReader) attachLiveBlockSourcePopover(c *ui.Context, anchor ui.Element, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string], label string) {
+	place := ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 8}
+	ui.PopoverBase(anchor, sourceOpen, func(panel ui.Element) {
+		liveImagePanelStyle(panel, 560)
+		window := c.Size()
+		panel.Style(
+			s.Width(func() float32 {
+				w := anchor.LayoutBounds().W
+				if w <= 0 {
+					return 560
+				}
+				return min(max(320, w), window.Get().Width-24)
+			}),
+			s.MaxWidth(func() float32 { return window.Get().Width - 24 }),
+		)
+		ui.TextArea(sourceText).Lines(2, 16).OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEnter || k.Mods != 0 {
+				return false
+			}
+			sourceOpen.Set(false)
+			return true
+		}).Label(label).
+			Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
+				s.MaxHeight(func() float32 { return window.Get().Height * 0.55 }),
+				s.Padding(8, 10), s.Radius(6), s.Background(appPalette.HoverBg),
+				s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary),
+				s.FontSize(12.5), s.Font(l.ctx.th.CodeFont), liveImagePopoverContentMotion()).Focus()
+	}, place)
+}
+
+func extractMermaidBlockSource(raw string) (string, bool) {
+	lines := strings.Split(strings.TrimRight(raw, "\n"), "\n")
+	if len(lines) == 0 {
+		return "", false
+	}
+	for i, line := range lines {
+		if _, content, quoted := nestedQuoteLineContent(line); quoted {
+			lines[i] = content
+		}
+	}
+	ch, fence, fenced := openingCodeFence(lines[0])
+	if !fenced {
+		return "", false
+	}
+	info := strings.Fields(strings.TrimLeft(strings.TrimSpace(lines[0]), string(ch)))
+	if len(info) == 0 {
+		return "", false
+	}
+	if _, syn := mdxmd.NormalizeCodeLanguage(info[0]); syn != "mermaid" {
+		return "", false
+	}
+	body := lines[1:]
+	if len(body) > 0 && codeFence(body[len(body)-1], ch, fence, true) {
+		body = body[:len(body)-1]
+	}
+	return strings.Join(body, "\n"), true
+}
+
+func extractMathBlockTeX(raw string) string {
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	for i, line := range lines {
+		if _, content, quoted := quoteLineContent(line); quoted {
+			lines[i] = content
+		}
+	}
+	trimmed := strings.TrimSpace(strings.Join(lines, "\n"))
+	if strings.HasPrefix(trimmed, "$$") {
+		trimmed = strings.TrimPrefix(trimmed, "$$")
+		trimmed = strings.TrimSuffix(trimmed, "$$")
+	}
+	return strings.TrimSpace(trimmed)
+}

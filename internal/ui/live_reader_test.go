@@ -1340,8 +1340,8 @@ func TestLiveReaderCodeBlocksRenderOnlyAfterFenceEnter(t *testing.T) {
 		if got := st.Buffer.String(); got != "```\ncode\n```\n" {
 			t.Fatalf("closed code block = %q", got)
 		}
-		if blocks := st.Blocks(); len(blocks) != 2 {
-			t.Fatalf("a closed fence made no code block: %+v", blocks)
+		if blocks := st.Blocks(); len(blocks) != 3 {
+			t.Fatalf("a closed fence made unexpected code blocks: %+v", blocks)
 		}
 	})
 }
@@ -1397,55 +1397,63 @@ func TestLiveReaderCodeBlockStaysRenderedWithCaretInside(t *testing.T) {
 	}
 }
 
-func TestLiveReaderCodeRailDragsWholeBlock(t *testing.T) {
-	const code = "```go\nfirst()\n\nsecond()\n```"
-	const otherCode = "~~~text\nother\n~~~"
-	for _, targetText := range []string{"尾段", otherCode} {
-		t.Run(strings.SplitN(targetText, "\n", 2)[0], func(t *testing.T) {
-			const intro = "正文\n\n"
-			source := intro + code + "\n\n" + targetText + "\n"
-			a, tt := openLiveReader(t, source)
-			st := a.ActiveTab().Editor
-			rail, ok := tt.Find("拖动代码块")
-			if !ok {
-				t.Fatal("code block drag handle is missing")
-			}
-			field, ok := tt.AccessByRole(ui.RoleTextField, "")
-			if !ok {
-				t.Fatal("live editor is missing")
-			}
-			targetAt := len(intro + code + "\n\n")
-			if targetText == otherCode {
-				targetAt += len("~~~text\n")
-			}
-			target, ok := st.Rect(targetAt)
-			if !ok {
-				t.Fatal("drop target is outside the editor")
-			}
-			from := ui.Point{X: rail.Center().X, Y: rail.Y + rail.H*0.75}
-			to := ui.Point{X: field.Bounds.X + target.X + 20, Y: field.Bounds.Y + target.Y + target.H*0.75}
-			tt.Drag(from, to)
-			if got, want := st.Buffer.String(), intro+targetText+"\n\n"+code+"\n"; got != want {
-				t.Fatalf("dragging the code block = %q, want %q", got, want)
-			}
-			tt.Key(ui.Cmd, ui.KeyZ)
-			if got := st.Buffer.String(); got != source {
-				t.Errorf("undoing the drag = %q, want %q", got, source)
-			}
-		})
+func TestLiveReaderCodeAndMermaidHaveNoLeftDragRail(t *testing.T) {
+	const source = "正文\n\n```go\nfirst()\n```\n\n```mermaid\ngraph LR\n  A --> B\n```\n"
+	_, tt := openLiveReader(t, source)
+	if _, ok := tt.Find("拖动代码块"); ok {
+		t.Fatal("code block or Mermaid diagram still shows the left drag rail")
 	}
 }
 
 func TestLiveReaderDeleteRemovesOnlyEmptyCodeBlock(t *testing.T) {
-	t.Run("empty", func(t *testing.T) {
-		const source = "```\n\n```\n后续\n"
+	for _, tc := range []struct {
+		name string
+		key  ui.Key
+	}{
+		{"backspace", ui.KeyBackspace},
+		{"delete", ui.KeyDelete},
+	} {
+		t.Run("empty_"+tc.name, func(t *testing.T) {
+			const source = "```\n\n```\n后续\n"
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			st.Select(st.Buffer.Snapshot().LineStart(1), st.Buffer.Snapshot().LineStart(1))
+			tt.Frame()
+			// Single press does not delete the empty code block.
+			tt.Key(0, tc.key)
+			if got := st.Buffer.String(); got != source {
+				t.Fatalf("single %s deleted empty code block: %q", tc.name, got)
+			}
+			// Slow second press (>500ms) only re-arms without deleting.
+			tt.Advance(600 * time.Millisecond)
+			tt.Key(0, tc.key)
+			if got := st.Buffer.String(); got != source {
+				t.Fatalf("slow second %s deleted empty code block: %q", tc.name, got)
+			}
+			// Rapid second press removes the empty code block.
+			tt.Advance(100 * time.Millisecond)
+			tt.Key(0, tc.key)
+			if got := st.Buffer.String(); got != "后续\n" {
+				t.Fatalf("rapid double %s on empty code block = %q, want %q", tc.name, got, "后续\n")
+			}
+		})
+	}
+
+	t.Run("surrounded_by_blank_lines", func(t *testing.T) {
+		const source = "前文\n\n```\n\n```\n\n```go\nok()\n```\n"
 		a, tt := openLiveReader(t, source)
 		st := a.ActiveTab().Editor
-		st.Select(st.Buffer.Snapshot().LineStart(1), st.Buffer.Snapshot().LineStart(1))
+		st.Select(st.Buffer.Snapshot().LineStart(3), st.Buffer.Snapshot().LineStart(3))
 		tt.Frame()
-		tt.Key(0, ui.KeyDelete)
-		if got := st.Buffer.String(); got != "后续\n" {
-			t.Fatalf("deleting an empty code block = %q", got)
+		tt.Key(0, ui.KeyBackspace)
+		tt.Advance(100 * time.Millisecond)
+		tt.Key(0, ui.KeyBackspace)
+		const want = "前文\n\n```go\nok()\n```\n"
+		if got := st.Buffer.String(); got != want {
+			t.Fatalf("deleting surrounded empty code block = %q, want %q", got, want)
+		}
+		if got, wantCaret := st.Cursor(), len("前文"); got != wantCaret {
+			t.Errorf("caret after deleting surrounded empty code block = %d, want %d", got, wantCaret)
 		}
 	})
 
@@ -1456,6 +1464,7 @@ func TestLiveReaderDeleteRemovesOnlyEmptyCodeBlock(t *testing.T) {
 		at := strings.Index(source, "code")
 		st.Select(at, at)
 		tt.Frame()
+		tt.Key(0, ui.KeyDelete)
 		tt.Key(0, ui.KeyDelete)
 		if got := st.Buffer.String(); got == "" {
 			t.Fatal("Delete removed a nonempty code block")
@@ -2038,8 +2047,8 @@ func TestLiveReaderCmdHoverHighlightsOnlyLinks(t *testing.T) {
 	}
 	plain := rectFor("plain")
 	link := rectFor("链接")
-	plainBelow := ui.Rect{X: plain.X, Y: plain.Y + plain.H, W: plain.W, H: 12}
-	linkBelow := ui.Rect{X: link.X, Y: link.Y + link.H, W: link.W, H: 12}
+	plainBelow := ui.Rect{X: plain.X, Y: plain.Y + plain.H - 4, W: plain.W, H: 8}
+	linkBelow := ui.Rect{X: link.X, Y: link.Y + link.H - 4, W: link.W, H: 8}
 	baselineBlue := countBlue(linkBelow)
 
 	tt.HoldModifiers(ui.Cmd)
@@ -2803,6 +2812,165 @@ func TestLiveReaderOrderedListTabRenumbersTwoDigits(t *testing.T) {
 	}
 }
 
+func TestLiveReaderListTabCyclesMarkersAndVisualIndent(t *testing.T) {
+	t.Run("unordered_4_level_cycle", func(t *testing.T) {
+		const source = "- 一\n- 二\n- 三\n- 四\n- 五\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		tabLine := func(needle string, count int) {
+			for range count {
+				cur := st.Buffer.String()
+				at := strings.Index(cur, needle)
+				st.Select(at, at)
+				tt.Frame()
+				tt.Key(0, ui.KeyTab)
+			}
+		}
+		tabLine("二", 1)
+		tabLine("三", 2)
+		tabLine("四", 3)
+		tabLine("五", 4)
+		tt.Frame()
+
+		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
+		live.projection.read(st.Buffer.Snapshot(), markdownTheme())
+		var depths []int
+		for _, mark := range live.projection.markers {
+			if mark.unordered {
+				depths = append(depths, mark.depth)
+			}
+		}
+		wantDepths := []int{0, 1, 2, 3, 4}
+		if len(depths) != len(wantDepths) {
+			t.Fatalf("unordered depths = %v, want %v", depths, wantDepths)
+		}
+		for i, want := range wantDepths {
+			if depths[i] != want {
+				t.Errorf("line %d depth = %d, want %d", i, depths[i], want)
+			}
+		}
+		for _, label := range []string{"无序列表圆点", "无序列表空心圆点", "无序列表方块点", "无序列表空心方块点"} {
+			if _, ok := tt.Find(label); !ok {
+				t.Errorf("missing bullet style %q", label)
+			}
+		}
+		// Visual indent should step cleanly (~25px per level), not ~7px.
+		cur := st.Buffer.String()
+		r0, ok0 := st.Rect(strings.Index(cur, "一"))
+		r1, ok1 := st.Rect(strings.Index(cur, "二"))
+		if !ok0 || !ok1 || r1.X-r0.X < 20 {
+			t.Errorf("level 1 visual indent = %.1fpx, want >= 20px", r1.X-r0.X)
+		}
+	})
+
+	t.Run("ordered_3_level_cycle_and_shift_tab", func(t *testing.T) {
+		const source = "1. 一\n2. 二\n3. 三\n4. 四\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		tabLine := func(needle string, count int) {
+			for range count {
+				cur := st.Buffer.String()
+				at := strings.Index(cur, needle)
+				st.Select(at, at)
+				tt.Frame()
+				tt.Key(0, ui.KeyTab)
+			}
+		}
+		tabLine("二", 1)
+		tabLine("三", 2)
+		tabLine("四", 3)
+		tt.Frame()
+
+		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
+		live.projection.read(st.Buffer.Snapshot(), markdownTheme())
+		var labels []string
+		for _, mark := range live.projection.markers {
+			if mark.ordered {
+				labels = append(labels, mark.displayLabel)
+			}
+		}
+		wantLabels := []string{"1.", "a.", "i.", "1."}
+		if len(labels) != len(wantLabels) {
+			t.Fatalf("ordered labels = %v, want %v", labels, wantLabels)
+		}
+		for i, want := range wantLabels {
+			if labels[i] != want {
+				t.Errorf("ordered level %d label = %q, want %q", i, labels[i], want)
+			}
+		}
+
+		// Shift+Tab unindents from anywhere on the item line.
+		cur := st.Buffer.String()
+		endOfFour := strings.Index(cur, "四") + len("四")
+		st.Select(endOfFour, endOfFour)
+		tt.Frame()
+		tt.Key(ui.Shift, ui.KeyTab)
+		if got := st.Buffer.String(); !strings.Contains(got, "\t\t2. 四") {
+			t.Fatalf("Shift+Tab on depth-3 ordered item = %q, want depth-2 item", got)
+		}
+	})
+
+	t.Run("mixed_list_and_space_unindent", func(t *testing.T) {
+		const source = "1. 父项\n- 子项\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "子项")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		if got := st.Buffer.String(); got != "1. 父项\n\t- 子项\n" {
+			t.Fatalf("Tab nesting unordered under ordered = %q", got)
+		}
+
+		const spaceSrc = "- 父\n  - 子\n"
+		a2, tt2 := openLiveReader(t, spaceSrc)
+		st2 := a2.ActiveTab().Editor
+		at2 := strings.Index(spaceSrc, "子")
+		st2.Select(at2, at2)
+		tt2.Frame()
+		tt2.Key(0, ui.KeyBackspace)
+		if got := st2.Buffer.String(); got != "- 父\n- 子\n" {
+			t.Fatalf("Backspace unindenting space-indented list = %q, want %q", got, "- 父\n- 子\n")
+		}
+	})
+
+	t.Run("rapid_tabs_without_frames_and_down_navigation", func(t *testing.T) {
+		const source = "- 一级项\n- 二级项\n- 三级项\n- 四级项\n- 五级项\n\n1. 一级项\n2. 二级项\n3. 三级项\n4. 四级项\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "二级项")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyTab)
+		const want = "- 一级项\n\t- 二级项\n\t\t- 三级项\n\t\t\t- 四级项\n\t\t\t\t- 五级项\n\n1. 一级项\n\t1. 二级项\n\t\t1. 三级项\n\t\t\t1. 四级项\n"
+		if got := st.Buffer.String(); got != want {
+			t.Fatalf("rapid Tab + Down sequence =\n%q\nwant:\n%q", got, want)
+		}
+	})
+}
+
 func TestLiveReaderHeadingLadder(t *testing.T) {
 	const source = "# 一\n## 二\n### 三\n#### 四\n##### 五\n###### 六\n"
 	a, _ := openLiveReader(t, source)
@@ -3314,5 +3482,46 @@ func TestLiveReaderPastesLongMarkdown(t *testing.T) {
 	}
 	if !covered {
 		t.Error("pasted Markdown bold markers were not concealed")
+	}
+}
+
+func TestLiveTaskListClickTogglesState(t *testing.T) {
+	const source = "- [ ] 未完成任务\n> - [x] 引用内已完成\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	collectBoxes := func() (centers []ui.Point, checked []bool) {
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleCheckBox {
+				centers = append(centers, node.Bounds.Center())
+				checked = append(checked, node.Checked)
+			}
+		}
+		return centers, checked
+	}
+	centers, checked := collectBoxes()
+	if len(centers) != 2 {
+		t.Fatalf("checkbox count = %d, want 2", len(centers))
+	}
+	if checked[0] || !checked[1] {
+		t.Fatalf("initial states = %v, want [false true]", checked)
+	}
+	tt.ClickAt(centers[0])
+	tt.Advance(50 * time.Millisecond)
+	if got, want := st.Buffer.String(), "- [x] 未完成任务\n> - [x] 引用内已完成\n"; got != want {
+		t.Fatalf("after checking first = %q, want %q", got, want)
+	}
+	centers, checked = collectBoxes()
+	if len(checked) != 2 || !checked[0] {
+		t.Fatalf("first checkbox state after click = %v", checked)
+	}
+	tt.ClickAt(centers[1])
+	tt.Advance(50 * time.Millisecond)
+	if got, want := st.Buffer.String(), "- [x] 未完成任务\n> - [ ] 引用内已完成\n"; got != want {
+		t.Fatalf("after unchecking quoted = %q, want %q", got, want)
+	}
+	tt.ClickAt(centers[0])
+	tt.Advance(50 * time.Millisecond)
+	if got, want := st.Buffer.String(), "- [ ] 未完成任务\n> - [ ] 引用内已完成\n"; got != want {
+		t.Fatalf("after unchecking first = %q, want %q", got, want)
 	}
 }

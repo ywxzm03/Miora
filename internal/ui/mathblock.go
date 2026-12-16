@@ -17,6 +17,42 @@ import (
 func displayMathView(mathRenderer *media.MathRenderer, th *markdown.Theme, tex string) {
 	trimmed := strings.TrimSpace(tex)
 	if trimmed == "" {
+		ui.Column().
+			Role(ui.RoleImage).
+			Label(l10n.T("数学公式")).
+			Style(
+				s.Width(s.Fill),
+				s.Align(s.Center),
+				s.Padding(10, 14),
+				s.Radius(6),
+				s.Background(appPalette.CardBg),
+				s.BorderWidth(1),
+				s.BorderStyle(s.Solid),
+				s.BorderColor(appPalette.BorderSubtle),
+			).
+			Children(func() {
+				emptyMathPlaceholderView(th)
+			})
+		return
+	}
+
+	ui.Column().
+		Role(ui.RoleImage).
+		Label(l10n.T("数学公式")).
+		Style(
+			s.Width(s.Fill),
+			s.Align(s.Center),
+			s.Padding(10, 0),
+		).
+		Children(func() {
+			displayMathContent(mathRenderer, th, trimmed)
+		})
+}
+
+func displayMathContent(mathRenderer *media.MathRenderer, th *markdown.Theme, tex string) {
+	trimmed := strings.TrimSpace(tex)
+	if trimmed == "" {
+		emptyMathPlaceholderView(th)
 		return
 	}
 
@@ -28,27 +64,36 @@ func displayMathView(mathRenderer *media.MathRenderer, th *markdown.Theme, tex s
 
 	leftPad, ascent, totalW, totalH := mathBoxMetrics(box)
 	ink := th.Text
-	ui.Column().
-		Role(ui.RoleImage).
-		Label(l10n.T("数学公式")).
-		Style(
-			s.Width(s.Fill),
-			s.Align(s.Center),
-			s.Padding(10, 0),
-		).
-		Children(func() {
-			ui.Box().Style(
-				s.MaxWidth(s.Percent(100)),
-				s.Overflow(s.ScrollX),
-				s.Padding(2, 12),
-			).Children(func() {
-				ui.Box().
-					Style(s.Width(totalW), s.Height(totalH), s.NoShrink(true)).
-					Draw(func(p *ui.Painter, r ui.Rect) {
-						drawUntieBox(p, box, r.X+leftPad, r.Y+ascent, ink)
-					})
+	ui.Box().Style(
+		s.MaxWidth(s.Percent(100)),
+		s.Overflow(s.ScrollX),
+		s.Padding(2, 12),
+	).Children(func() {
+		ui.Box().
+			Style(s.Width(totalW), s.Height(totalH), s.NoShrink(true)).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				drawUntieBox(p, box, r.X+leftPad, r.Y+ascent, ink)
 			})
-		})
+	})
+}
+
+func emptyMathPlaceholderView(th *markdown.Theme) {
+	ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Text("f(x)").Style(
+			s.Font(th.CodeFont),
+			s.FontSize(12.5),
+			s.LineHeight(1.3),
+			s.Italic(true),
+			s.TextColor(appPalette.TextMuted),
+			s.LetterSpacing(0),
+		).Unselectable()
+		ui.Text(l10n.T("点击输入数学公式")).Style(
+			s.FontSize(12.5),
+			s.LineHeight(1.3),
+			s.TextColor(appPalette.TextMuted),
+			s.LetterSpacing(0),
+		).Unselectable()
+	})
 }
 
 func inlineMathObject(mathRenderer *media.MathRenderer, ink s.Color, tex string, size float32) (markdown.InlineObject, bool) {

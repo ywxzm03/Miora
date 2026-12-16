@@ -27,36 +27,39 @@ func mermaidBlockView(b *markdown.CodeBlockView, mermaidRenderer *media.MermaidR
 		).
 		Children(func() {
 			ui.Dynamic(func() {
-				src := b.Code()
-				dark := ui.Current().Theme().Dark
-				svg, err := mermaidRenderer.RenderSVGForTheme(src, dark)
-				if err != nil {
-					renderMermaidError(th, src, err)
-					return
-				}
-				w, h := svg.Size()
-				ui.Column().Style(
-					s.Width(s.Fill),
-					s.Align(s.Center),
-					s.Padding(12, 0),
-				).Children(func() {
-					ui.Box().Style(
-						s.MaxWidth(s.Percent(100)),
-						s.Overflow(s.ScrollX),
-						s.Padding(0, 16),
-					).Children(func() {
-						imgStyle := s.Of(s.NoShrink(true))
-						if w > 0 && h > 0 {
-							imgStyle = s.Of(imgStyle, s.Width(w), s.Height(h))
-						}
-						ui.Image(svg).
-							Fit(ui.Contain).
-							Label(l10n.T("Mermaid 图表")).
-							Style(imgStyle)
-					})
-				})
+				mermaidDiagramContent(mermaidRenderer, th, b.Code())
 			})
 		})
+}
+
+func mermaidDiagramContent(mermaidRenderer *media.MermaidRenderer, th *markdown.Theme, src string) {
+	dark := ui.Current().Theme().Dark
+	svg, err := mermaidRenderer.RenderSVGForTheme(src, dark)
+	if err != nil {
+		renderMermaidError(th, src, err)
+		return
+	}
+	w, h := svg.Size()
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Padding(12, 0),
+	).Children(func() {
+		ui.Box().Style(
+			s.MaxWidth(s.Percent(100)),
+			s.Overflow(s.ScrollX),
+			s.Padding(0, 16),
+		).Children(func() {
+			imgStyle := s.Of(s.NoShrink(true))
+			if w > 0 && h > 0 {
+				imgStyle = s.Of(imgStyle, s.Width(w), s.Height(h))
+			}
+			ui.Image(svg).
+				Fit(ui.Contain).
+				Label(l10n.T("Mermaid 图表")).
+				Style(imgStyle)
+		})
+	})
 }
 
 func renderMermaidError(th *markdown.Theme, src string, err error) {

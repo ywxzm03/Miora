@@ -193,6 +193,15 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 			continue
 		}
 
+		tablePadX := padX
+		if columns >= 7 {
+			tablePadX = float32(math.Round(float64(line * 0.24)))
+		}
+		availWidth := width
+		if quote, quoted := l.projection.quoteAt(snap.LineOf(rows[0].start)); quoted {
+			availWidth = max(float32(liveTableMinColumn), width-liveQuoteInset(th)*float32(quote.depth))
+		}
+
 		// 1.每格只构建一次富文本，供宽度、行高和绘制复用
 		gridRows := make([]liveGridRow, len(rows))
 		for rowIndex, row := range rows {
@@ -204,7 +213,7 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 				lineEnd:      snap.LineEnd(lineNumber),
 				index:        rowIndex,
 				rowCount:     len(rows),
-				padX:         padX,
+				padX:         tablePadX,
 				padY:         padY,
 				columns:      columns,
 			}
@@ -234,7 +243,7 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 			}
 			for _, cell := range row.cells {
 				contentWidth, _ := measureRichPieces(c, cell.pieces, th, weight, 0)
-				want := float32(math.Ceil(float64(contentWidth + 2*padX + liveTableColumnSlack)))
+				want := float32(math.Ceil(float64(contentWidth + 2*tablePadX + liveTableColumnSlack)))
 				natural[cell.column] = max(natural[cell.column], want)
 				readable := min(want, float32(math.Ceil(float64(line*liveTableReadColumns))))
 				least[cell.column] = max(least[cell.column], readable)
@@ -247,7 +256,7 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 			colWidth = l.reuseTableColumnWidths(gridRows[0], natural)
 		}
 		if colWidth == nil {
-			colWidth = liveTableColumnWidths(natural, least, width)
+			colWidth = liveTableColumnWidths(natural, least, availWidth)
 		}
 		gridRows[0].columnWidths, gridRows[0].naturalWidths = colWidth, natural
 		for rowIndex := range gridRows {
@@ -270,10 +279,10 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 			}
 			for column := range row.cells {
 				cell := &row.cells[column]
-				innerWidth := max(float32(1), colWidth[cell.column]-2*padX)
+				innerWidth := max(float32(1), colWidth[cell.column]-2*tablePadX)
 				_, contentHeight := measureRichPieces(c, cell.pieces, th, weight, innerWidth)
 				rowHeights[rowIndex] = max(rowHeights[rowIndex], float32(math.Ceil(float64(contentHeight+2*padY))))
-				cell.layoutSource(c, snap.Slice(cell.start, cell.end), th, row.header, padX, padY, innerWidth)
+				cell.layoutSource(c, snap.Slice(cell.start, cell.end), th, row.header, tablePadX, padY, innerWidth)
 				if cell.sourceBox != nil {
 					height := cell.sourceBox.Layout.Height + 2*padY
 					rowHeights[rowIndex] = max(rowHeights[rowIndex], float32(math.Ceil(float64(height))))
@@ -325,7 +334,50 @@ func liveTableColumnWidths(natural, least []float32, width float32) []float32 {
 
 	switch {
 	case atLeast >= width:
-		scaleColumnWidths(out, least, width)
+		// 宽表优先保留短列的自然宽度，避免 2-4 字符列被挤成逐字换行
+		minSum := float32(0)
+		for i := range natural {
+			minSum += min(natural[i], liveTableMinColumn)
+		}
+		if minSum >= width {
+			scaleColumnWidths(out, least, width)
+		} else {
+			low, high := float32(liveTableMinColumn), float32(liveTableMinColumn)
+			for i := range natural {
+				high = max(high, natural[i])
+			}
+			for range 24 {
+				mid := (low + high) / 2
+				sum := float32(0)
+				for i := range natural {
+					sum += min(natural[i], mid)
+				}
+				if sum > width {
+					high = mid
+				} else {
+					low = mid
+				}
+			}
+			sum := float32(0)
+			for i := range out {
+				out[i] = min(natural[i], low)
+				sum += out[i]
+			}
+			if rest := width - sum; rest > 0 {
+				var grow []int
+				for i := range out {
+					if natural[i] > out[i] {
+						grow = append(grow, i)
+					}
+				}
+				if len(grow) > 0 {
+					extra := rest / float32(len(grow))
+					for _, i := range grow {
+						out[i] += extra
+					}
+				}
+			}
+		}
 	case wanted <= width:
 		extra := (width - wanted) / float32(n)
 		for i := range out {
@@ -571,7 +623,7 @@ func (l *liveReader) liveTableEditableCellReplacement(row liveGridRow, cell live
 		Editable:    cell.sourceBox,
 		Background:  background,
 		Content: func(el ui.Element, _ editor.Replacement) {
-			el.Role(role).Label(l10n.T("编辑表格单元格")).Style(s.Width(s.Fill), s.Height(s.Fill))
+			el.Role(role).Label(l10n.T("编辑表格单元格")).Style(s.Width(s.Fill), s.Height(s.Fill), s.Cursor(s.CursorText))
 		},
 	}
 }
@@ -594,6 +646,7 @@ func (l *liveReader) liveTableCellReplacement(row liveGridRow, cell liveGridCell
 				s.Width(s.Fill),
 				s.Height(s.Fill),
 				s.Padding(row.padY, row.padX),
+				s.Cursor(s.CursorText),
 			).Children(func() {
 				textStyle := s.Of(liveTableTextStyle(l.ctx.th, row.header), s.Width(s.Fill), s.TextAlign(liveTableTextAlign(cell.align)))
 				renderRichPieces(cell.pieces, textStyle, l.ctx)

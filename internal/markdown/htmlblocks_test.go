@@ -177,3 +177,19 @@ func TestHTMLTableLimitsExtremeColumnSpan(t *testing.T) {
 		t.Fatalf("expected the oversized column span to be limited: %+v", tbl)
 	}
 }
+
+func TestExtractSanitizedSVGBlock(t *testing.T) {
+	raw := `<svg width="220" height="50" onclick="alert(1)"><script>bad()</script><rect width="220" height="50" /><a href="javascript:evil()"><text>OK</text></a></svg>`
+	got, ok := ExtractSanitizedSVGBlock(raw)
+	if !ok {
+		t.Fatal("expected valid svg block")
+	}
+	for _, forbidden := range []string{"<script", "bad()", "onclick", "javascript:"} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("sanitized svg still contains %q: %s", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, "<rect") || !strings.Contains(got, "OK") {
+		t.Fatalf("sanitized svg lost safe content: %s", got)
+	}
+}

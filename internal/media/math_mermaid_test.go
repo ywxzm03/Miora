@@ -29,6 +29,25 @@ func TestMathRendererInlineAndDisplay(t *testing.T) {
 	if err != nil || cjkBox.Width <= 0 {
 		t.Fatalf("cjk math render failed: err=%v box=%+v", err, cjkBox)
 	}
+
+	// Verify multi-column aligned equations don't collapse columns on top of each other.
+	multiAligned := `\left\{
+\begin{aligned}
+\frac{\partial u}{\partial t} + u \frac{\partial u}{\partial x} &= \nu \frac{\partial^2 u}{\partial x^2}, && \text{(Burgers 方程)} \\
+\det(A - \lambda I) &= \begin{vmatrix} a_{11}-\lambda & a_{12} \\ a_{21} & a_{22}-\lambda \end{vmatrix} = 0, && \text{(特征多项式)}
+\end{aligned}
+\right.`
+	alignedBox, err := r.Render(multiAligned, true, 18)
+	if err != nil {
+		t.Fatalf("multi-column aligned render failed: %v", err)
+	}
+	baseEq, err := r.Render(`\frac{\partial u}{\partial t} + u \frac{\partial u}{\partial x} = \nu \frac{\partial^2 u}{\partial x^2},`, true, 18)
+	if err != nil {
+		t.Fatalf("base equation render failed: %v", err)
+	}
+	if alignedBox.Width <= baseEq.Width+40 {
+		t.Fatalf("multi-column aligned width = %v, expected clearly wider than base equation %v", alignedBox.Width, baseEq.Width)
+	}
 }
 
 func TestMermaidRendererDiagramsAndCache(t *testing.T) {

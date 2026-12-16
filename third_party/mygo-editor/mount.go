@@ -974,6 +974,13 @@ func (ed *editor) PointerCursor(x, y float32) style.CursorShape {
 		return 0
 	}
 	ed.followOptions()
+	if ed.regionAt(x, y) == regionText && ed.elemAt(x, y) {
+		if ed.link[1] > ed.link[0] {
+			ed.link = [2]int{}
+			ed.update()
+		}
+		return 0
+	}
 	if ed.input(InputEvent{Kind: InputPointerMove, X: x, Y: y, Mods: ed.c.Modifiers(), Time: ed.now()}) {
 		ed.afterInput()
 	}

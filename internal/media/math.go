@@ -83,7 +83,8 @@ func (m *MathRenderer) Render(tex string, displayMode bool, fontSize float32) (*
 	if displayMode {
 		mode = untie.Display
 	}
-	res, err := m.renderer.Render(context.Background(), trimmed, untie.RenderRequest{
+	normalized := normalizeMathTeX(trimmed)
+	res, err := m.renderer.Render(context.Background(), normalized, untie.RenderRequest{
 		Mode:  mode,
 		Style: untie.Style{Size: fontSize},
 	})
@@ -115,4 +116,203 @@ type systemFontCandidate struct {
 	id    string
 	path  string
 	index int
+}
+
+// normalizeMathTeX converts multi-pair aligned environments (>= 3 columns) into
+// darray grids to avoid untie's multi-column alignment overlap bug.
+func normalizeMathTeX(tex string) string {
+	if !strings.Contains(tex, `\begin{align`) {
+		return tex
+	}
+	var out strings.Builder
+	i := 0
+	for i < len(tex) {
+		rel := strings.Index(tex[i:], `\begin{align`)
+		if rel < 0 {
+			out.WriteString(tex[i:])
+			break
+		}
+		start := i + rel
+		out.WriteString(tex[i:start])
+		nameStart := start + len(`\begin{`)
+		nameEnd := strings.IndexByte(tex[nameStart:], '}')
+		if nameEnd < 0 {
+			out.WriteString(tex[start:])
+			break
+		}
+		envName := tex[nameStart : nameStart+nameEnd]
+		bodyStart := nameStart + nameEnd + 1
+		if envName != "aligned" && envName != "align" && envName != "align*" {
+			out.WriteString(tex[start:bodyStart])
+			i = bodyStart
+			continue
+		}
+		endStart, endAfter := findMatchingTeXEnd(tex, bodyStart, envName)
+		if endStart < 0 {
+			out.WriteString(tex[start:])
+			break
+		}
+		body := tex[bodyStart:endStart]
+		if rewritten, ok := rewriteMultiColumnAligned(body); ok {
+			out.WriteString(rewritten)
+		} else {
+			out.WriteString(tex[start:endAfter])
+		}
+		i = endAfter
+	}
+	return out.String()
+}
+
+func findMatchingTeXEnd(tex string, from int, envName string) (endStart, endAfter int) {
+	depth := 1
+	for i := from; i < len(tex); {
+		if tex[i] == '\\' {
+			if strings.HasPrefix(tex[i:], `\begin{`) {
+				if close := strings.IndexByte(tex[i+7:], '}'); close >= 0 {
+					depth++
+					i += 7 + close + 1
+					continue
+				}
+			}
+			if strings.HasPrefix(tex[i:], `\end{`) {
+				if close := strings.IndexByte(tex[i+5:], '}'); close >= 0 {
+					name := tex[i+5 : i+5+close]
+					depth--
+					if depth == 0 && name == envName {
+						return i, i + 5 + close + 1
+					}
+					i += 5 + close + 1
+					continue
+				}
+			}
+			i += 2
+			continue
+		}
+		i++
+	}
+	return -1, -1
+}
+
+func rewriteMultiColumnAligned(body string) (string, bool) {
+	rawRows := splitTeXTopLevel(body, `\\`)
+	rows := make([][]string, 0, len(rawRows))
+	maxCols := 0
+	for _, r := range rawRows {
+		if strings.TrimSpace(r) == "" {
+			continue
+		}
+		cells := splitTeXTopLevel(r, `&`)
+		if len(cells) > maxCols {
+			maxCols = len(cells)
+		}
+		rows = append(rows, cells)
+	}
+	if maxCols <= 2 || len(rows) == 0 {
+		return "", false
+	}
+
+	var spec strings.Builder
+	for c := 0; c < maxCols; c++ {
+		if c%2 == 0 {
+			spec.WriteByte('r')
+		} else {
+			spec.WriteByte('l')
+		}
+	}
+
+	var out strings.Builder
+	out.WriteString(`\begin{darray}{`)
+	out.WriteString(spec.String())
+	out.WriteString("}\n")
+	for rIdx, cells := range rows {
+		if rIdx > 0 {
+			out.WriteString(" \\\\\n")
+		}
+		for cIdx, rawCell := range cells {
+			if cIdx > 0 {
+				out.WriteString(" & ")
+			}
+			cell := strings.TrimSpace(rawCell)
+			if cell == "" {
+				continue
+			}
+			if cIdx >= 2 && (cIdx%2 == 0 || strings.TrimSpace(cells[cIdx-1]) == "") {
+				out.WriteString(`\quad `)
+			}
+			if cIdx%2 == 1 && startsWithTeXRelation(cell) {
+				out.WriteString(`{}`)
+			}
+			out.WriteString(cell)
+		}
+	}
+	out.WriteString("\n\\end{darray}")
+	return out.String(), true
+}
+
+func splitTeXTopLevel(s, sep string) []string {
+	var parts []string
+	start := 0
+	braceDepth := 0
+	envDepth := 0
+	for i := 0; i < len(s); {
+		if braceDepth == 0 && envDepth == 0 && strings.HasPrefix(s[i:], sep) {
+			parts = append(parts, s[start:i])
+			i += len(sep)
+			if sep == `\\` && i < len(s) && s[i] == '[' {
+				if close := strings.IndexByte(s[i:], ']'); close >= 0 {
+					i += close + 1
+				}
+			}
+			start = i
+			continue
+		}
+		switch s[i] {
+		case '\\':
+			if strings.HasPrefix(s[i:], `\begin{`) {
+				if close := strings.IndexByte(s[i+7:], '}'); close >= 0 {
+					envDepth++
+					i += 7 + close + 1
+					continue
+				}
+			}
+			if strings.HasPrefix(s[i:], `\end{`) {
+				if close := strings.IndexByte(s[i+5:], '}'); close >= 0 {
+					if envDepth > 0 {
+						envDepth--
+					}
+					i += 5 + close + 1
+					continue
+				}
+			}
+			i += 2
+		case '{':
+			braceDepth++
+			i++
+		case '}':
+			if braceDepth > 0 {
+				braceDepth--
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	parts = append(parts, s[start:])
+	return parts
+}
+
+func startsWithTeXRelation(cell string) bool {
+	if cell == "" {
+		return false
+	}
+	switch cell[0] {
+	case '=', '<', '>', '+', '-':
+		return true
+	}
+	for _, prefix := range []string{`\le`, `\ge`, `\neq`, `\ne `, `\approx`, `\equiv`, `\sim`, `\subset`, `\supset`, `\in `, `\to `, `\implies`, `\iff`} {
+		if strings.HasPrefix(cell, prefix) {
+			return true
+		}
+	}
+	return false
 }

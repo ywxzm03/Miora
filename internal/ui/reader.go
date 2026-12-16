@@ -520,8 +520,8 @@ func readerTabView(
 					urlCtrl.drawUnderlines(p, bounds)
 					if live != nil {
 						live.drawTableBorders(p, bounds)
+						live.drawCodeFrames(p, bounds)
 						live.drawQuoteRails(p, bounds)
-						live.drawCodeRails(p, bounds)
 						live.drawStrikes(p, bounds)
 						live.drawDragLine(p, bounds)
 					}
@@ -608,6 +608,9 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx) *markdown.Options {
 				}
 				if tbl, ok := mdxmd.ParseHTMLTable(raw); ok {
 					previewTableView(tbl, nil, ctx)
+					return true
+				}
+				if rawSVG, ok := mdxmd.ExtractSanitizedSVGBlock(raw); ok && svgBlockView(rawSVG) {
 					return true
 				}
 				if blk, ok := mdxmd.ExtractImageBlock(d, i); ok {

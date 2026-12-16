@@ -919,8 +919,13 @@ func (ed *editor) paintMarked(p *ui.Painter, f *frame, l *lineLayout, row *rowLa
 // ruleRange rules a line under displayed bytes a to b of a row.
 func (ed *editor) ruleRange(p *ui.Painter, f *frame, l *lineLayout, row *rowLayout, ox, y float32, a, b int, c style.Color) {
 	f.rects = mergeRects(ed.view.rangeRects(l, row, a, b, f.rects[:0]))
+	ruleY := y + l.rowHeight - 2
+	if l.ascent > 0 && l.ascent+l.descent > 0 {
+		baseline := y + (l.rowHeight-(l.ascent+l.descent))/2 + l.ascent
+		ruleY = min(y+l.rowHeight-1, baseline+min(max(float32(1.5), l.descent*0.45), 2))
+	}
 	for _, rc := range f.rects {
-		p.Fill(ui.Rect{X: ox + rc.X, Y: y + l.rowHeight - 2, W: rc.W, H: 1}, c, 0)
+		p.Fill(ui.Rect{X: ox + rc.X, Y: ruleY, W: rc.W, H: 1}, c, 0)
 	}
 }
 

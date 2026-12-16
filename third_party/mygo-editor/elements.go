@@ -22,6 +22,7 @@ type elemNode struct {
 	el    ui.Element
 	owner *reactive.Owner
 	pass  int
+	rect  ui.Rect
 }
 
 // newElemNode makes an element with mk in an owner of its own under
@@ -81,7 +82,9 @@ func (ed *editor) placeElements(h float32) {
 					v.blocksStale = true
 					remeasure = true
 				}
-				n.el.Place(ed.gutterW+x, p.rect.Y, p.rect.W, max(bh, p.rect.H))
+				rect := ui.Rect{X: ed.gutterW + x, Y: p.rect.Y, W: p.rect.W, H: max(bh, p.rect.H)}
+				n.rect = rect
+				n.el.Place(rect.X, rect.Y, rect.W, rect.H)
 				continue
 			}
 			r, ok := v.replacementAt(p.start)
@@ -95,7 +98,9 @@ func (ed *editor) placeElements(h float32) {
 					node.Bounds.W = float64(r.AccessWidth)
 				})
 			}
-			n.el.Place(ed.textX+p.rect.X-ed.scrollX, float32(float64(p.rect.Y)-ed.scrollY), p.rect.W, p.rect.H)
+			rect := ui.Rect{X: ed.textX + p.rect.X - ed.scrollX, Y: float32(float64(p.rect.Y) - ed.scrollY), W: p.rect.W, H: p.rect.H}
+			n.rect = rect
+			n.el.Place(rect.X, rect.Y, rect.W, rect.H)
 		}
 		if remeasure {
 			// The lines around the blocks measured move: placed again.
@@ -128,8 +133,9 @@ func (ed *editor) elem(k elemKey, label string, interactive bool, content func(e
 	return n
 }
 
-// describeElement gives an element of the app's over the text its role
-// and name, and the default cursor when it is interactive.
+// describeElement gives an element of the app's over the text its role,
+// name, and default arrow cursor so non-editable overlays do not inherit
+// the editor's text cursor.
 func (ed *editor) describeElement(e ui.Element, label string, interactive bool) {
 	if label != "" {
 		// A picture of what the text says, or what holds the controls
@@ -140,9 +146,17 @@ func (ed *editor) describeElement(e ui.Element, label string, interactive bool) 
 		}
 		e.Role(role).Label(label)
 	}
-	if interactive {
-		e.Style(style.Cursor(style.CursorDefault))
+	e.Style(style.Cursor(style.CursorDefault))
+}
+
+func (ed *editor) elemAt(x, y float32) bool {
+	p := ui.Point{X: x, Y: y}
+	for _, n := range ed.elems {
+		if n.rect.W > 0 && n.rect.H > 0 && n.rect.Contains(p) {
+			return true
+		}
 	}
+	return false
 }
 
 // dropElems removes the elements of the blocks, or the replacements, for

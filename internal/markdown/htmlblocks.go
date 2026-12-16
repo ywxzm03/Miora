@@ -124,6 +124,96 @@ func ParseDetailsBlock(raw string) (DetailsBlock, bool) {
 	}, true
 }
 
+// ExtractSanitizedSVGBlock extracts a standalone <svg>...</svg> block and strips
+// active content (<script>, <foreignObject>, on* handlers, javascript: URLs).
+func ExtractSanitizedSVGBlock(raw string) (string, bool) {
+	src := RestoreBlankLines(raw)
+	trimmed := strings.TrimSpace(src)
+	if !hasTagPrefix(trimmed, "svg") {
+		return "", false
+	}
+	openEnd := findTagClose(trimmed, 0)
+	if openEnd < 0 {
+		return "", false
+	}
+	_, closeEnd := findMatchingCloseTag(trimmed, openEnd, "svg", 0)
+	if closeEnd < 0 || strings.TrimSpace(trimmed[closeEnd:]) != "" {
+		return "", false
+	}
+	return sanitizeSVGMarkup(trimmed[:closeEnd]), true
+}
+
+func sanitizeSVGMarkup(raw string) string {
+	z := html.NewTokenizer(strings.NewReader(raw))
+	var out strings.Builder
+	skipDepth := 0
+	for {
+		tt := z.Next()
+		switch tt {
+		case html.ErrorToken:
+			return out.String()
+		case html.CommentToken:
+			continue
+		case html.TextToken:
+			if skipDepth == 0 {
+				out.Write(z.Raw())
+			}
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tn, hasAttr := z.TagName()
+			tag := strings.ToLower(string(tn))
+			if tag == "script" || tag == "foreignobject" {
+				if tt == html.StartTagToken {
+					skipDepth++
+				}
+				continue
+			}
+			if skipDepth > 0 {
+				if tt == html.StartTagToken {
+					skipDepth++
+				}
+				continue
+			}
+			out.WriteByte('<')
+			out.Write(tn)
+			for hasAttr {
+				k, v, more := z.TagAttr()
+				hasAttr = more
+				key := strings.ToLower(string(k))
+				val := string(v)
+				if strings.HasPrefix(key, "on") {
+					continue
+				}
+				if (key == "href" || key == "xlink:href") && strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "javascript:") {
+					continue
+				}
+				out.WriteByte(' ')
+				out.Write(k)
+				out.WriteString(`="`)
+				out.WriteString(html.EscapeString(val))
+				out.WriteByte('"')
+			}
+			if tt == html.SelfClosingTagToken {
+				out.WriteString(" />")
+			} else {
+				out.WriteByte('>')
+			}
+		case html.EndTagToken:
+			tn, _ := z.TagName()
+			tag := strings.ToLower(string(tn))
+			if skipDepth > 0 {
+				skipDepth--
+				continue
+			}
+			if tag == "script" || tag == "foreignobject" {
+				continue
+			}
+			out.WriteString("</")
+			out.Write(tn)
+			out.WriteByte('>')
+		}
+	}
+}
+
 type HTMLTableAlign uint8
 
 const (

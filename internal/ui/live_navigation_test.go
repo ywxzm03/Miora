@@ -664,7 +664,7 @@ func TestLiveReaderCodeClickEditsClickedRow(t *testing.T) {
 	if !ok {
 		t.Fatal("editor is missing")
 	}
-	_, ok = tt.Find("拖动代码块")
+	_, ok = tt.Find("切换代码块语言")
 	if !ok {
 		t.Fatal("code block is missing")
 	}

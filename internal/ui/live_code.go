@@ -3,26 +3,38 @@ package ui
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 )
 
 const (
-	liveCodeRailGap         = 5
-	liveCodeHeaderHeight    = 32
-	liveCodeNavigationGroup = 7
+	liveCodeHeaderHeight       = 32
+	liveCodeBodyPadTop         = 8
+	liveCodeBodyPadBottom      = 10
+	liveCodeHeaderBlockHeight  = liveCodeHeaderHeight + liveCodeBodyPadTop
+	liveCodeNavigationGroup    = 7
+	emptyCodeDeleteDoubleDelay = 500 * time.Millisecond
 )
+
+type liveEmptyCodeDelete struct {
+	key     ui.Key
+	line    int
+	version uint64
+	at      time.Time
+}
 
 type liveCode struct {
 	lines, body liveLines
 	language    string
 	prefix      int
+	quoteDepth  int
+	stripIndent int
 	closed      bool
 }
 
@@ -34,6 +46,9 @@ func (l *liveReader) readCodeBlocks(snap editor.Snapshot) {
 		}
 		first, last := snap.LineOf(block.start), snap.LineOf(block.end)
 		raw := snap.Slice(block.start, snap.LineEnd(first))
+		if _, content, quoted := nestedQuoteLineContent(raw); quoted {
+			raw = content
+		}
 		ch, fence, fenced := openingCodeFence(raw)
 		code := liveCode{lines: liveLines{first, last}, body: liveLines{first, last}}
 		if fenced {
@@ -45,7 +60,7 @@ func (l *liveReader) readCodeBlocks(snap editor.Snapshot) {
 				continue
 			}
 			code.body.first++
-			_, closeText, quoted := quoteLineContent(snap.Line(last))
+			_, closeText, quoted := nestedQuoteLineContent(snap.Line(last))
 			if !quoted {
 				closeText = snap.Line(last)
 			}
@@ -59,8 +74,41 @@ func (l *liveReader) readCodeBlocks(snap editor.Snapshot) {
 		if code.body.first > code.body.last || code.body.last >= snap.LineCount() {
 			continue
 		}
-		if p, _, ok := quoteLineContent(snap.Line(code.body.first)); ok {
+		if p, depth, _, ok := quoteLinePrefixLimit(snap.Line(code.body.first), 0); ok {
 			code.prefix = len(p)
+			code.quoteDepth = depth
+		}
+		if fenced {
+			openLine := snap.Line(first)
+			if _, content, quoted := nestedQuoteLineContent(openLine); quoted {
+				openLine = content
+			}
+			fenceIndent := 0
+			for fenceIndent < len(openLine) && (openLine[fenceIndent] == ' ' || openLine[fenceIndent] == '\t') {
+				fenceIndent++
+			}
+			code.stripIndent = fenceIndent
+		} else {
+			minIndent := -1
+			for line := code.body.first; line <= code.body.last; line++ {
+				text := snap.Line(line)
+				if _, content, quoted := nestedQuoteLineContent(text); quoted {
+					text = content
+				}
+				if strings.TrimSpace(text) == "" {
+					continue
+				}
+				indent := 0
+				for indent < len(text) && (text[indent] == ' ' || text[indent] == '\t') {
+					indent++
+				}
+				if minIndent < 0 || indent < minIndent {
+					minIndent = indent
+				}
+			}
+			if minIndent > 0 {
+				code.stripIndent = minIndent
+			}
 		}
 		l.codes = append(l.codes, code)
 	}
@@ -76,24 +124,48 @@ func (l *liveReader) codeAtLine(line int) (liveCode, bool) {
 
 func (l *liveReader) layoutCodeBlock(snap editor.Snapshot, code liveCode, styles []editor.LineStyle, replacements []editor.Replacement, blocks []editor.Block) ([]editor.LineStyle, []editor.Replacement, []editor.Block) {
 	th := l.ctx.th
-	railWidth := th.QuoteBarWidth + liveCodeRailGap
+	quoteOffset := liveQuoteInset(th) * float32(code.quoteDepth)
+	setStyle := func(st editor.LineStyle) {
+		for i := range styles {
+			if styles[i].Line == st.Line {
+				styles[i] = st
+				return
+			}
+		}
+		styles = append(styles, st)
+	}
 	if code.body.first != code.lines.first {
 		replacements = append(replacements, editor.Replacement{Start: snap.LineStart(code.lines.first), End: snap.LineStart(code.body.first)})
-		styles = append(styles, editor.LineStyle{Line: code.lines.first, Navigation: editor.LineNavigation{Skip: true}})
+		setStyle(editor.LineStyle{Line: code.lines.first, Navigation: editor.LineNavigation{Skip: true}})
 	}
 	if code.closed {
 		line := code.lines.last
 		replacements = append(replacements, editor.Replacement{Start: snap.LineStart(line), End: snap.LineStart(line + 1)})
-		styles = append(styles, editor.LineStyle{Line: line, LineHeight: liveBlankLineHeight, Navigation: editor.LineNavigation{Skip: true}})
+		setStyle(editor.LineStyle{Line: line, LineHeight: liveBlankLineHeight, Navigation: editor.LineNavigation{Skip: true}})
 	}
 	for line := code.body.first; line <= code.body.last; line++ {
 		nav := editor.LineNavigation{Group: liveCodeNavigationGroup}
-		inset := railWidth + th.FontSize*th.CodeBlockPadding
-		if prefix, _, quoted := quoteLineContent(snap.Line(line)); quoted && code.prefix > 0 {
-			nav.TextStart = len(prefix)
-			inset += liveQuoteInset(th) * float32(quotePrefixDepth(prefix))
+		inset := quoteOffset + th.FontSize*th.CodeBlockPadding
+		lineText := snap.Line(line)
+		prefixLen := 0
+		if prefix, _, _, quoted := quoteLinePrefixLimit(lineText, code.quoteDepth); quoted && code.prefix > 0 {
+			prefixLen = len(prefix)
+			nav.TextStart = prefixLen
 		}
-		styles = append(styles, editor.LineStyle{
+		if code.stripIndent > 0 {
+			rest := lineText[prefixLen:]
+			strip := min(code.stripIndent, len(rest))
+			actual := 0
+			for actual < strip && (rest[actual] == ' ' || rest[actual] == '\t') {
+				actual++
+			}
+			if actual > 0 {
+				from := snap.LineStart(line) + prefixLen
+				replacements = append(replacements, editor.Replacement{Start: from, End: from + actual})
+				nav.TextStart = prefixLen + actual
+			}
+		}
+		setStyle(editor.LineStyle{
 			Line: line, Font: editor.Font{Family: th.CodeFont, Size: th.FontSize * th.CodeSize},
 			LineHeight: th.CodeLineHeight, Inset: inset,
 			Background: th.CodeBlockBackground, BackgroundInset: inset - th.FontSize*th.CodeBlockPadding,
@@ -101,12 +173,34 @@ func (l *liveReader) layoutCodeBlock(snap editor.Snapshot, code liveCode, styles
 		})
 	}
 	header := editor.Block{
-		Line: code.body.first, Above: true, Interactive: true, Height: liveCodeHeaderHeight,
+		Line: code.body.first, Above: true, Interactive: true, Height: liveCodeHeaderBlockHeight,
 		Content: func(el ui.Element, block editor.Block) {
-			el.KeepFocus().Children(func() { l.liveCodeHeader(code, block) })
+			el.Focusable().FocusRing(false)
+			if quoteOffset > 0 {
+				el.Style(s.PaddingLeft(quoteOffset))
+			}
+			el.Children(func() { l.liveCodeHeader(code, block) })
 		},
 	}
-	return styles, replacements, append(blocks, header)
+	radius := th.CodeBlockRadius
+	footer := editor.Block{
+		Line: code.body.last, Interactive: true, Height: liveCodeBodyPadBottom,
+		Content: func(el ui.Element, _ editor.Block) {
+			el.Focusable().FocusRing(false)
+			if quoteOffset > 0 {
+				el.Style(s.PaddingLeft(quoteOffset))
+			}
+			el.Children(func() {
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.Height(liveCodeBodyPadBottom),
+					s.Background(th.CodeBlockBackground),
+					s.Radius(0, 0, radius, radius),
+				)
+			})
+		},
+	}
+	return styles, replacements, append(blocks, header, footer)
 }
 
 func (l *liveReader) liveCodeHeader(code liveCode, block editor.Block) {
@@ -119,72 +213,81 @@ func (l *liveReader) liveCodeHeader(code liveCode, block editor.Block) {
 			language.Set(current.language)
 		}
 	})
-	ui.Row().Style(s.Width(s.Fill), s.Height(liveCodeHeaderHeight), s.Gap(liveCodeRailGap)).Children(func() {
-		ui.Box().Role(ui.RoleButton).Label(l10n.T("拖动代码块")).KeepFocus().Style(
-			s.Width(l.ctx.th.QuoteBarWidth), s.NoShrink(true), s.Background(l.ctx.th.QuoteBar),
-			s.Radius(l.ctx.th.QuoteBarWidth/2), s.Cursor(s.CursorMove),
-		).OnPointer(func(ev ui.PointerEvent) {
-			if current, ok := currentCode(); ok {
-				snap := l.st.Buffer.Snapshot()
-				l.dragHandlePointer(current.lines, snap.LineStart(current.body.first)+current.prefix, ev)
+	radius := l.ctx.th.CodeBlockRadius
+	ui.Column().Style(s.Width(s.Fill), s.Height(liveCodeHeaderBlockHeight), s.MinWidth(0), s.Overflow(s.Clip), s.Radius(radius, radius, 0, 0)).Children(func() {
+		codeBlockHeaderView(func() string {
+			current, ok := currentCode()
+			if !ok {
+				return ""
+			}
+			snap := l.st.Buffer.Snapshot()
+			return snap.Slice(snap.LineStart(current.body.first), snap.LineStart(current.body.last+1))
+		}, language, func(next string) {
+			current, ok := currentCode()
+			if ok && !l.st.ReadOnly && current.lines.first < current.body.first && l.changeCodeLanguage(current.lines.first+1, next) {
+				language.Set(next)
 			}
 		})
-		radius := l.ctx.th.CodeBlockRadius
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Radius(radius, radius, 0, 0)).Children(func() {
-			codeBlockHeaderView(func() string {
-				current, ok := currentCode()
-				if !ok {
-					return ""
-				}
-				snap := l.st.Buffer.Snapshot()
-				return snap.Slice(snap.LineStart(current.body.first), snap.LineStart(current.body.last+1))
-			}, language, func(next string) {
-				current, ok := currentCode()
-				if ok && !l.st.ReadOnly && current.lines.first < current.body.first && l.changeCodeLanguage(current.lines.first+1, next) {
-					language.Set(next)
-				}
-			})
-		})
+		ui.Box().Style(s.Width(s.Fill), s.Height(liveCodeBodyPadTop), s.Background(l.ctx.th.CodeBlockBackground))
 	})
 }
 
-func (l *liveReader) codeRail(code liveCode) ui.Rect {
-	top := l.lineY(code.body.first)
-	bottom := l.lineBottom(code.body.last)
-	return ui.Rect{X: l.st.TextX(), Y: top, W: l.ctx.th.QuoteBarWidth, H: bottom - top}
-}
-
-func (l *liveReader) drawCodeRails(p *ui.Painter, bounds ui.Rect) {
+func (l *liveReader) drawCodeFrames(p *ui.Painter, bounds ui.Rect) {
+	if len(l.codes) == 0 {
+		return
+	}
 	first, last := l.st.VisibleLines()
 	start := sort.Search(len(l.codes), func(i int) bool { return l.codes[i].body.last >= first })
+	border := l.ctx.th.CodeBlockBorder
+	radius := l.ctx.th.CodeBlockRadius
+	textW := l.st.TextWidth()
+	if textW <= 0 {
+		return
+	}
 	p.Clip(bounds, 0, func() {
 		for _, code := range l.codes[start:] {
 			if code.body.first > last {
 				break
 			}
-			rail := l.codeRail(code)
-			rail.X += bounds.X
-			rail.Y += bounds.Y
-			p.Fill(rail, l.ctx.th.QuoteBar, rail.W/2)
+			quoteOffset := liveQuoteInset(l.ctx.th) * float32(code.quoteDepth)
+			w := textW - quoteOffset
+			if w <= 0 {
+				continue
+			}
+			top := l.lineY(code.body.first)
+			bottom := l.lineBottom(code.body.last)
+			if bottom <= top {
+				continue
+			}
+			box := ui.Rect{
+				X: bounds.X + l.st.TextX() + quoteOffset,
+				Y: bounds.Y + top,
+				W: w,
+				H: bottom - top,
+			}
+			p.Border(box, border, 1, radius)
 		}
 	})
 }
 
-func (l *liveReader) codePointer(ev editor.InputEvent) bool {
-	if ev.Kind != editor.InputPointerDown || ev.Button != 0 || ev.Mods != 0 || l.st.ReadOnly {
+func (l *liveReader) isEmptyFencedCode(snap editor.Snapshot, code liveCode) bool {
+	if code.lines.first >= code.body.first || !code.closed {
 		return false
 	}
-	code, ok := l.codeAtLine(l.lineAtY(ev.Y))
-	if !ok || !l.codeRail(code).Contains(ui.Point{X: ev.X, Y: ev.Y}) {
-		return false
+	for line := code.body.first; line <= code.body.last; line++ {
+		text := snap.Line(line)
+		if _, content, quoted := nestedQuoteLineContent(text); quoted {
+			text = content
+		}
+		if strings.TrimSpace(text) != "" {
+			return false
+		}
 	}
-	snap := l.st.Buffer.Snapshot()
-	l.beginBlockDrag(code.lines, snap.LineStart(code.body.first)+code.prefix, ev.Y, true)
 	return true
 }
 
 // codeInput keeps editing commands inside the code body at its first and last offsets.
-func (l *liveReader) codeInput(ev editor.InputEvent) bool {
+func (l *liveReader) codeInput(ev editor.InputEvent, previousDelete liveEmptyCodeDelete) bool {
 	if len(l.codes) == 0 || l.st.ReadOnly || ev.Kind != editor.InputKeyDown && ev.Kind != editor.InputCommand {
 		return false
 	}
@@ -205,13 +308,23 @@ func (l *liveReader) codeInput(ev editor.InputEvent) bool {
 	if !ok || !code.body.contains(line) {
 		return false
 	}
+	if ev.Kind == editor.InputKeyDown && ev.Mods == 0 && !ev.Repeat &&
+		(ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete) && l.isEmptyFencedCode(snap, code) {
+		now := ev.Time
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if previousDelete.key == ev.Key && previousDelete.line == code.lines.first &&
+			previousDelete.version == snap.Version() && now.Sub(previousDelete.at) <= emptyCodeDeleteDoubleDelay {
+			return l.deleteEmptyCodeBlock()
+		}
+		l.emptyCodeDelete = liveEmptyCodeDelete{key: ev.Key, line: code.lines.first, version: snap.Version(), at: now}
+		return true
+	}
 	switch cmd {
 	case editor.Backspace, editor.DeleteWordLeft, editor.DeleteSubwordLeft, editor.DeleteToLineStart:
-		return code.lines.first < code.body.first && sel.Head <= snap.LineStart(code.body.first)+code.prefix
+		return code.lines.first < code.body.first && sel.Head <= snap.LineStart(code.body.first)+code.prefix+code.stripIndent
 	case editor.Delete, editor.DeleteWordRight, editor.DeleteSubwordRight, editor.DeleteToLineEnd:
-		if ev.Key == ui.KeyDelete && ev.Mods == 0 && l.deleteEmptyCodeBlock() {
-			return true
-		}
 		return code.closed && sel.Head >= snap.LineEnd(code.body.last)
 	}
 	return false

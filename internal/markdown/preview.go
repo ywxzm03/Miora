@@ -23,7 +23,7 @@ type SourceRange struct {
 // 处理 details/table 内空行、隐藏 HTML 注释，并修正包裹行内代码的 ** 配对。
 func NormalizePreviewMarkdown(src string) string {
 	out := src
-	if hasCaseInsensitiveSubstr(out, "<details") || hasCaseInsensitiveSubstr(out, "<table") {
+	if hasCaseInsensitiveSubstr(out, "<details") || hasCaseInsensitiveSubstr(out, "<table") || hasCaseInsensitiveSubstr(out, "<svg") {
 		out = preserveHTMLContainerBlankLines(out)
 	}
 	if strings.Contains(src, "<!--") {
@@ -235,6 +235,9 @@ func previewHTMLContainerTag(src string) string {
 	}
 	if hasTagPrefix(src, "table") {
 		return "table"
+	}
+	if hasTagPrefix(src, "svg") {
+		return "svg"
 	}
 	return ""
 }
