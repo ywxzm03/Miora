@@ -19,6 +19,7 @@ const (
 	liveTableCellPadX    = 0.4
 	liveTableCellPadY    = 0.2
 	liveTableMinColumn   = 32
+	liveTableColumnSlack = 2
 	liveTableReadColumns = 4
 	liveTableRadius      = 6
 	liveTableMargin      = 8
@@ -51,6 +52,9 @@ type liveGridRow struct {
 	padX      float32
 	padY      float32
 	columns   int
+	// 表头记录整张表的列宽和各列内容所需宽度
+	columnWidths  []float32
+	naturalWidths []float32
 }
 
 func (l *liveReader) createTableOnEnter() bool {
@@ -169,7 +173,7 @@ func (l *liveReader) deleteTableRow(snap editor.Snapshot, i, column int) bool {
 	return true
 }
 
-func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width float32) []liveGridRow {
+func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width float32, reuseWidths bool) []liveGridRow {
 	th := l.ctx.th
 	line := th.FontSize * th.LineHeight
 	padX := float32(math.Round(float64(line * liveTableCellPadX)))
@@ -230,24 +234,22 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 			}
 			for _, cell := range row.cells {
 				contentWidth, _ := measureRichPieces(c, cell.pieces, th, weight, 0)
-				want := float32(math.Ceil(float64(contentWidth + 2*padX + 2)))
+				want := float32(math.Ceil(float64(contentWidth + 2*padX + liveTableColumnSlack)))
 				natural[cell.column] = max(natural[cell.column], want)
 				readable := min(want, float32(math.Ceil(float64(line*liveTableReadColumns))))
 				least[cell.column] = max(least[cell.column], readable)
 			}
 		}
 
-		// 2.统一列宽，再用整数累计取整避免列边界累计误差
-		colWidth := liveTableColumnWidths(natural, least, width)
-		edges := make([]float32, columns+1)
-		cumulative := float32(0)
-		for i, columnWidth := range colWidth {
-			cumulative += columnWidth
-			edges[i+1] = float32(math.Round(float64(cumulative)))
+		// 2.内容放得下时沿用列宽，避免输入时挤压相邻单元格
+		var colWidth []float32
+		if reuseWidths {
+			colWidth = l.reuseTableColumnWidths(gridRows[0], natural)
 		}
-		for i := range colWidth {
-			colWidth[i] = edges[i+1] - edges[i]
+		if colWidth == nil {
+			colWidth = liveTableColumnWidths(natural, least, width)
 		}
+		gridRows[0].columnWidths, gridRows[0].naturalWidths = colWidth, natural
 		for rowIndex := range gridRows {
 			for column := range gridRows[rowIndex].cells {
 				gridRows[rowIndex].cells[column].width = colWidth[column]
@@ -291,6 +293,23 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 		grid = append(grid, gridRows...)
 	}
 	return grid
+}
+
+func (l *liveReader) reuseTableColumnWidths(header liveGridRow, natural []float32) []float32 {
+	index := l.tableRowAt(header.line)
+	if index < 0 {
+		return nil
+	}
+	old := l.grid[index]
+	if !old.header || old.lineStart != header.lineStart || old.rowCount != header.rowCount || old.columns != header.columns {
+		return nil
+	}
+	for column, width := range natural {
+		if width > max(old.columnWidths[column]+liveTableColumnSlack, old.naturalWidths[column]) {
+			return nil
+		}
+	}
+	return old.columnWidths
 }
 
 func liveTableColumnWidths(natural, least []float32, width float32) []float32 {
@@ -568,6 +587,7 @@ func (l *liveReader) liveTableCellReplacement(row liveGridRow, cell liveGridCell
 		Width:       cell.width,
 		Label:       l10n.T("编辑表格单元格"),
 		AccessWidth: cell.width,
+		MatchLayout: cell.sourceBox,
 		Background:  background,
 		Content: func(el ui.Element, _ editor.Replacement) {
 			el.Role(role).Label(l10n.T("编辑表格单元格")).Style(
@@ -612,7 +632,7 @@ func (l *liveReader) addTableMargins(snap editor.Snapshot, blocks []editor.Block
 	for i := 0; i < len(l.grid); {
 		header := l.grid[i]
 		last := l.grid[i+header.rowCount-1]
-		if header.line > 0 {
+		if header.line > 0 && !(l.blockInsert.active && l.blockInsert.top && l.blockInsert.blockStart == header.start) {
 			blocks = append(blocks, editor.Block{Line: header.line, Above: true, Height: liveTableMargin, Content: spacer})
 		}
 		if last.line+1 < snap.LineCount() {
@@ -632,6 +652,7 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 		return
 	}
 	border := l.ctx.th.TableBorder
+	selected, hasSelection := l.activeTableSelection(l.st.Buffer.Snapshot())
 	p.Clip(bounds, 0, func() {
 		animatedLine := l.drawTableMotion(p, bounds)
 		for i := start; i < len(l.grid) && l.grid[i].line <= last; {
@@ -654,6 +675,16 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 				box.W += cell.width
 			}
 			p.Border(box, border, 1, liveTableRadius)
+			if hasSelection && selected.headerStart == header.start {
+				p.Border(box, l.ctx.th.Link, 2, liveTableRadius)
+			}
+			if l.blockInsert.active && l.blockInsert.blockStart == header.start {
+				if l.blockInsert.top {
+					drawLiveBlockInsertLine(p, ui.Rect{X: box.X, Y: box.Y - 1, W: box.W, H: 3}, l.ctx.th.Link)
+				} else {
+					drawLiveBlockInsertLine(p, ui.Rect{X: box.X, Y: box.Y + box.H - 2, W: box.W, H: 3}, l.ctx.th.Link)
+				}
+			}
 			p.Clip(box, liveTableRadius, func() {
 				x := box.X
 				for _, cell := range header.cells[:len(header.cells)-1] {

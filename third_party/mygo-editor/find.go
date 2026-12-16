@@ -13,17 +13,18 @@ import (
 // search: a query, case sensitive or not, whole words, a regular
 // expression, in the selections or everywhere, and its replacement.
 type finder struct {
-	open        bool
-	replacing   bool
-	query       string
-	replace     string
-	caseSens    bool
-	wholeWord   bool
-	regex       bool
-	inSelection bool
-	scope       []sel
-	focusQuery  bool
-	typed       string // the query as the matches were last chosen for
+	open         bool
+	replacing    bool
+	query        string
+	replace      string
+	caseSens     bool
+	wholeWord    bool
+	regex        bool
+	inSelection  bool
+	scope        []sel
+	focusQuery   bool
+	focusReplace bool
+	typed        string // the query as the matches were last chosen for
 	// The matches of the last search, and the text and options it was of;
 	// subs are a regular expression's submatches, as found in the text.
 	matches  []diffRange
@@ -165,6 +166,7 @@ func (f *finder) show(ed *editor, replace bool) {
 		f.scope = nil
 	}
 	f.focusQuery = true
+	f.focusReplace = false
 	f.stale = true
 	f.scrollTo = true
 	// The bar opens anew: its match comes into view again, even one the
@@ -539,6 +541,7 @@ func (f *finder) replaceAll(ed *editor) {
 		edits[i] = Edit{Start: m.start, End: m.end, Text: f.replacement(text, i)}
 	}
 	ed.apply(edits, editOther, nil)
+	f.search(ed)
 }
 
 // textForReplacing returns the text a regular expression's replacements

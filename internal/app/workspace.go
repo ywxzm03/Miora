@@ -15,6 +15,12 @@ import (
 
 // OpenFolderPath loads the root directory immediately and starts a bounded background search scan.
 func (a *App) OpenFolderPath(dir string) {
+	a.openFolderPath(dir, false)
+}
+
+func (a *App) openFolderPath(dir string, keepTabs bool) {
+	previousRoot := a.workspace.RootPath()
+	previousFilesOnly := a.workspace.FilesOnly()
 	if err := a.workspace.OpenRoot(dir); err != nil {
 		slog.Warn("open folder failed", "dir", dir, "err", err)
 		if errors.Is(err, os.ErrNotExist) {
@@ -22,6 +28,9 @@ func (a *App) OpenFolderPath(dir string) {
 		}
 		a.NotifyStatus(l10n.F("无法打开文件夹：%s", err.Error()))
 		return
+	}
+	if !keepTabs && (a.workspace.RootPath() != previousRoot || previousFilesOnly) {
+		a.closeTabsExcept(nil)
 	}
 	a.SidebarMode.Set(SidebarFiles)
 	a.SidebarOpen.Set(true)
@@ -132,7 +141,7 @@ func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 				slog.Warn("expand create target failed", "dir", baseCanon, "err", err)
 			}
 			if directory && a.workspace.FilesOnly() {
-				a.OpenFolderPath(root)
+				a.openFolderPath(root, true)
 			} else {
 				a.RefreshWorkspace()
 			}
@@ -217,7 +226,7 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 				a.reconcileRenamedTabs(oldCanon, newCanon, directory)
 				if directory && oldCanon == a.workspace.RootPath() {
 					a.RemoveRecentDir(oldCanon)
-					a.OpenFolderPath(newCanon)
+					a.openFolderPath(newCanon, true)
 				} else {
 					if directory {
 						a.workspace.RenameExpanded(oldCanon, newCanon)

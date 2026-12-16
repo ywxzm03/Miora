@@ -123,14 +123,21 @@ func (ed *editor) editableOffset(l *lineLayout, line int, x float32, y float64) 
 	return 0, false
 }
 
-func (ed *editor) paintEditableReplacements(p *ui.Painter, l *lineLayout, ri int, ox, y float32, selection style.Color) {
+func (ed *editor) paintEditableReplacements(p *ui.Painter, f *frame, l *lineLayout, ri int, ox, y float32, selection style.Color) {
 	v := &ed.view
-	if !v.editableRepls {
+	if !v.editableRepls && !(v.matchLayoutRepls && len(f.matches) > 0) {
 		return
 	}
+	ct := ed.theme
 	for _, r := range v.replsIn(l.start, l.start+len(l.text)) {
-		editable := r.Editable
-		if editable == nil || r.Start < l.start || r.End > l.start+len(l.text) {
+		box := r.Editable
+		if box == nil {
+			if len(f.matches) == 0 {
+				continue
+			}
+			box = r.MatchLayout
+		}
+		if box == nil || r.Start < l.start || r.End > l.start+len(l.text) {
 			continue
 		}
 		d := l.toDisp(r.Start-l.start, false)
@@ -138,16 +145,56 @@ func (ed *editor) paintEditableReplacements(p *ui.Painter, l *lineLayout, ri int
 			continue
 		}
 		left := ox + v.xOf(l, &l.rows[ri], d)
-		x, top := left+editable.InsetX, y+editable.InsetY
+		x, top := left+box.InsetX, y+box.InsetY
 		source := l.text[r.Start-l.start : r.End-l.start]
+		displayRange := func(a, b int) (int, int) {
+			if len(box.SourceOffsets) > 0 {
+				return box.displayIndex(a - r.Start), box.displayIndex(b - r.Start)
+			}
+			return utf8.RuneCountInString(source[:a-r.Start]), utf8.RuneCountInString(source[:b-r.Start])
+		}
+		paintMatch := func(m diffRange, fill, border style.Color) {
+			a, b := max(r.Start, m.start), min(r.End, m.end)
+			if a >= b {
+				return
+			}
+			from, to := displayRange(a, b)
+			for _, rc := range box.Layout.Selection(from, to) {
+				rect := ui.Rect{X: x + rc.X, Y: top + rc.Y, W: rc.W, H: rc.H}
+				if fill.A > 0 {
+					p.Fill(rect, fill, 2)
+				}
+				if border.A > 0 {
+					p.Border(rect, border, 1, 2)
+				}
+			}
+		}
 		p.Clip(ui.Rect{X: left, Y: y, W: r.Width, H: l.rowHeight}, 0, func() {
+			hasCurrent := false
+			for _, m := range f.matches {
+				if m.end <= r.Start || m.start >= r.End {
+					continue
+				}
+				if m == f.current {
+					hasCurrent = true
+					continue
+				}
+				paintMatch(m, ct.Match, ct.MatchBorder)
+			}
+			if hasCurrent {
+				paintMatch(f.current, ct.CurrentMatch, ct.CurrentMatchBorder)
+			}
+			editable := r.Editable
+			if editable == nil {
+				return
+			}
 			for _, s := range ed.sels {
+				if ed.find.open && f.current.end > f.current.start && s.start() == f.current.start && s.end() == f.current.end {
+					continue
+				}
 				a, b := max(r.Start, s.start()), min(r.End, s.end())
 				if a < b {
-					from, to := utf8.RuneCountInString(source[:a-r.Start]), utf8.RuneCountInString(source[:b-r.Start])
-					if len(editable.SourceOffsets) > 0 {
-						from, to = editable.displayIndex(a-r.Start), editable.displayIndex(b-r.Start)
-					}
+					from, to := displayRange(a, b)
 					for _, rc := range editable.Layout.Selection(from, to) {
 						p.Fill(ui.Rect{X: x + rc.X, Y: top + rc.Y, W: rc.W, H: rc.H}, selection, 2)
 					}
@@ -161,10 +208,7 @@ func (ed *editor) paintEditableReplacements(p *ui.Painter, l *lineLayout, ri int
 			for _, m := range ed.marked {
 				a, b := max(r.Start, m.Start), min(r.End, m.End)
 				if a < b {
-					from, to := utf8.RuneCountInString(source[:a-r.Start]), utf8.RuneCountInString(source[:b-r.Start])
-					if len(editable.SourceOffsets) > 0 {
-						from, to = editable.displayIndex(a-r.Start), editable.displayIndex(b-r.Start)
-					}
+					from, to := displayRange(a, b)
 					for _, rc := range editable.Layout.Selection(from, to) {
 						p.Fill(ui.Rect{X: x + rc.X, Y: top + rc.Y + rc.H - 1, W: rc.W, H: 1}, editable.Color, 0)
 					}

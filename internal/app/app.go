@@ -287,6 +287,7 @@ func (a *App) OpenFilesDialog() {
 			return
 		}
 		a.post(func() {
+			a.closeTabsExcept(paths)
 			for _, p := range paths {
 				a.openFile(p, true)
 			}
@@ -314,6 +315,7 @@ func (a *App) OpenFolderDialog() {
 
 // OpenPaths dispatches mixed file and directory paths to OpenFolderPath / OpenFile.
 func (a *App) OpenPaths(paths []string, notifyErr bool) {
+	var dirs, files []string
 	for _, p := range paths {
 		if p == "" {
 			continue
@@ -326,10 +328,20 @@ func (a *App) OpenPaths(paths []string, notifyErr bool) {
 			continue
 		}
 		if info.IsDir() {
-			a.OpenFolderPath(p)
+			dirs = append(dirs, p)
 		} else {
-			a.openFile(p, true)
+			files = append(files, p)
 		}
+	}
+	for _, dir := range dirs {
+		a.OpenFolderPath(dir)
+	}
+	if len(files) == 0 {
+		return
+	}
+	a.closeTabsExcept(files)
+	for _, file := range files {
+		a.openFile(file, true)
 	}
 }
 
@@ -358,12 +370,63 @@ func (a *App) openFile(path string, focusTree bool) {
 	a.readOpenRequest(request)
 }
 
+func (a *App) closeTabsExcept(paths []string) {
+	keep := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		canon, err := fileio.CanonicalPath(path)
+		if err != nil {
+			canon = filepath.Clean(path)
+		}
+		keep[canon] = struct{}{}
+	}
+	for request := range a.opening {
+		if _, ok := keep[request.path]; !ok {
+			delete(a.opening, request)
+		}
+	}
+	tabs := a.Tabs.Peek()
+	next := make([]*Tab, 0, len(tabs))
+	activeKept := false
+	for _, tab := range tabs {
+		if _, ok := keep[tab.ID]; ok {
+			next = append(next, tab)
+			if tab.ID == a.ActiveTabID.Peek() {
+				activeKept = true
+			}
+			continue
+		}
+		if tab.outlineTimer != nil {
+			tab.outlineTimer.Stop()
+			tab.outlineTimer = nil
+		}
+		a.cancelAutoSave(tab)
+		a.unwatchTabDir(tab.Path)
+	}
+	if len(next) == len(tabs) {
+		return
+	}
+	a.Tabs.Set(next)
+	if activeKept {
+		return
+	}
+	if len(next) == 0 {
+		a.ActiveTabID.Set("")
+		a.SidebarOpen.Set(true)
+		a.setImmersiveMode(false)
+		return
+	}
+	a.SelectTab(next[0].ID)
+}
+
 type pendingOpen struct {
 	path      string // 主线程持有的当前读取目标
 	focusTree bool
 }
 
 func (a *App) readOpenRequest(request *pendingOpen) {
+	if _, ok := a.opening[request]; !ok {
+		return
+	}
 	path := request.path
 	if rename := a.renameAffecting(path); rename != nil {
 		rename.after = append(rename.after, func() { a.readOpenRequest(request) })
@@ -372,6 +435,9 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 	go func() {
 		res, err := fileio.ReadFile(path)
 		a.post(func() {
+			if _, ok := a.opening[request]; !ok {
+				return
+			}
 			if path != request.path || a.renameAffecting(path) != nil {
 				a.readOpenRequest(request)
 				return

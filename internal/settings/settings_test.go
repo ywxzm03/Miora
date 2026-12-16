@@ -6,8 +6,17 @@ import (
 )
 
 func TestDefaultShortcutsAreUniqueAndOnlyExistingOnesFilled(t *testing.T) {
+	cats := ShortcutCategories()
+	if len(cats) == 0 || cats[0].ID != CategoryQuickCreate || cats[0].Label != "快速创建" {
+		t.Fatalf("first category = %+v, want 快速创建", cats)
+	}
 	def := Default()
 	expectedDefaults := map[ActionID]string{
+		ActionCodeBlock:      "CmdOrCtrl+Alt+C",
+		ActionMathBlock:      "CmdOrCtrl+Alt+B",
+		ActionImage:          defaultImageShortcut(),
+		ActionTable:          "CmdOrCtrl+Alt+T",
+		ActionHorizontalRule: "CmdOrCtrl+Alt+Minus",
 		ActionBold:           "CmdOrCtrl+B",
 		ActionItalic:         "CmdOrCtrl+I",
 		ActionStrikethrough:  "CmdOrCtrl+U",
@@ -40,6 +49,8 @@ func TestNormalizeAccelerator(t *testing.T) {
 		{"Cmd+\\", "CmdOrCtrl+Backslash"},
 		{"cmd+shift+.", "CmdOrCtrl+Shift+Period"},
 		{"alt+cmd+c", "CmdOrCtrl+Alt+C"},
+		{"option+cmd+-", "CmdOrCtrl+Alt+Minus"},
+		{"ctrl+cmd+i", "CmdOrCtrl+Ctrl+I"},
 		{"  ", ""},
 	}
 	for _, tc := range cases {

@@ -317,7 +317,7 @@ func (ed *editor) prepare(f *frame) {
 		}
 	}
 	p := ed.primary()
-	if !p.empty() && p.end()-p.start() <= 200 && t.LineOf(p.start()) == t.LineOf(p.end()) {
+	if !(ed.find.open && len(f.matches) > 0) && !p.empty() && p.end()-p.start() <= 200 && t.LineOf(p.start()) == t.LineOf(p.end()) {
 		if s := t.Slice(p.start(), p.end()); strings.TrimSpace(s) != "" {
 			f.occurrence = s
 		}
@@ -495,17 +495,32 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 				ed.fillRange(p, f, l, row, ox, y, l.toDisp(w.start, false), l.toDisp(w.end, false), st.word(ct), 3)
 			}
 		}
-		// Matches of the find bar, and occurrences of the selection.
+		selHeight := lh
+		selY := y
+		if ed.o.cursorTextHeight {
+			selHeight = ed.caretHeight(lh, l.ascent, l.descent)
+			selY += (lh - selHeight) / 2
+		}
+		// Matches of the find bar (current match painted second so its border stays crisp),
+		// and occurrences of the selection.
+		hasCurrentMatch := false
 		for _, m := range f.matches {
 			if m.end < l.start || m.start > l.start+len(l.text) {
 				continue
 			}
-			c := ct.Match
 			if m == f.current {
-				c = ct.CurrentMatch
+				hasCurrentMatch = true
+				continue
+			}
+			if ed.matchInEditableReplacement(m) {
+				continue
 			}
 			a, b := max(m.start-l.start, 0), min(m.end-l.start, len(l.text))
-			ed.fillRange(p, f, l, row, ox, y, l.toDisp(a, false), l.toDisp(b, false), c, 2)
+			ed.paintMatchRange(p, f, l, row, ox, selY, selHeight, l.toDisp(a, false), l.toDisp(b, false), ct.Match, ct.MatchBorder, 2)
+		}
+		if hasCurrentMatch && !ed.matchInEditableReplacement(f.current) {
+			a, b := max(f.current.start-l.start, 0), min(f.current.end-l.start, len(l.text))
+			ed.paintMatchRange(p, f, l, row, ox, selY, selHeight, l.toDisp(a, false), l.toDisp(b, false), ct.CurrentMatch, ct.CurrentMatchBorder, 2)
 		}
 		if f.occurrence != "" {
 			for at := 0; ; {
@@ -530,14 +545,11 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 		if !ed.focused {
 			selColor = ct.InactiveSelection
 		}
-		selHeight := lh
-		selY := y
-		if ed.o.cursorTextHeight {
-			selHeight = ed.caretHeight(lh, l.ascent, l.descent)
-			selY += (lh - selHeight) / 2
-		}
 		for _, s := range ed.sels {
 			if s.empty() || s.end() < l.start || s.start() > l.start+len(l.text) {
+				continue
+			}
+			if ed.find.open && f.current.end > f.current.start && s.start() == f.current.start && s.end() == f.current.end {
 				continue
 			}
 			// The newline past the end of the line is part of its last
@@ -607,7 +619,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 			ed.ruleRange(p, f, l, row, ox, y, da, dz, c)
 		}
 		ed.paintText(p, l, row, ox, y, &f.colors, link)
-		ed.paintEditableReplacements(p, l, ri, ox, y, selColor)
+		ed.paintEditableReplacements(p, f, l, ri, ox, y, selColor)
 		ed.paintWhitespace(p, l, row, ox, y)
 		ed.paintMarked(p, f, l, row, ox, y)
 		// Diagnostics under the text.
@@ -695,6 +707,34 @@ func runeAt(s string, i int) int {
 }
 
 // fillRange fills displayed bytes a to b of a row.
+func (ed *editor) matchInEditableReplacement(m diffRange) bool {
+	if !ed.view.editableRepls && !ed.view.matchLayoutRepls {
+		return false
+	}
+	for _, r := range ed.view.replsIn(m.start, m.end) {
+		if (r.Editable != nil || r.MatchLayout != nil) && r.Start <= m.start && m.end <= r.End {
+			return true
+		}
+	}
+	return false
+}
+
+func (ed *editor) paintMatchRange(p *ui.Painter, f *frame, l *lineLayout, row *rowLayout, ox, top, height float32, a, b int, fill, border style.Color, radius float32) {
+	if b <= a {
+		return
+	}
+	f.rects = mergeRects(ed.view.rangeRects(l, row, a, b, f.rects[:0]))
+	for _, rc := range f.rects {
+		box := ui.Rect{X: ox + rc.X, Y: top, W: rc.W, H: height}
+		if fill.A > 0 {
+			p.Fill(box, fill, radius)
+		}
+		if border.A > 0 {
+			p.Border(box, border, 1, radius)
+		}
+	}
+}
+
 func (ed *editor) fillRange(p *ui.Painter, f *frame, l *lineLayout, row *rowLayout, ox, y float32, a, b int, c style.Color, radius float32) {
 	if b <= a {
 		return

@@ -87,6 +87,27 @@ func TestMarkdownInlineTokensStackStyles(t *testing.T) {
 	}
 }
 
+func TestMarkdownEmptyLinkTokensStayPlainText(t *testing.T) {
+	base := editor.LanguageNamed("markdown").Tokenizer
+	for _, line := range []string{"[]()", "[](", "前[]()后", "![]()", "[链接]()", "[ ](  )", "[]", "![]"} {
+		toks, _ := base.Tokenize(line, 0, nil)
+		combined, _ := markdownInlineTokens(toks, line, nil, nil)
+		for i := range len(line) {
+			if got := markdownTokenKindAt(combined, i); got != editor.TokenText {
+				t.Fatalf("%q byte %d has kind %v, want plain text", line, i, got)
+			}
+		}
+	}
+	for _, line := range []string{"[文档](https://example.com)", "[文档][ref]"} {
+		toks, _ := base.Tokenize(line, 0, nil)
+		combined, _ := markdownInlineTokens(toks, line, nil, nil)
+		at := strings.Index(line, "文档")
+		if got := markdownTokenKindAt(combined, at); got != editor.TokenLink {
+			t.Fatalf("%q link label has kind %v, want link", line, got)
+		}
+	}
+}
+
 func TestMarkdownCombinedTokenThemeKeepsBoldItalic(t *testing.T) {
 	th := editorTheme(&ui.Theme{})
 	kind := editor.MarkdownToken(true, true, false, false, false)

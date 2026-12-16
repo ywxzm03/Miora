@@ -12,6 +12,7 @@ var (
 
 	iconFolder = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path d="M2.2 6.1A2.8 2.8 0 0 1 5 3.3h2.85c.72 0 1.38.37 1.77.98l.56.86c.15.23.4.37.68.37H15a2.8 2.8 0 0 1 2.8 2.8v6.1A2.8 2.8 0 0 1 15 17.2H5a2.8 2.8 0 0 1-2.8-2.8V6.1Z"/></svg>`))
 
+	iconChevronUp    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 10 8 6.2 11.8 10"/></svg>`))
 	iconChevronDown  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6 8 9.8 11.8 6"/></svg>`))
 	iconChevronRight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.2 9.8 8 6 11.8"/></svg>`))
 	iconFileActions  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3.5" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="8" cy="12.5" r="1.25"/></svg>`))

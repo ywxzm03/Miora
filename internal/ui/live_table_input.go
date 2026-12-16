@@ -188,25 +188,23 @@ func (l *liveReader) exitTableOnEnter(snap editor.Snapshot, row liveGridRow) {
 	if row.header {
 		next++
 	}
-	// 保留 Markdown 分隔空行，让随后输入的文字留在表格之外
-	newlines := "\n\n"
-	if next < snap.LineCount() && strings.Trim(snap.Line(next), " \t") == "" {
-		next++
-		newlines = "\n"
-	}
+	// 在 Markdown 分隔行之后复用或创建一行，保留后续正文
+	at, before, after := snap.Len(), "\n\n", ""
 	if next < snap.LineCount() {
-		at := snap.LineStart(next)
-		if l.tableRowAt(next) >= 0 {
-			l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n\n"})
-		} else {
-			at += l.headingNavigation(next).TextStart
+		before = "\n"
+		if strings.Trim(snap.Line(next), " \t") != "" {
+			at, after = snap.LineStart(next), "\n"
+		} else if next+1 < snap.LineCount() {
+			at, before = snap.LineStart(next+1), ""
+			if strings.Trim(snap.Line(next+1), " \t") != "" {
+				after = "\n"
+			}
 		}
-		l.st.Select(at, at)
-		return
 	}
-	at := snap.Len()
-	l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: newlines})
-	at += len(newlines)
+	if text := before + after; text != "" {
+		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: text})
+		at += len(before)
+	}
 	l.st.Select(at, at)
 }
 
@@ -270,15 +268,23 @@ func (l *liveReader) keepTableSeparator(snap editor.Snapshot, sel editor.Selecti
 }
 
 func (l *liveReader) tableEndsAt(line int) bool {
+	_, ok := l.tableEndRowAt(line)
+	return ok
+}
+
+func (l *liveReader) tableEndRowAt(line int) (int, bool) {
 	if index := l.tableRowAt(line); index >= 0 {
 		row := l.grid[index]
-		return !row.header && row.index+1 == row.rowCount
+		if !row.header && row.index+1 == row.rowCount {
+			return index, true
+		}
+		return 0, false
 	}
 	// A header-only table ends on its hidden delimiter line.
-	if index := l.tableRowAt(line - 1); index >= 0 {
-		return l.grid[index].rowCount == 1
+	if index := l.tableRowAt(line - 1); index >= 0 && l.grid[index].rowCount == 1 {
+		return index, true
 	}
-	return false
+	return 0, false
 }
 
 // clampTableCaret moves a caret in a table row out of the row's gaps:
@@ -407,6 +413,26 @@ func (l *liveReader) navigateTable(snap editor.Snapshot, sel editor.Selection, r
 			return true
 		}
 	}
+	if !tab && !word && !extend {
+		header := l.grid[row-current.index]
+		tail := l.grid[row-current.index+header.rowCount-1]
+		if cmd == editor.MoveLeft && current.index == 0 && col == 0 && head == cell.start {
+			if liveBlockAtTop(snap, header.start) && l.enterBlockInsert(snap, true, header.lineStart, cell.start, header.start) {
+				return true
+			}
+			if header.line > 0 && strings.TrimSpace(snap.Line(header.line-1)) == "" {
+				at := snap.LineEnd(header.line - 1)
+				l.st.Select(at, at)
+				return true
+			}
+		}
+		if cmd == editor.MoveRight && current.index+1 == current.rowCount && col == len(current.cells)-1 && head == cell.caretEnd() &&
+			liveBlockAtBottom(snap, header.start, tail.lineEnd) {
+			if l.enterBlockInsert(snap, false, tail.lineEnd, cell.caretEnd(), header.start) {
+				return true
+			}
+		}
+	}
 	var at int
 	if next := col + direction; 0 <= next && next < len(current.cells) {
 		at = current.cells[next].start
@@ -464,10 +490,10 @@ func (l *liveReader) adjacentLiveLine(snap editor.Snapshot, line, direction int)
 			if !code.body.contains(n) {
 				continue
 			}
-		} else if l.projection.contentLines.contains(n) {
-			blanks := l.projection.blankLines
-			i := sort.SearchInts(blanks, n)
-			if i < len(blanks) && blanks[i] == n {
+		} else {
+			separators := l.blankSeparators
+			i := sort.SearchInts(separators, n)
+			if i < len(separators) && separators[i] == n {
 				continue
 			}
 		}

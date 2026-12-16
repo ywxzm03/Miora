@@ -708,6 +708,47 @@ func (st *State) FindMatches() (count, current int) {
 	return len(f.matches), f.current
 }
 
+// FindOpen reports whether the find bar is open.
+func (st *State) FindOpen() bool { return st.ed.find.open }
+
+// FindReplacing reports whether the find bar's replace row is open.
+func (st *State) FindReplacing() bool {
+	return st.ed.find.open && st.ed.find.replacing && !st.ed.o.readOnly
+}
+
+// OpenFind opens the find bar, optionally with replace expanded.
+func (st *State) OpenFind(replace bool) {
+	st.ensure()
+	st.ed.find.show(&st.ed, replace)
+	st.ed.update()
+}
+
+// OpenFindReplace expands the replace row and moves focus to its input.
+func (st *State) OpenFindReplace() {
+	st.ensure()
+	st.ed.openFindReplace()
+}
+
+// ReplaceOne replaces the current match and advances to the next.
+func (st *State) ReplaceOne() {
+	st.ensure()
+	if !st.FindReplacing() {
+		return
+	}
+	st.ed.find.replaceOne(&st.ed)
+	st.ed.update()
+}
+
+// ReplaceAll replaces all matches in one undo step.
+func (st *State) ReplaceAll() {
+	st.ensure()
+	if !st.FindReplacing() {
+		return
+	}
+	st.ed.find.replaceAll(&st.ed)
+	st.ed.update()
+}
+
 // Fold folds the lines indented under line, up to its closing bracket,
 // or the run of imports it starts, as the gutter's marker does; Unfold
 // unfolds them.

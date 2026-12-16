@@ -99,7 +99,7 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 		n := &in[k]
 		switch n.Kind {
 		case parser.Image:
-			if n.Pending || alignStart > 0 {
+			if n.Pending || alignStart > 0 || strings.TrimSpace(n.Dest) == "" {
 				return ImageBlock{}, false
 			}
 			items = append(items, ImageItem{
@@ -181,7 +181,7 @@ func ExtractLeadingImageBlock(d *parser.Document, blockIdx int) (ImageBlock, int
 		n := &in[k]
 		switch n.Kind {
 		case parser.Image:
-			if n.Pending || alignStart > 0 {
+			if n.Pending || alignStart > 0 || strings.TrimSpace(n.Dest) == "" {
 				return ImageBlock{}, 0, false
 			}
 			if lineBreak {
@@ -424,6 +424,12 @@ func parseHTMLImageBlock(raw string) (ImageBlock, bool) {
 				if src == "" {
 					return ImageBlock{}, false
 				}
+				if len(block.Items) == 0 {
+					if a, ok := parseHTMLImageAlign(attrs); ok {
+						block.Align = a
+						alignSet = true
+					}
+				}
 				item := ImageItem{
 					Src:   src,
 					Alt:   attrs["alt"],
@@ -479,6 +485,221 @@ func parseHTMLAlign(alignAttr, styleAttr string) (ImageAlign, bool) {
 		}
 	}
 	return ImageAlignStart, false
+}
+
+func parseHTMLImageAlign(attrs map[string]string) (ImageAlign, bool) {
+	if a, ok := matchAlignValue(attrs["align"]); ok {
+		return a, true
+	}
+	if a, explicit, _ := imageStyleAlign(attrs["style"]); explicit {
+		return a, true
+	}
+	return ImageAlignStart, false
+}
+
+type imageCSSDecl struct {
+	name                 string
+	value                string
+	valueStart, valueEnd int
+	declStart, declEnd   int
+}
+
+func parseImageCSS(style string) []imageCSSDecl {
+	var decls []imageCSSDecl
+	for start := 0; start < len(style); {
+		end, quote, depth := start, byte(0), 0
+		for end < len(style) {
+			ch := style[end]
+			if quote != 0 {
+				if ch == quote && (end == 0 || style[end-1] != '\\') {
+					quote = 0
+				}
+			} else {
+				switch ch {
+				case '"', '\'':
+					quote = ch
+				case '(':
+					depth++
+				case ')':
+					if depth > 0 {
+						depth--
+					}
+				case ';':
+					if depth == 0 {
+						goto declaration
+					}
+				}
+			}
+			end++
+		}
+	declaration:
+		segEnd := end
+		if segEnd < len(style) && style[segEnd] == ';' {
+			segEnd++
+		}
+		colon, quote, depth := -1, byte(0), 0
+		for i := start; i < end; i++ {
+			ch := style[i]
+			if quote != 0 {
+				if ch == quote && (i == start || style[i-1] != '\\') {
+					quote = 0
+				}
+				continue
+			}
+			switch ch {
+			case '"', '\'':
+				quote = ch
+			case '(':
+				depth++
+			case ')':
+				if depth > 0 {
+					depth--
+				}
+			case ':':
+				if depth == 0 {
+					colon = i
+				}
+			}
+			if colon >= 0 {
+				break
+			}
+		}
+		if colon >= 0 {
+			name := strings.ToLower(strings.TrimSpace(style[start:colon]))
+			valueStart := colon + 1
+			for valueStart < end && isHTMLSpace(style[valueStart]) {
+				valueStart++
+			}
+			valueEnd := end
+			for valueEnd > valueStart && isHTMLSpace(style[valueEnd-1]) {
+				valueEnd--
+			}
+			if name != "" {
+				decls = append(decls, imageCSSDecl{
+					name:       name,
+					value:      style[valueStart:valueEnd],
+					valueStart: valueStart,
+					valueEnd:   valueEnd,
+					declStart:  start,
+					declEnd:    segEnd,
+				})
+			}
+		}
+		start = segEnd
+	}
+	return decls
+}
+
+func splitCSSValueTokens(value string) []string {
+	var tokens []string
+	start, depth := -1, 0
+	quote := byte(0)
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		if quote != 0 {
+			if ch == quote && (i == 0 || value[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if ch == '(' {
+			depth++
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if ch == ')' && depth > 0 {
+			depth--
+			continue
+		}
+		if isHTMLSpace(ch) && depth == 0 {
+			if start >= 0 {
+				tokens = append(tokens, value[start:i])
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		tokens = append(tokens, value[start:])
+	}
+	return tokens
+}
+
+func expandImageMargin(value string) (left, right string, ok bool) {
+	tokens := splitCSSValueTokens(value)
+	switch len(tokens) {
+	case 1:
+		return tokens[0], tokens[0], true
+	case 2, 3:
+		return tokens[1], tokens[1], true
+	case 4:
+		return tokens[3], tokens[1], true
+	default:
+		return "", "", false
+	}
+}
+
+func imageStyleAlign(style string) (align ImageAlign, explicit, block bool) {
+	var float, marginLeft, marginRight string
+	hasMargin := false
+	for _, decl := range parseImageCSS(style) {
+		value := strings.ToLower(strings.TrimSpace(decl.value))
+		switch decl.name {
+		case "display":
+			block = isBlockImageDisplay(value)
+		case "float":
+			float = value
+		case "margin":
+			if left, right, ok := expandImageMargin(value); ok {
+				marginLeft, marginRight = strings.ToLower(left), strings.ToLower(right)
+				hasMargin = true
+			}
+		case "margin-left":
+			marginLeft = value
+			hasMargin = true
+		case "margin-right":
+			marginRight = value
+			hasMargin = true
+		}
+	}
+	switch float {
+	case "right":
+		return ImageAlignEnd, true, block
+	case "left":
+		return ImageAlignStart, true, block
+	}
+	if !block || !hasMargin {
+		return ImageAlignStart, false, block
+	}
+	switch {
+	case marginLeft == "auto" && marginRight == "auto":
+		return ImageAlignCenter, true, block
+	case marginLeft == "auto":
+		return ImageAlignEnd, true, block
+	default:
+		return ImageAlignStart, true, block
+	}
+}
+
+func isBlockImageDisplay(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "block", "flex", "grid":
+		return true
+	default:
+		return false
+	}
 }
 
 func matchAlignValue(v string) (ImageAlign, bool) {

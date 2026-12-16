@@ -243,6 +243,51 @@ func TestLiveReaderTableVerticalExitsIntoProseAtGoalX(t *testing.T) {
 	}
 }
 
+func TestLiveReaderTableKeepsColumnWidthsUntilContentOverflows(t *testing.T) {
+	const source = "| A | B | C |\n| --- | --- | --- |\n| x | y | z |\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	at := strings.Index(source, "| x") + len("| x")
+	st.Select(at, at)
+	tt.Frame()
+
+	columns := func() []ui.AccessInfo {
+		cells := liveTableCells(tt)
+		if len(cells) != 6 {
+			t.Fatalf("table has %d cells, want 6", len(cells))
+		}
+		return cells
+	}
+	before := columns()
+	for _, text := range []string{"短字", " test", " 文"} {
+		tt.Type(text)
+		for index, cell := range columns() {
+			want := before[index].Bounds
+			if got := cell.Bounds; got.X != want.X || got.W != want.W {
+				t.Fatalf("typing %q changed cell %d from X=%g W=%g to X=%g W=%g",
+					text, index, want.X, want.W, got.X, got.W)
+			}
+		}
+	}
+	tt.Type(strings.Repeat("长", 60))
+	if got, want := columns()[0].Bounds.W, before[0].Bounds.W; got <= want {
+		t.Fatalf("overflowing text kept column at %g, want it wider than %g", got, want)
+	}
+	tableWidth := func() float32 {
+		var width float32
+		for _, cell := range columns()[:3] {
+			width += cell.Bounds.W
+		}
+		return width
+	}
+	wide := tableWidth()
+	tt.Resize(900, 700)
+	tt.Advance(250 * time.Millisecond)
+	if got := tableWidth(); got >= wide {
+		t.Fatalf("narrowing the window kept the table at %g, want narrower than %g", got, wide)
+	}
+}
+
 func TestLiveReaderTableTrailingSpacesKeepCaretInCell(t *testing.T) {
 	const header = "| A | B |\n| --- | --- |\n"
 	for _, test := range []struct {
@@ -526,16 +571,18 @@ func TestLiveReaderDeleteKeepsProseOutsideTable(t *testing.T) {
 		selection func(blank, body int) (int, int)
 		key       ui.Key
 		mods      ui.Modifiers
+		presses   int
 		want      string
+		wantCells int
 	}{
-		{"backspace at start of prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, 0, table + "\n" + prose},
-		{"backspace on separator", "\n", func(blank, _ int) (int, int) { return blank, blank }, ui.KeyBackspace, 0, table + "\n" + prose},
-		{"forward delete on separator", "\n", func(blank, _ int) (int, int) { return blank, blank }, ui.KeyDelete, 0, table + "\n" + prose},
-		{"delete word at start of prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, ui.Alt, table + "\n" + prose},
-		{"delete selected separator", "\n", func(blank, body int) (int, int) { return blank, body }, ui.KeyDelete, 0, table + "\n" + prose},
-		{"delete selection through part of prose", "\n", func(blank, body int) (int, int) { return blank, body + len("表格") }, ui.KeyDelete, 0, table + "\n后正文\n"},
-		{"remove an extra blank line", "\n\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, 0, table + "\n" + prose},
-		{"delete a character in prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyDelete, 0, table + "\n格后正文\n"},
+		{"backspace at start of prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, 0, 1, table + "\n" + prose, 6},
+		{"backspace on separator", "\n", func(blank, _ int) (int, int) { return blank, blank }, ui.KeyBackspace, 0, 2, prose, 0},
+		{"forward delete on separator", "\n", func(blank, _ int) (int, int) { return blank, blank }, ui.KeyDelete, 0, 2, prose, 0},
+		{"delete word at start of prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, ui.Alt, 1, table + "\n" + prose, 6},
+		{"delete selected separator", "\n", func(blank, body int) (int, int) { return blank, body }, ui.KeyDelete, 0, 1, table + "\n" + prose, 6},
+		{"delete selection through part of prose", "\n", func(blank, body int) (int, int) { return blank, body + len("表格") }, ui.KeyDelete, 0, 1, table + "\n后正文\n", 6},
+		{"remove an extra blank line", "\n\n", func(_, body int) (int, int) { return body, body }, ui.KeyBackspace, 0, 1, table + "\n" + prose, 6},
+		{"delete a character in prose", "\n", func(_, body int) (int, int) { return body, body }, ui.KeyDelete, 0, 1, table + "\n格后正文\n", 6},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := table + test.gap + prose
@@ -544,12 +591,23 @@ func TestLiveReaderDeleteKeepsProseOutsideTable(t *testing.T) {
 			anchor, head := test.selection(len(table), len(table)+len(test.gap))
 			st.Select(anchor, head)
 			tt.Frame()
-			tt.Key(test.mods, test.key)
+			for press := 0; press < test.presses; press++ {
+				tt.Key(test.mods, test.key)
+				if press+1 < test.presses {
+					if got := st.Buffer.String(); got != source {
+						t.Fatalf("delete press %d changed source to %q, want %q", press+1, got, source)
+					}
+					if got := len(liveTableCells(tt)); got != 6 {
+						t.Fatalf("table has %d cells after first delete, want 6", got)
+					}
+					tt.Advance(time.Second)
+				}
+			}
 			if got := st.Buffer.String(); got != test.want {
 				t.Fatalf("source = %q, want %q", got, test.want)
 			}
-			if got := len(liveTableCells(tt)); got != 6 {
-				t.Errorf("visible table cells = %d, want 6", got)
+			if got := len(liveTableCells(tt)); got != test.wantCells {
+				t.Errorf("visible table cells = %d, want %d", got, test.wantCells)
 			}
 		})
 	}

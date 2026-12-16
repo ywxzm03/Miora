@@ -22,6 +22,7 @@ import (
 
 	"mdx/internal/app"
 	mdxmd "mdx/internal/markdown"
+	"mdx/internal/settings"
 )
 
 func openLiveReader(t *testing.T, source string) (*app.App, *ui.Tester) {
@@ -1197,29 +1198,35 @@ func TestLiveReaderInputStaysOnCaretBaseline(t *testing.T) {
 	}
 }
 
-func TestLiveReaderBackspaceKeepsEmptyQuoteContinuation(t *testing.T) {
+func TestLiveReaderDeleteRemovesEmptyQuoteContinuation(t *testing.T) {
 	const quote = "> 你好\n> 你好"
 	const following = "\n\n后文"
-	a, tt := openLiveReader(t, quote+following)
-	st := a.ActiveTab().Editor
-	st.Select(len(quote), len(quote))
-	tt.Frame()
-	tt.Key(0, ui.KeyEnter)
-	continued := quote + "\n> " + following
-	if got := st.Buffer.String(); got != continued {
-		t.Fatalf("Enter continued the quote as %q, want %q", got, continued)
-	}
-	tt.Key(0, ui.KeyBackspace)
-	if got := st.Buffer.String(); got != continued {
-		t.Fatalf("Backspace removed the empty quote continuation: %q", got)
-	}
-	tt.Key(0, ui.KeyDelete)
-	if got, want := st.Buffer.String(), quote+following; got != want || st.Cursor() != len(quote) {
-		t.Fatalf("Delete on an empty quote continuation = %q at %d, want %q at %d", got, st.Cursor(), want, len(quote))
-	}
-	tt.Key(ui.Cmd, ui.KeyZ)
-	if got := st.Buffer.String(); got != continued {
-		t.Errorf("Undo restored %q, want %q", got, continued)
+	for _, key := range []struct {
+		name string
+		code ui.Key
+	}{
+		{"backspace", ui.KeyBackspace},
+		{"delete", ui.KeyDelete},
+	} {
+		t.Run(key.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, quote+following)
+			st := a.ActiveTab().Editor
+			st.Select(len(quote), len(quote))
+			tt.Frame()
+			tt.Key(0, ui.KeyEnter)
+			continued := quote + "\n> " + following
+			if got := st.Buffer.String(); got != continued {
+				t.Fatalf("Enter continued the quote as %q, want %q", got, continued)
+			}
+			tt.Key(0, key.code)
+			if got, want := st.Buffer.String(), quote+following; got != want || st.Cursor() != len(quote) {
+				t.Fatalf("%s on an empty quote continuation = %q at %d, want %q at %d", key.name, got, st.Cursor(), want, len(quote))
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if got := st.Buffer.String(); got != continued {
+				t.Errorf("Undo restored %q, want %q", got, continued)
+			}
+		})
 	}
 }
 
@@ -1617,8 +1624,14 @@ func TestLiveReaderQuoteIndentsAndMutesEveryVisualRow(t *testing.T) {
 }
 
 func TestLiveReaderDeleteRemovesOnlyEmptyQuote(t *testing.T) {
-	for _, key := range []ui.Key{ui.KeyDelete} {
-		t.Run(strconv.Itoa(int(key)), func(t *testing.T) {
+	for _, key := range []struct {
+		name string
+		code ui.Key
+	}{
+		{"delete", ui.KeyDelete},
+		{"backspace", ui.KeyBackspace},
+	} {
+		t.Run(key.name, func(t *testing.T) {
 			const before = "- 的\n"
 			const after = "\n就以cpp为例\n"
 			const source = before + "> " + after
@@ -1626,7 +1639,7 @@ func TestLiveReaderDeleteRemovesOnlyEmptyQuote(t *testing.T) {
 			st := a.ActiveTab().Editor
 			st.Select(len(before+"> "), len(before+"> "))
 			tt.Frame()
-			tt.Key(0, key)
+			tt.Key(0, key.code)
 			if got := st.Buffer.String(); got != before+after || st.Cursor() != len(before) {
 				t.Fatalf("deleting the empty quote = %q at %d, want %q at %d", got, st.Cursor(), before+after, len(before))
 			}
@@ -1640,29 +1653,41 @@ func TestLiveReaderDeleteRemovesOnlyEmptyQuote(t *testing.T) {
 		})
 	}
 
-	t.Run("backspace keeps", func(t *testing.T) {
-		const source = "- 的\n> \n就以cpp为例\n"
-		a, tt := openLiveReader(t, source)
-		st := a.ActiveTab().Editor
-		st.Select(len("- 的\n> "), len("- 的\n> "))
-		tt.Frame()
-		tt.Key(0, ui.KeyBackspace)
-		if got := st.Buffer.String(); got != source {
-			t.Fatalf("Backspace removed the quote: %q", got)
-		}
-	})
+	for _, key := range []ui.Key{ui.KeyDelete, ui.KeyBackspace} {
+		t.Run("nonempty "+strconv.Itoa(int(key)), func(t *testing.T) {
+			const source = "> 需要保留\n"
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			st.Select(len("> "), len("> "))
+			tt.Frame()
+			tt.Key(0, key)
+			if got := st.Buffer.String(); got != source {
+				t.Fatalf("Delete removed a nonempty quote: %q", got)
+			}
+		})
+	}
+}
 
-	t.Run("nonempty", func(t *testing.T) {
-		const source = "> 需要保留\n"
-		a, tt := openLiveReader(t, source)
-		st := a.ActiveTab().Editor
-		st.Select(len("> "), len("> "))
-		tt.Frame()
-		tt.Key(0, ui.KeyDelete)
-		if got := st.Buffer.String(); got != source {
-			t.Fatalf("Delete removed a nonempty quote: %q", got)
-		}
-	})
+func TestLiveReaderBackspaceRemovesEmptyQuoteBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		at     int
+	}{
+		{"single empty quote", "> ", len("> ")},
+		{"multiple empty quote lines", "> \n> \n", len("> ")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, tc.source)
+			st := a.ActiveTab().Editor
+			st.Select(tc.at, tc.at)
+			tt.Frame()
+			tt.Key(0, ui.KeyBackspace)
+			if got := st.Buffer.String(); got != "" || st.Cursor() != 0 {
+				t.Fatalf("Backspace on empty quote = %q at %d, want empty at 0", got, st.Cursor())
+			}
+		})
+	}
 }
 
 func TestLiveReaderCompactsParagraphSeparators(t *testing.T) {
@@ -3052,16 +3077,21 @@ func TestLiveReaderInsertContextMenu(t *testing.T) {
 	const before = "前文\n\n"
 	const after = "后文\n"
 	table := "|  |  |\n| --- | --- |\n" + emptyLiveTableRow(2)
+	def := settings.Default()
 	for _, tc := range []struct {
-		label, want string
+		label  string
+		action settings.ActionID
+		want   string
 	}{
-		{"无序列表", before + "- \n" + after},
-		{"有序列表", before + "1. \n" + after},
-		{"任务列表", before + "- [ ] \n" + after},
-		{"表格", before + "\n" + table + "\n\n" + after},
-		{"代码块", before + "\n```\n\n```\n\n" + after},
-		{"引用块", before + "> \n" + after},
-		{"水平分割线", before + "\n---\n\n" + after},
+		{"无序列表", settings.ActionUnorderedList, before + "- \n" + after},
+		{"有序列表", settings.ActionOrderedList, before + "1. \n" + after},
+		{"任务列表", settings.ActionTaskList, before + "- [ ] \n" + after},
+		{"表格", settings.ActionTable, before + "\n" + table + "\n\n" + after},
+		{"代码块", settings.ActionCodeBlock, before + "\n```\n\n```\n\n" + after},
+		{"公式块", settings.ActionMathBlock, before + "\n$$\n\n$$\n\n" + after},
+		{"图片", settings.ActionImage, before + "\n![]()\n\n" + after},
+		{"引用块", settings.ActionBlockquote, before + "> \n" + after},
+		{"水平分割线", settings.ActionHorizontalRule, before + "\n---\n\n" + after},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			a, tt := openLiveReader(t, before+after)
@@ -3080,19 +3110,107 @@ func TestLiveReaderInsertContextMenu(t *testing.T) {
 			})
 			tt.Advance(250 * time.Millisecond)
 			assertDrawnMenu(t, tt, []string{
-				"无序列表", "有序列表", "任务列表", "表格", "代码块", "引用块", "水平分割线",
+				"无序列表", "有序列表", "任务列表", "表格", "代码块", "公式块", "图片", "引用块", "水平分割线",
 			})
+			if mods, key, hasShortcut := parseShortcut(def.Shortcut(tc.action)); hasShortcut {
+				row, ok := tt.AccessByRole(ui.RoleMenuItem, tc.label)
+				hint, shown := tt.Find(ui.ShortcutText(mods, key))
+				if !ok || !shown || !row.Bounds.Contains(hint.Center()) {
+					t.Fatalf("insert %s is missing shortcut hint %q", tc.label, ui.ShortcutText(mods, key))
+				}
+			}
 			if err := tt.Click(tc.label); err != nil {
 				t.Fatal(err)
 			}
 			if got := st.Buffer.String(); got != tc.want {
 				t.Fatalf("inserting %s = %q, want %q", tc.label, got, tc.want)
 			}
+			if tc.action == settings.ActionImage {
+				wantCaret := len(before + "\n![](")
+				if got := st.Cursor(); got != wantCaret {
+					t.Fatalf("image caret = %d, want %d", got, wantCaret)
+				}
+				if rep, hidden := liveReplacementAt(st, wantCaret-1); hidden {
+					t.Fatalf("new image source should remain visible while editing URL, got replacement %+v", rep)
+				}
+			}
 			if _, open := tt.AccessByRole(ui.RoleMenu, ""); open {
 				t.Fatal("insert menu stayed open")
 			}
 		})
 	}
+}
+
+func TestLiveReaderQuickCreateDefaultShortcuts(t *testing.T) {
+	const before, after = "前文\n\n", "后文\n"
+	table := "|  |  |\n| --- | --- |\n" + emptyLiveTableRow(2)
+	def := settings.Default()
+	for _, tc := range []struct {
+		name   string
+		action settings.ActionID
+		want   string
+	}{
+		{"code block", settings.ActionCodeBlock, before + "\n```\n\n```\n\n" + after},
+		{"math block", settings.ActionMathBlock, before + "\n$$\n\n$$\n\n" + after},
+		{"table", settings.ActionTable, before + "\n" + table + "\n\n" + after},
+		{"horizontal rule", settings.ActionHorizontalRule, before + "\n---\n\n" + after},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, before+after)
+			st := a.ActiveTab().Editor
+			at := st.Buffer.Snapshot().LineStart(1)
+			st.Select(at, at)
+			tt.Frame()
+			mods, key, ok := parseShortcut(def.Shortcut(tc.action))
+			if !ok {
+				t.Fatalf("action %q has no default shortcut", tc.action)
+			}
+			tt.Key(mods, key)
+			if got := st.Buffer.String(); got != tc.want {
+				t.Fatalf("shortcut for %s = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	t.Run("image source typing and render on leave", func(t *testing.T) {
+		a, tt := openLiveReader(t, before+after)
+		st := a.ActiveTab().Editor
+		at := st.Buffer.Snapshot().LineStart(1)
+		st.Select(at, at)
+		tt.Frame()
+		mods, key, ok := parseShortcut(def.Shortcut(settings.ActionImage))
+		if !ok {
+			t.Fatal("image action has no default shortcut")
+		}
+		tt.Key(mods, key)
+		tt.Frame()
+		if got, want := st.Buffer.String(), before+"\n![]()\n\n"+after; got != want {
+			t.Fatalf("image shortcut = %q, want %q", got, want)
+		}
+		wantCaret := len(before + "\n![](")
+		if got := st.Cursor(); got != wantCaret {
+			t.Fatalf("image caret = %d, want %d", got, wantCaret)
+		}
+		// Type URL directly into the empty parentheses; source stays visible while editing.
+		tt.Type("pic.png")
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+		if got, want := st.Buffer.String(), before+"\n![](pic.png)\n\n"+after; got != want {
+			t.Fatalf("after typing url = %q, want %q", got, want)
+		}
+		if rep, hidden := liveReplacementAt(st, len(before+"\n")); hidden {
+			t.Fatalf("image source disappeared while typing URL: %+v", rep)
+		}
+		if st.CursorShape == editor.CursorNone {
+			t.Fatal("caret disappeared while typing image URL")
+		}
+		// Moving caret to another line renders the image block.
+		st.Select(0, 0)
+		tt.Frame()
+		if rep, hidden := liveReplacementAt(st, len(before+"\n")); !hidden || rep.End < len(before+"\n![](pic.png)") {
+			t.Fatalf("image did not render after leaving the line: rep=%+v, hidden=%v", rep, hidden)
+		}
+	})
 }
 
 func TestLiveReaderPastesClipboardImage(t *testing.T) {

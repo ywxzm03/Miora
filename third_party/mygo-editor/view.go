@@ -70,6 +70,7 @@ type view struct {
 	replHiddenOK            bool
 	contents                int
 	editableRepls           bool
+	matchLayoutRepls        bool
 	// replVersion changes only when replacement layout or source changes.
 	replVersion uint64
 	// blocks are the app's elements between lines, sorted by where they

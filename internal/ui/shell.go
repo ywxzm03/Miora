@@ -137,6 +137,26 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 				a.RequestCloseTab(id)
 			}
 		}))
+		ui.Shortcut(ui.Cmd, ui.KeyF, whenInteractive(func() {
+			if tab := a.ActiveTab(); tab != nil && tab.Editor != nil {
+				tab.Editor.OpenFind(false)
+			}
+		}))
+		ui.Shortcut(ui.Cmd, ui.KeyR, whenInteractive(func() {
+			if tab := a.ActiveTab(); tab != nil && tab.Editor != nil && tab.Editor.FindOpen() {
+				tab.Editor.OpenFindReplace()
+			}
+		}))
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeySemicolon, whenInteractive(func() {
+			if tab := a.ActiveTab(); tab != nil && tab.Editor != nil && tab.Editor.FindReplacing() {
+				tab.Editor.ReplaceOne()
+			}
+		}))
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyQuote, whenInteractive(func() {
+			if tab := a.ActiveTab(); tab != nil && tab.Editor != nil && tab.Editor.FindReplacing() {
+				tab.Editor.ReplaceAll()
+			}
+		}))
 		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyLeft, whenInteractive(func() { a.SelectAdjacentTab(-1) }))
 		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyRight, whenInteractive(func() { a.SelectAdjacentTab(1) }))
 		ui.Shortcut(ui.Cmd, ui.KeyComma, func() { a.OpenSettings(settings.SectionGeneral) })

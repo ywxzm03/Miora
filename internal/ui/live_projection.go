@@ -36,16 +36,18 @@ type liveMarker struct {
 	block        int
 	dragLine     int
 	inline       bool
+	image        bool
 	formula      string
 	displayLabel string
 }
 
 type liveBlock struct {
 	liveRange
-	kind   parser.Kind
-	text   string
-	note   int
-	images mdxmd.ImageBlock
+	kind      parser.Kind
+	text      string
+	note      int
+	images    mdxmd.ImageBlock
+	imageOnly bool
 }
 
 type liveLink struct {
@@ -265,7 +267,7 @@ func (p *liveProjection) read(snap editor.Snapshot, th *markdownview.Theme) {
 				}
 				p.blocks = append(p.blocks, liveBlock{
 					liveRange: liveRange{b.Start, end}, kind: b.Kind, text: src[b.Start:end],
-					note: noteNumbers[parser.NormalizeLabel(b.Label())], images: images,
+					note: noteNumbers[parser.NormalizeLabel(b.Label())], images: images, imageOnly: imageBlock,
 				})
 				i = b.Next - 1
 			}
@@ -277,7 +279,7 @@ func (p *liveProjection) read(snap editor.Snapshot, th *markdownview.Theme) {
 		if b.Kind == parser.Paragraph {
 			if images, ok := mdxmd.ExtractImageBlock(d, i); ok {
 				end := snap.LineEnd(snap.LineOf(b.End))
-				p.blocks = append(p.blocks, liveBlock{liveRange: liveRange{b.Start, end}, kind: b.Kind, text: src[b.Start:end], images: images})
+				p.blocks = append(p.blocks, liveBlock{liveRange: liveRange{b.Start, end}, kind: b.Kind, text: src[b.Start:end], images: images, imageOnly: true})
 				continue
 			}
 			if images, imageEnd, ok := mdxmd.ExtractLeadingImageBlock(d, i); ok {
@@ -526,8 +528,12 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 				}
 			}
 		case parser.Image:
+			if strings.TrimSpace(node.Dest) == "" {
+				continue
+			}
 			if mark := p.marker(node.Start, node.End, parser.PlainText(in[i+1:node.Next])); mark != nil {
 				mark.inline = true
+				mark.image = true
 			}
 		case parser.Math:
 			if liveEscapedMath(src, node) {

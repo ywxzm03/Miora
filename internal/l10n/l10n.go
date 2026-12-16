@@ -251,6 +251,7 @@ var enCatalog = map[string]string{
 	"无匹配字体":  "No matching fonts",
 
 	// Shortcuts page & categories & actions
+	"快速创建":       "Quick Create",
 	"标题与段落":      "Headings & Paragraph",
 	"行内格式":       "Inline Formatting",
 	"块级元素":       "Blocks",
@@ -297,6 +298,15 @@ var enCatalog = map[string]string{
 	"剪切":         "Cut",
 	"全选":         "Select All",
 	"查找":         "Find",
+	"查找…":        "Find…",
+	"替换为":        "Replace with",
+	"替换为…":       "Replace with…",
+	"替换":         "Replace",
+	"全部替换":       "Replace All",
+	"切换替换":       "Toggle Replace",
+	"上一个匹配":      "Previous Match",
+	"下一个匹配":      "Next Match",
+	"关闭查找":       "Close Find",
 	"退出":         "Quit",
 
 	// Native dialogs

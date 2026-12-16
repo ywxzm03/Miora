@@ -105,12 +105,34 @@ func rewriteHTMLImageAlign(src string, blk ImageBlock, align ImageAlign) ([]Imag
 		return nil, false
 	}
 	raw := src[start:end]
+	var (
+		cssAligned bool
+		cssEdits   []ImageEdit
+	)
+	for _, image := range scanHTMLImages(raw) {
+		_, explicit, _ := imageStyleAlign(image.attrs["style"])
+		_, hasAlignAttr := matchAlignValue(image.attrs["align"])
+		if explicit || hasAlignAttr {
+			cssAligned = true
+		}
+		updated, changed := rewriteHTMLImageTagAlign(raw[image.start:image.end], align)
+		if changed {
+			cssEdits = append(cssEdits, ImageEdit{
+				Start: start + image.start,
+				End:   start + image.end,
+				Text:  updated,
+			})
+		}
+	}
 	first, aligned := scanHTMLImageWrappers(raw)
 	target := aligned
 	if target == nil {
 		target = first
 	}
 	if target == nil {
+		if cssAligned || len(cssEdits) > 0 {
+			return cssEdits, len(cssEdits) > 0
+		}
 		if align == ImageAlignStart {
 			return nil, false
 		}
@@ -120,9 +142,12 @@ func rewriteHTMLImageAlign(src string, blk ImageBlock, align ImageAlign) ([]Imag
 			{Start: end, End: end, Text: "</p>"},
 		}, true
 	}
+	appendCSS := func(edits []ImageEdit) []ImageEdit {
+		return append(edits, cssEdits...)
+	}
 	if target.tag == "center" {
 		if align == ImageAlignCenter {
-			return nil, false
+			return cssEdits, len(cssEdits) > 0
 		}
 		open, ok := renameHTMLStartTag(raw[target.start:target.end], "div")
 		if !ok {
@@ -142,14 +167,214 @@ func rewriteHTMLImageAlign(src string, blk ImageBlock, align ImageAlign) ([]Imag
 		} else {
 			edits = append(edits, ImageEdit{Start: end, End: end, Text: "</div>"})
 		}
-		return edits, true
+		return appendCSS(edits), true
 	}
 	open := raw[target.start:target.end]
 	updated, changed := setHTMLStartTagAlign(open, align, align != ImageAlignStart)
 	if !changed || updated == open {
-		return nil, false
+		return cssEdits, len(cssEdits) > 0
 	}
-	return []ImageEdit{{Start: start + target.start, End: start + target.end, Text: updated}}, true
+	return appendCSS([]ImageEdit{{Start: start + target.start, End: start + target.end, Text: updated}}), true
+}
+
+type htmlImageTag struct {
+	start, end int
+	attrs      map[string]string
+}
+
+func scanHTMLImages(raw string) []htmlImageTag {
+	z := html.NewTokenizer(strings.NewReader(raw))
+	offset := 0
+	var images []htmlImageTag
+	for {
+		tt := z.Next()
+		start := offset
+		offset += len(z.Raw())
+		switch tt {
+		case html.ErrorToken:
+			return images
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tn, hasAttr := z.TagName()
+			if !strings.EqualFold(string(tn), "img") {
+				continue
+			}
+			images = append(images, htmlImageTag{
+				start: start,
+				end:   offset,
+				attrs: readHTMLAttrs(z, hasAttr),
+			})
+		}
+	}
+}
+
+func rewriteHTMLImageTagAlign(tag string, align ImageAlign) (string, bool) {
+	_, _, attrs, _, _, ok := scanHTMLStartTag(tag)
+	if !ok {
+		return tag, false
+	}
+	var edits []ImageEdit
+	value := imageAlignValue(align)
+	for _, attr := range attrs {
+		switch strings.ToLower(attr.name) {
+		case "align":
+			if !attr.hasValue {
+				edits = append(edits, ImageEdit{Start: attr.nameEnd, End: attr.nameEnd, Text: `="` + value + `"`})
+			} else if !strings.EqualFold(tag[attr.valueStart:attr.valueEnd], value) {
+				edits = append(edits, ImageEdit{Start: attr.valueStart, End: attr.valueEnd, Text: value})
+			}
+		case "style":
+			if !attr.hasValue {
+				continue
+			}
+			style := tag[attr.valueStart:attr.valueEnd]
+			updated, changed := updateImageStyleAlign(style, align)
+			if !changed {
+				continue
+			}
+			text := updated
+			if attr.quote == 0 {
+				text = `"` + strings.ReplaceAll(updated, `"`, "&quot;") + `"`
+			}
+			edits = append(edits, ImageEdit{Start: attr.valueStart, End: attr.valueEnd, Text: text})
+		}
+	}
+	if len(edits) == 0 {
+		return tag, false
+	}
+	updated := applyImageEdits(tag, edits)
+	return updated, updated != tag
+}
+
+func updateImageStyleAlign(style string, align ImageAlign) (string, bool) {
+	if align != ImageAlignStart && align != ImageAlignCenter && align != ImageAlignEnd {
+		return style, false
+	}
+	decls := parseImageCSS(style)
+	var (
+		display, float                     string
+		displayDecl, floatDecl, marginDecl *imageCSSDecl
+		marginLeftDecl, marginRightDecl    *imageCSSDecl
+	)
+	for index := range decls {
+		decl := &decls[index]
+		value := strings.ToLower(strings.TrimSpace(decl.value))
+		switch decl.name {
+		case "display":
+			display, displayDecl = value, decl
+		case "float":
+			float, floatDecl = value, decl
+		case "margin":
+			marginDecl = decl
+		case "margin-left":
+			marginLeftDecl = decl
+		case "margin-right":
+			marginRightDecl = decl
+		}
+	}
+	block := isBlockImageDisplay(display)
+	if !block && float == "" {
+		return style, false
+	}
+	var edits []ImageEdit
+	var additions []string
+	setValue := func(decl *imageCSSDecl, value string) {
+		if decl != nil && decl.value != value {
+			edits = append(edits, ImageEdit{Start: decl.valueStart, End: decl.valueEnd, Text: value})
+		}
+	}
+	if floatDecl != nil {
+		switch align {
+		case ImageAlignStart:
+			setValue(floatDecl, "left")
+		case ImageAlignEnd:
+			setValue(floatDecl, "right")
+		default:
+			setValue(floatDecl, "none")
+			if !block {
+				if displayDecl != nil {
+					setValue(displayDecl, "block")
+				} else {
+					additions = append(additions, "display: block")
+				}
+			}
+		}
+	}
+	if floatDecl != nil && align != ImageAlignCenter {
+		updated := applyImageEdits(style, edits)
+		for _, decl := range additions {
+			updated = appendImageStyleDecl(updated, decl)
+		}
+		return updated, updated != style
+	}
+	left, right := "0", "0"
+	switch align {
+	case ImageAlignCenter:
+		left, right = "auto", "auto"
+	case ImageAlignEnd:
+		left, right = "auto", "0"
+	}
+	switch {
+	case marginLeftDecl != nil || marginRightDecl != nil:
+		if marginLeftDecl != nil {
+			setValue(marginLeftDecl, left)
+		} else {
+			additions = append(additions, "margin-left: "+left)
+		}
+		if marginRightDecl != nil {
+			setValue(marginRightDecl, right)
+		} else {
+			additions = append(additions, "margin-right: "+right)
+		}
+	case marginDecl != nil:
+		tokens := splitCSSValueTokens(marginDecl.value)
+		if len(tokens) >= 1 && len(tokens) <= 4 {
+			top, bottom := tokens[0], tokens[0]
+			if len(tokens) >= 3 {
+				bottom = tokens[2]
+			}
+			value := ""
+			switch {
+			case top == bottom && left == right:
+				if top == left {
+					value = top
+				} else {
+					value = top + " " + left
+				}
+			case left == right:
+				value = top + " " + left + " " + bottom
+			default:
+				value = top + " " + right + " " + bottom + " " + left
+			}
+			setValue(marginDecl, value)
+		} else {
+			additions = append(additions, "margin-left: "+left, "margin-right: "+right)
+		}
+	default:
+		switch align {
+		case ImageAlignCenter:
+			additions = append(additions, "margin: 0 auto")
+		case ImageAlignEnd:
+			additions = append(additions, "margin: 0 0 0 auto")
+		default:
+			additions = append(additions, "margin: 0")
+		}
+	}
+	updated := applyImageEdits(style, edits)
+	for _, decl := range additions {
+		updated = appendImageStyleDecl(updated, decl)
+	}
+	return updated, updated != style
+}
+
+func appendImageStyleDecl(style, decl string) string {
+	trimmed := strings.TrimRight(style, " \t\r\n")
+	if trimmed == "" {
+		return decl + ";"
+	}
+	if !strings.HasSuffix(trimmed, ";") {
+		trimmed += ";"
+	}
+	return trimmed + " " + decl + ";"
 }
 
 func htmlImageBlockBounds(src string, blk ImageBlock) (int, int, bool) {

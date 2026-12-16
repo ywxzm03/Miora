@@ -33,7 +33,10 @@ type Replacement struct {
 	Background func(p *ui.Painter, box ui.Rect, r Replacement)
 	// Editable lays out the original source bytes within a fixed-width box.
 	Editable *ReplacementText
-	Width    float32
+	// MatchLayout provides glyph geometry for search match highlights inside
+	// a Content replacement without painting Editable text over it.
+	MatchLayout *ReplacementText
+	Width       float32
 	// AccessLeft and AccessWidth place the replacement's accessibility
 	// box within its laid-out box when AccessWidth is positive.
 	AccessLeft  float32
@@ -59,6 +62,7 @@ func (a Replacement) sameLayout(b Replacement) bool {
 	return a.Start == b.Start && a.End == b.End && a.Text == b.Text && a.Color == b.Color &&
 		a.Width == b.Width && (a.Content == nil) == (b.Content == nil) &&
 		sameReplacementText(a.Editable, b.Editable) &&
+		sameReplacementText(a.MatchLayout, b.MatchLayout) &&
 		(a.Background == nil) == (b.Background == nil) &&
 		a.AccessLeft == b.AccessLeft && a.AccessWidth == b.AccessWidth
 }
@@ -172,11 +176,13 @@ func (v *view) replsChanged() {
 	v.replHiddenOK = false
 	v.contents = 0
 	v.editableRepls = false
+	v.matchLayoutRepls = false
 	for i := range v.repls {
 		if v.repls[i].Content != nil {
 			v.contents++
 		}
 		v.editableRepls = v.editableRepls || v.repls[i].Editable != nil
+		v.matchLayoutRepls = v.matchLayoutRepls || v.repls[i].MatchLayout != nil
 	}
 }
 

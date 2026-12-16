@@ -195,9 +195,12 @@ func bannerButton(label string, onClick func()) {
 	})
 }
 
-// editorBindings 解绑编辑器内的 Cmd/Ctrl+Shift+Enter，让沉浸模式快捷键冒泡。
+// editorBindings 解绑不需要的内置键位。
 var editorBindings = []editor.Binding{
 	{Mods: ui.Cmd | ui.Shift, Key: ui.KeyEnter, Command: editor.NoCommand},
+	{Mods: ui.Cmd | ui.Alt, Key: ui.KeyL, Command: editor.NoCommand},
+	{Mods: ui.Cmd, Key: ui.KeyG, Command: editor.NoCommand},
+	{Mods: ui.Cmd | ui.Shift, Key: ui.KeyG, Command: editor.NoCommand},
 	{Mods: ui.Cmd, Key: ui.KeyY, Command: editor.Redo},
 }
 
@@ -230,6 +233,7 @@ func configureEditor(ed *editor.State, baseTheme *ui.Theme) {
 	ed.NoScrollPastEnd = true
 	ed.NoScrollbars = true
 	ed.Theme = editorTheme(baseTheme)
+	ed.RenderFindBar = renderEditorFindBar
 	applyEditorTypography(ed, settings.DefaultGeneral())
 	ed.Bindings = editorBindings
 }
@@ -290,6 +294,7 @@ func readerTabView(
 	baseComposition := tab.Editor.CompositionRange
 	if live != nil {
 		tab.Editor.CompositionRange = func(start, end int) (int, int) {
+			live.keepBlockAfterBlankLine(start, end)
 			start, end = live.tableCompositionRange(start, end)
 			if baseComposition != nil {
 				return baseComposition(start, end)

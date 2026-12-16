@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -14,11 +15,13 @@ func TestLiveReaderEnterLeavesLastTableRow(t *testing.T) {
 		name, table, suffix, after string
 		column                     int
 	}{
-		{name: "empty cell before prose", table: table, suffix: "\n\n后文", after: "后文"},
-		{name: "wrapped cell before prose", table: table, suffix: "\n\n后文", after: "后文", column: 1},
+		{name: "empty cell before prose", table: table, suffix: "\n\n后文", after: "\n后文"},
+		{name: "wrapped cell before prose", table: table, suffix: "\n\n后文", after: "\n后文", column: 1},
 		{name: "empty cell at end of file", table: table},
 		{name: "filled cell with one trailing newline", table: table, suffix: "\n", column: 1},
 		{name: "reuse existing blank line", table: table, suffix: "\n\n", column: 1},
+		{name: "reuse a writable blank before prose", table: table, suffix: "\n\n\n后文", after: "\n后文"},
+		{name: "before a heading without a separator", table: table, suffix: "\n# 后文", after: "\n# 后文"},
 		{name: "header only", table: header, column: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -35,6 +38,17 @@ func TestLiveReaderEnterLeavesLastTableRow(t *testing.T) {
 			if got := st.Buffer.String(); got != prefix+test.after || st.Cursor() != len(prefix) {
 				t.Fatalf("Enter produced %q at %d, want %q at %d", got, st.Cursor(), prefix+test.after, len(prefix))
 			}
+			row, visible := st.Rect(st.Cursor())
+			field, found := tt.AccessByRole(ui.RoleTextField, "")
+			afterEnter := liveTableCells(tt)
+			if !visible || !found || len(afterEnter) != len(cells) {
+				t.Fatal("caret or table geometry is missing after Enter")
+			}
+			last := afterEnter[len(afterEnter)-1].Bounds
+			gap := field.Bounds.Y + row.Y - (last.Y + last.H)
+			if gap < 0 || gap >= row.H {
+				t.Fatalf("caret row is not immediately below the table: gap %g, row %+v, cell %+v", gap, row, last)
+			}
 			tt.Type("新正文")
 			if got, want := st.Buffer.String(), prefix+"新正文"+test.after; got != want {
 				t.Fatalf("typing after Enter produced %q, want %q", got, want)
@@ -44,4 +58,132 @@ func TestLiveReaderEnterLeavesLastTableRow(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiveReaderDeleteOnBlankLineAfterTableRemovesTable(t *testing.T) {
+	for _, key := range []struct {
+		name string
+		code ui.Key
+	}{
+		{"backspace", ui.KeyBackspace},
+		{"delete", ui.KeyDelete},
+	} {
+		t.Run(key.name, func(t *testing.T) {
+			const table = "| A | B |\n| --- | --- |\n|  |  |\n"
+			a, tt := openLiveReader(t, table+"\n")
+			st := a.ActiveTab().Editor
+			st.Select(len(table), len(table))
+			tt.Frame()
+			if tableHasBlueOutline(tt) {
+				t.Fatal("table was selected before Delete")
+			}
+			tt.Key(0, key.code)
+			if got := st.Buffer.String(); got != table+"\n" {
+				t.Fatalf("first delete below table = %q, want %q", got, table+"\n")
+			}
+			if got := len(liveTableCells(tt)); got != 4 {
+				t.Fatalf("table has %d cells after first delete, want 4", got)
+			}
+			tt.Frame()
+			if !tableHasBlueOutline(tt) {
+				t.Fatal("first delete did not select the table with a blue outline")
+			}
+			tt.Advance(time.Second)
+			tt.Key(0, key.code)
+			if got := st.Buffer.String(); got != "" || st.Cursor() != 0 {
+				t.Fatalf("delete below table = %q at %d, want empty at 0", got, st.Cursor())
+			}
+		})
+	}
+
+	t.Run("header only before prose", func(t *testing.T) {
+		const header = "| A | B |\n| --- | --- |\n"
+		const source = header + "\nAfter\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		st.Select(len(header), len(header))
+		tt.Frame()
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("first delete below header-only table = %q, want %q", got, source)
+		}
+		if got := len(liveTableCells(tt)); got != 2 {
+			t.Fatalf("header-only table has %d cells after first delete, want 2", got)
+		}
+		tt.Advance(time.Second)
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != "After\n" {
+			t.Fatalf("delete below header-only table = %q, want %q", got, "After\n")
+		}
+	})
+
+	t.Run("moves caret up to prose before table", func(t *testing.T) {
+		const before = "前文\n\n"
+		const table = "| A | B |\n| --- | --- |\n|  |  |\n"
+		const source = before + table + "\n后文\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		st.Select(len(before+table), len(before+table))
+		tt.Frame()
+		tt.Key(0, ui.KeyDelete)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("first delete below table = %q, want %q", got, source)
+		}
+		tt.Advance(time.Second)
+		tt.Key(0, ui.KeyDelete)
+		want := strings.Index(before, "前文") + len("前文")
+		if got := st.Cursor(); got != want {
+			t.Fatalf("caret after deleting table = %d, want %d at the end of preceding prose", got, want)
+		}
+	})
+}
+
+func TestLiveReaderDeleteBelowExtraBlankLinesKeepsTable(t *testing.T) {
+	const table = "| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+	a, tt := openLiveReader(t, table)
+	st := a.ActiveTab().Editor
+	cells := liveTableCells(tt)
+	tt.ClickAt(cells[len(cells)-1].Bounds.Center())
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyEnter)
+	if got, want := st.Buffer.String(), table+"\n\n"; got != want {
+		t.Fatalf("source after Enter twice = %q, want %q", got, want)
+	}
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	if got := st.Buffer.String(); got != table {
+		t.Fatalf("source after deleting two blank lines = %q, want %q", got, table)
+	}
+	if got := len(liveTableCells(tt)); got != 4 {
+		t.Fatalf("table has %d cells after deleting blank lines, want 4", got)
+	}
+	tt.Key(0, ui.KeyBackspace)
+	if got := st.Buffer.String(); got != table {
+		t.Fatalf("first delete below table = %q, want %q", got, table)
+	}
+	if got := len(liveTableCells(tt)); got != 4 {
+		t.Fatalf("table has %d cells after first delete, want 4", got)
+	}
+	tt.Advance(time.Second)
+	tt.Key(0, ui.KeyBackspace)
+	if got := st.Buffer.String(); got != "" {
+		t.Fatalf("source after deleting table = %q, want empty", got)
+	}
+	if got := len(liveTableCells(tt)); got != 0 {
+		t.Fatalf("table still has %d cells after deleting it", got)
+	}
+}
+
+func tableHasBlueOutline(tt *ui.Tester) bool {
+	img := tt.Image()
+	bounds := img.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			pixel := img.RGBAAt(x, y)
+			if pixel.B > 190 && int(pixel.B)-int(pixel.R) > 130 {
+				return true
+			}
+		}
+	}
+	return false
 }

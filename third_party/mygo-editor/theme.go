@@ -26,10 +26,13 @@ type Theme struct {
 	// MatchingBracket outlines the brackets around the caret.
 	MatchingBracket style.Color
 	// Match highlights the matches of the find bar, CurrentMatch the one
-	// chosen; Occurrence other occurrences of the selected text.
-	Match        style.Color
-	CurrentMatch style.Color
-	Occurrence   style.Color
+	// chosen; MatchBorder and CurrentMatchBorder optionally outline them;
+	// Occurrence highlights other occurrences of the selected text.
+	Match              style.Color
+	MatchBorder        style.Color
+	CurrentMatch       style.Color
+	CurrentMatchBorder style.Color
+	Occurrence         style.Color
 	// IndentGuide draws the indent guides, ActiveIndentGuide the one
 	// around the caret; WrapGuide the guides at the columns the editor
 	// marks; Whitespace the dots and arrows of spaces and tabs shown.
@@ -197,7 +200,9 @@ func (ct *Theme) resolve(t *ui.Theme) *Theme {
 	fill(&out.Cursor, def.Cursor)
 	fill(&out.MatchingBracket, def.MatchingBracket)
 	fill(&out.Match, def.Match)
+	fill(&out.MatchBorder, def.MatchBorder)
 	fill(&out.CurrentMatch, def.CurrentMatch)
+	fill(&out.CurrentMatchBorder, def.CurrentMatchBorder)
 	fill(&out.Occurrence, def.Occurrence)
 	fill(&out.IndentGuide, def.IndentGuide)
 	fill(&out.ActiveIndentGuide, def.ActiveIndentGuide)

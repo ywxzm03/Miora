@@ -38,7 +38,7 @@ type parts struct {
 	// scroll bar's.
 	findBox, goBox                        ui.Element
 	barPad                                *ui.Signal[float32]
-	queryIn                               *ui.TextInputElement
+	queryIn, replaceIn                    *ui.TextInputElement
 	goIn                                  ui.Element
 	caretAnchor, hoverAnchor, popupAnchor ui.Element
 	popupPanel                            ui.Element
@@ -241,34 +241,50 @@ func (ed *editor) barKey(k ui.KeyEvent) bool {
 		}
 		ed.update()
 		return true
+	case k.Key == ui.KeyF && k.Mods == ui.Cmd && ed.find.open:
+		ed.find.focusQuery = true
+		ed.find.focusReplace = false
+		ed.update()
+		return true
+	case k.Key == ui.KeyR && k.Mods == ui.Cmd && ed.find.open && !ed.o.readOnly:
+		ed.openFindReplace()
+		return true
+	case k.Key == ui.KeySemicolon && k.Mods == ui.Cmd|ui.Shift && ed.find.open && ed.find.replacing && !ed.o.readOnly:
+		ed.find.replaceOne(ed)
+		ed.update()
+		return true
+	case k.Key == ui.KeyQuote && k.Mods == ui.Cmd|ui.Shift && ed.find.open && ed.find.replacing && !ed.o.readOnly:
+		ed.find.replaceAll(ed)
+		ed.update()
+		return true
 	case ed.findStepKey(k):
 		return true
 	}
 	return false
 }
 
-// findStepKey goes through the matches with Cmd+G and Shift+Cmd+G (F3
-// and Shift+F3 off macOS) while the find bar is open, and reports whether
-// k was one of those.
+func (ed *editor) openFindReplace() {
+	if !ed.find.open || ed.o.readOnly {
+		return
+	}
+	ed.find.replacing = true
+	ed.find.focusQuery = false
+	ed.find.focusReplace = true
+	ed.update()
+}
+
+// findStepKey steps through matches with Enter and Shift+Enter while the find
+// bar is open.
 func (ed *editor) findStepKey(k ui.KeyEvent) bool {
 	if !ed.find.open {
 		return false
 	}
 	d := 0
-	if isMac() {
-		switch {
-		case k.Key == ui.KeyG && k.Mods == ui.Cmd:
-			d = 1
-		case k.Key == ui.KeyG && k.Mods == ui.Shift|ui.Cmd:
-			d = -1
-		}
-	} else {
-		switch {
-		case k.Key == ui.KeyF3 && k.Mods == 0:
-			d = 1
-		case k.Key == ui.KeyF3 && k.Mods == ui.Shift:
-			d = -1
-		}
+	switch {
+	case k.Key == ui.KeyEnter && k.Mods == 0:
+		d = 1
+	case k.Key == ui.KeyEnter && k.Mods == ui.Shift:
+		d = -1
 	}
 	if d == 0 {
 		return false
@@ -281,6 +297,9 @@ func (ed *editor) findStepKey(k ui.KeyEvent) bool {
 // closeFind closes the find bar, and gives the keyboard back to the text.
 func (ed *editor) closeFind() {
 	ed.find.open = false
+	ed.find.replacing = false
+	ed.find.focusQuery = false
+	ed.find.focusReplace = false
 	ed.revealAt = -1
 	ed.refocus = true
 }
@@ -370,6 +389,11 @@ func (ed *editor) placeParts(w, h float32) {
 			ed.find.focusQuery = false
 			p.queryIn.Focus()
 			p.queryIn.SetTextSelection(0, utf8.RuneCountInString(ed.find.query))
+		}
+		if ed.find.focusReplace && p.replaceIn != nil && p.replaceIn.Valid() {
+			ed.find.focusReplace = false
+			p.replaceIn.Focus()
+			p.replaceIn.SetTextSelection(0, utf8.RuneCountInString(ed.find.replace))
 		}
 	} else {
 		p.findBox.Place(0, 0, 0, 0)
@@ -544,8 +568,9 @@ func (f *FindBar) SelectAll() { f.do(func() { f.ed.find.selectAll(f.ed) }) }
 // Replace replaces the match selected and selects the next; ReplaceAll
 // replaces every match, as one step of undo. A regular expression's
 // replacement expands $1 and ${name}.
-func (f *FindBar) Replace()    { f.do(func() { f.ed.find.replaceOne(f.ed) }) }
-func (f *FindBar) ReplaceAll() { f.do(func() { f.ed.find.replaceAll(f.ed) }) }
+func (f *FindBar) Replace()     { f.do(func() { f.ed.find.replaceOne(f.ed) }) }
+func (f *FindBar) ReplaceAll()  { f.do(func() { f.ed.find.replaceAll(f.ed) }) }
+func (f *FindBar) OpenReplace() { f.do(func() { f.ed.openFindReplace() }) }
 
 // Close closes the bar, and gives the keyboard back to the text.
 func (f *FindBar) Close() { f.do(f.ed.closeFind) }
@@ -557,33 +582,37 @@ func (f *FindBar) do(fn func()) {
 
 // QueryInput makes in the field of the query: it takes the focus with
 // the query selected as the bar opens, Enter goes to the next match,
-// Shift+Enter to the previous, Alt+Enter selects them all, and Escape
-// closes the bar. It returns in.
+// Shift+Enter to the previous, and Escape closes the bar. It returns in.
 func (f *FindBar) QueryInput(in *ui.TextInputElement) *ui.TextInputElement {
 	f.ed.parts.queryIn = in
-	return in.OnSubmit(func() {
-		mods := f.c.Modifiers()
-		switch {
-		case mods&ui.Shift != 0:
-			f.Previous()
-		case mods&ui.Alt != 0:
-			f.SelectAll()
-		default:
-			f.Next()
+	return in.OnTextKey(func(k ui.TextKey) bool {
+		if k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == ui.Shift) {
+			if k.Mods == ui.Shift {
+				f.Previous()
+			} else {
+				f.Next()
+			}
+			return true
 		}
+		return false
 	})
 }
 
-// ReplacementInput makes in the field of the replacement: Enter replaces
-// the match selected, Cmd+Enter all of them, and Escape closes the bar.
+// ReplacementInput makes in the field of the replacement: Enter goes to
+// the next match, Shift+Enter to the previous, and Escape closes the bar.
 // It returns in.
 func (f *FindBar) ReplacementInput(in *ui.TextInputElement) *ui.TextInputElement {
-	return in.OnSubmit(func() {
-		if f.c.Modifiers()&ui.Cmd != 0 {
-			f.ReplaceAll()
-			return
+	f.ed.parts.replaceIn = in
+	return in.OnTextKey(func(k ui.TextKey) bool {
+		if k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == ui.Shift) {
+			if k.Mods == ui.Shift {
+				f.Previous()
+			} else {
+				f.Next()
+			}
+			return true
 		}
-		f.Replace()
+		return false
 	})
 }
 

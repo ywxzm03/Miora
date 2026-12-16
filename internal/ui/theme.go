@@ -250,8 +250,10 @@ func editorTheme(base *ui.Theme) *editor.Theme {
 	th.InactiveSelection = s.LightDark(s.RGBA(59, 130, 246, 0.09), s.RGBA(96, 165, 250, 0.16))
 	th.Cursor = appPalette.TextPrimary
 	th.MatchingBracket = s.LightDark(s.RGBA(0, 0, 0, 0.28), s.RGBA(255, 255, 255, 0.32))
-	th.Match = s.LightDark(s.RGBA(255, 200, 0, 0.3), s.RGBA(255, 210, 60, 0.24))
-	th.CurrentMatch = s.LightDark(s.RGBA(255, 140, 0, 0.45), s.RGBA(255, 160, 40, 0.48))
+	th.Match = ld("#FDD47E", "#124957")
+	th.MatchBorder = s.LightDark(s.Transparent, s.Hex("#1E758A"))
+	th.CurrentMatch = ld("#A6D2FF", "#214283")
+	th.CurrentMatchBorder = ld("#080808", "#CED0D5")
 	th.Occurrence = s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(255, 255, 255, 0.09))
 	th.IndentGuide = s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.08))
 	th.ActiveIndentGuide = s.LightDark(s.RGBA(0, 0, 0, 0.18), s.RGBA(255, 255, 255, 0.2))

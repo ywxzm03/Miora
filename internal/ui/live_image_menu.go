@@ -30,12 +30,16 @@ func (l *liveReader) renderLiveImages(block liveBlock) {
 		loadImageItem(l.ctx.images, l.ctx.baseDir, item, l.ctx.onMediaLoad, func(result imageLoadResult, retry func()) {
 			styles := l.imageZoomStyles(block.start, itemIndex, item, width, result)
 			styles.wrapper = append(l.imageAlignPose(block, itemIndex), styles.wrapper...)
-			l.liveImageItem(item, source, width, result, retry, openLiveImageWindow, styles)
+			l.liveImageItem(item, source, width, result, retry, openLiveImageWindow, styles,
+				block.start, itemIndex == 0, itemIndex == len(block.images.Items)-1)
 		})
 	})
 }
 
 func (l *liveReader) imageBlockAt(snap editor.Snapshot, at int) (liveBlock, bool) {
+	if l.isEditingImageLine(snap.LineOf(at)) {
+		return liveBlock{}, false
+	}
 	for _, block := range l.projection.blocks {
 		if len(block.images.Items) > 0 && at <= block.end && at >= snap.LineStart(snap.LineOf(block.start)) {
 			return block, true
@@ -50,16 +54,31 @@ func (l *liveReader) imageSelectionOffset(snap editor.Snapshot, at int) (int, bo
 	if !found {
 		return at, false
 	}
-	target := -1
-	for _, item := range block.images.Items {
-		if item.End > item.Start {
-			target = item.End
-			if at <= target {
-				break
-			}
+	_, item, ok := imageItemAt(block.images, at)
+	if !ok {
+		return at, false
+	}
+	if !block.imageOnly && (at < item.Start || at > item.End) {
+		return at, false
+	}
+	return item.End, true
+}
+
+func imageItemAt(block mdxmd.ImageBlock, at int) (int, mdxmd.ImageItem, bool) {
+	index := -1
+	for i, item := range block.Items {
+		if item.End <= item.Start {
+			continue
+		}
+		index = i
+		if at <= item.End {
+			return i, item, true
 		}
 	}
-	return target, target >= 0
+	if index < 0 {
+		return 0, mdxmd.ImageItem{}, false
+	}
+	return index, block.Items[index], true
 }
 
 func (l *liveReader) imageInput(ev editor.InputEvent) bool {
@@ -68,7 +87,7 @@ func (l *liveReader) imageInput(ev editor.InputEvent) bool {
 		return false
 	}
 	switch ev.Key {
-	case ui.KeyLeft, ui.KeyRight, ui.KeyBackspace, ui.KeyDelete:
+	case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyBackspace, ui.KeyDelete:
 	default:
 		return false
 	}
@@ -81,19 +100,51 @@ func (l *liveReader) imageInput(ev editor.InputEvent) bool {
 	if !found {
 		return false
 	}
+	if ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete {
+		_, item, ok := imageItemAt(block.images, sel.Head)
+		if !ok || sel.Head < item.Start || sel.Head > item.End {
+			return false
+		}
+		if ev.Key == ui.KeyBackspace && sel.Head == item.Start {
+			return false
+		}
+		return l.removeImage(item, block.images, snap.Version())
+	}
 	for index, item := range block.images.Items {
 		if item.End <= item.Start || item.End != sel.Head {
 			continue
 		}
 		switch ev.Key {
-		case ui.KeyBackspace, ui.KeyDelete:
-			return l.removeImage(item, block.images, snap.Version())
 		case ui.KeyLeft, ui.KeyRight:
 			l.moveFromImage(snap, block, index, ev.Key == ui.KeyRight)
+			return true
+		case ui.KeyUp, ui.KeyDown:
+			l.moveImageVertical(snap, block, ev.Key == ui.KeyDown)
 			return true
 		}
 	}
 	return false
+}
+
+func (l *liveReader) moveImageVertical(snap editor.Snapshot, block liveBlock, forward bool) {
+	line := snap.LineOf(block.start)
+	direction := -1
+	if forward {
+		line = snap.LineOf(block.end)
+		direction = 1
+	}
+	next := l.adjacentLiveLine(snap, line, direction)
+	if next < 0 || next >= snap.LineCount() {
+		return
+	}
+	at := snap.LineEnd(next)
+	if forward {
+		at = snap.LineStart(next)
+	}
+	l.st.Select(at, at)
+	if l.focusEditor != nil {
+		l.focusEditor()
+	}
 }
 
 func (l *liveReader) moveFromImage(snap editor.Snapshot, block liveBlock, index int, forward bool) {
@@ -108,7 +159,20 @@ func (l *liveReader) moveFromImage(snap editor.Snapshot, block liveBlock, index 
 			return
 		}
 	}
-	for line > 0 && line < snap.LineCount()-1 && strings.TrimSpace(snap.Line(line)) == "" {
+	if !forward {
+		if liveBlockAtTop(snap, block.start) {
+			at := snap.LineStart(snap.LineOf(block.start))
+			if l.enterBlockInsert(snap, true, at, items[index].End, block.start) {
+				return
+			}
+		}
+	} else if liveBlockAtBottom(snap, block.start, block.end) {
+		at := snap.LineEnd(snap.LineOf(block.end))
+		if l.enterBlockInsert(snap, false, at, items[index].End, block.start) {
+			return
+		}
+	}
+	for forward && line > 0 && line < snap.LineCount()-1 && strings.TrimSpace(snap.Line(line)) == "" {
 		line += direction
 	}
 	if line >= 0 && line < snap.LineCount() {
@@ -154,7 +218,7 @@ func imageRemovalRange(src string, block mdxmd.ImageBlock, item mdxmd.ImageItem)
 	return start, end, true
 }
 
-func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, width float32, result imageLoadResult, retry func(), openImage func(string, ui.ImageSource), styles liveImageStyles) {
+func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, width float32, result imageLoadResult, retry func(), openImage func(string, ui.ImageSource), styles liveImageStyles, blockStart int, first, last bool) {
 	c := ui.Current()
 	snap := l.st.Buffer.Snapshot()
 	setZoom := func(percent float32) {
@@ -272,7 +336,15 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		})
 		wrapper.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
 			if selected {
-				p.Border(bounds, l.ctx.th.Link, 1, 6)
+				p.Border(bounds, l.ctx.th.Link, 2, 6)
+				return
+			}
+			if l.blockInsert.active && l.blockInsert.blockStart == blockStart {
+				if l.blockInsert.top && first {
+					drawLiveBlockInsertLine(p, ui.Rect{X: bounds.X, Y: bounds.Y - 1, W: bounds.W, H: 3}, l.ctx.th.Link)
+				} else if !l.blockInsert.top && last {
+					drawLiveBlockInsertLine(p, ui.Rect{X: bounds.X, Y: bounds.Y + bounds.H - 2, W: bounds.W, H: 3}, l.ctx.th.Link)
+				}
 			}
 		})
 	}
@@ -367,7 +439,13 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		liveImagePanelStyle(panel, 560)
 		window := c.Size()
 		panel.Style(s.MaxWidth(func() float32 { return window.Get().Width - 24 }))
-		ui.TextArea(sourceText).Lines(2, 16).Label(l10n.T("图片源码")).
+		ui.TextArea(sourceText).Lines(2, 16).OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEnter || k.Mods != 0 {
+				return false
+			}
+			sourceOpen.Set(false)
+			return true
+		}).Label(l10n.T("图片源码")).
 			Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
 				s.MaxHeight(func() float32 { return window.Get().Height * 0.55 }),
 				s.Padding(8, 10), s.Radius(6), s.Background(appPalette.HoverBg),

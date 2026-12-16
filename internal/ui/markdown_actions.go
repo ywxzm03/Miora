@@ -45,9 +45,9 @@ func (l *liveReader) executeMarkdownAction(id settings.ActionID) bool {
 	case settings.ActionInlineCode:
 		return l.toggleFormat(liveFormatSpec{liveFormatCode, "`", "`"})
 	case settings.ActionLink:
-		return l.insertInlineLink(false)
+		return l.insertInlineLink()
 	case settings.ActionImage:
-		return l.insertInlineLink(true)
+		return l.insertImageSource()
 	case settings.ActionInlineMath:
 		return l.toggleInlineMath()
 	case settings.ActionFootnote:
@@ -157,32 +157,41 @@ func existingHeadingLevel(line string) int {
 	return count
 }
 
-func (l *liveReader) insertInlineLink(image bool) bool {
+func (l *liveReader) insertInlineLink() bool {
 	snap := l.st.Buffer.Snapshot()
 	sel := l.st.Selection()
 	start, end := min(sel.Anchor, sel.Head), max(sel.Anchor, sel.Head)
-	bang := ""
-	if image {
-		bang = "!"
-	}
 	if start != end {
 		selected := snap.Slice(start, end)
-		text := bang + "[" + selected + "](url)"
+		text := "[" + selected + "](url)"
 		l.st.Select(start, end)
 		l.st.Insert(text)
-		urlStart := start + len(bang) + 1 + len(selected) + 2
+		urlStart := start + 1 + len(selected) + 2
 		l.st.Select(urlStart, urlStart+len("url"))
 		return true
 	}
-	text := bang + "[](url)"
-	l.st.Insert(text)
-	if image {
-		urlStart := start + len("![]( ") - 1
-		l.st.Select(urlStart, urlStart+len("url"))
-	} else {
-		caret := start + 1
+	l.st.Insert("[](url)")
+	caret := start + 1
+	l.st.Select(caret, caret)
+	return true
+}
+
+// insertImageSource inserts Markdown image syntax and keeps the source editable until the caret leaves the line.
+func (l *liveReader) insertImageSource() bool {
+	snap := l.st.Buffer.Snapshot()
+	sel := l.st.Selection()
+	start, end := min(sel.Anchor, sel.Head), max(sel.Anchor, sel.Head)
+	if start != end {
+		selected := snap.Slice(start, end)
+		l.st.Select(start, end)
+		l.st.Insert("![" + selected + "]()")
+		caret := start + len("![") + len(selected) + len("](")
 		l.st.Select(caret, caret)
+	} else {
+		l.insertLiveBlock("![]()", len("![]("), true)
 	}
+	caret := l.st.Selection().Head
+	l.editingImage = liveEditingImage{active: true, line: l.st.Buffer.Snapshot().LineOf(caret)}
 	return true
 }
 

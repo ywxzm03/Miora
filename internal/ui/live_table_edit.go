@@ -51,9 +51,16 @@ func (l *liveReader) deleteWholeTable(snap editor.Snapshot, rowIndex int) {
 	if nextLine < snap.LineCount()-1 && snap.Line(nextLine) == "" && (header.line == 0 || snap.Line(header.line-1) == "") {
 		nextLine++
 	}
+	caret := 0
+	for line := header.line - 1; line >= 0; line-- {
+		if strings.Trim(snap.Line(line), " \t") != "" {
+			caret = snap.LineEnd(line)
+			break
+		}
+	}
 	l.planWholeTableMotion(header, nextLine)
 	l.st.Buffer.Edit(editor.Edit{Start: header.lineStart, End: snap.LineStart(nextLine)})
-	l.st.Select(header.lineStart, header.lineStart)
+	l.st.Select(caret, caret)
 }
 
 func (l *liveReader) editTableColumn(snap editor.Snapshot, rowIndex, column int, insert bool) {

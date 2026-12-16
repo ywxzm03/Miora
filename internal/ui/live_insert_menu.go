@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/l10n"
+	"mdx/internal/settings"
 )
 
 type liveInsertMenuTarget struct {
@@ -47,7 +48,7 @@ func (l *liveReader) buildInsertMenu(m *ui.Menu, target liveInsertMenuTarget, ed
 		ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond, Bounce: 0.12}}}),
 		s.Enter(s.Translate(0, -3), s.Opacity(0)),
 	)
-	apply := func(text string, caret int, block bool) func() {
+	atTarget := func(run func()) func() {
 		return func() {
 			snap := l.st.Buffer.Snapshot()
 			if l.st.ReadOnly || snap.Version() != target.version {
@@ -55,16 +56,28 @@ func (l *liveReader) buildInsertMenu(m *ui.Menu, target liveInsertMenuTarget, ed
 			}
 			at := min(max(0, target.offset), snap.Len())
 			l.st.Select(at, at)
-			l.insertLiveBlock(text, caret, block)
+			run()
 			edited()
 		}
 	}
-	m.Item(l10n.T("无序列表")).OnClick(apply("- ", len("- "), false))
-	m.Item(l10n.T("有序列表")).OnClick(apply("1. ", len("1. "), false))
-	m.Item(l10n.T("任务列表")).OnClick(apply("- [ ] ", len("- [ ] "), false))
+	apply := func(text string, caret int, block bool) func() {
+		return atTarget(func() { l.insertLiveBlock(text, caret, block) })
+	}
+	st := l.shortcutSettings()
+	addItem := func(action settings.ActionID, label string, onClick func()) {
+		item := m.Item(l10n.T(label)).OnClick(onClick)
+		if mods, key, ok := parseShortcut(st.Shortcut(action)); ok {
+			item.Shortcut(mods, key)
+		}
+	}
+	addItem(settings.ActionUnorderedList, "无序列表", apply("- ", len("- "), false))
+	addItem(settings.ActionOrderedList, "有序列表", apply("1. ", len("1. "), false))
+	addItem(settings.ActionTaskList, "任务列表", apply("- [ ] ", len("- [ ] "), false))
 	m.Separator()
-	m.Item(l10n.T("表格")).OnClick(apply("|  |  |\n| --- | --- |\n"+emptyLiveTableRow(2), len("| "), true))
-	m.Item(l10n.T("代码块")).OnClick(apply("```\n\n```", len("```\n"), true))
-	m.Item(l10n.T("引用块")).OnClick(apply("> ", len("> "), false))
-	m.Item(l10n.T("水平分割线")).OnClick(apply("---", len("---"), true))
+	addItem(settings.ActionTable, "表格", apply("|  |  |\n| --- | --- |\n"+emptyLiveTableRow(2), len("| "), true))
+	addItem(settings.ActionCodeBlock, "代码块", apply("```\n\n```", len("```\n"), true))
+	addItem(settings.ActionMathBlock, "公式块", apply("$$\n\n$$", len("$$\n"), true))
+	addItem(settings.ActionImage, "图片", atTarget(func() { l.insertImageSource() }))
+	addItem(settings.ActionBlockquote, "引用块", apply("> ", len("> "), false))
+	addItem(settings.ActionHorizontalRule, "水平分割线", apply("---", len("---"), true))
 }

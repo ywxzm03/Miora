@@ -263,11 +263,15 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	}
 	settingsScreenshot(t, tt, "03-settings-general-modified")
 
-	// 切换到“快捷键”页，验证“折叠 / 展开阅读页”位于“视图与阅读”第一项
+	// 切换到“快捷键”页，验证“快速创建”位于最前面，“折叠 / 展开阅读页”位于“视图与阅读”第一项
 	if err := tt.Click("快捷键"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(300 * time.Millisecond)
+	cats := settings.ShortcutCategories()
+	if len(cats) == 0 || cats[0].ID != settings.CategoryQuickCreate || !tt.HasText("快速创建") {
+		t.Fatalf("first shortcut category = %+v, texts=%q", cats, tt.Texts())
+	}
 	var viewActions []settings.ActionID
 	for _, sp := range settings.ShortcutSpecs() {
 		if sp.Category == settings.CategoryView {
@@ -357,7 +361,9 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 		t.Fatalf("after clear heading1 = %q, want empty", got)
 	}
 
-	// 录制已绑定项（加粗）时点击“无快捷键”按钮置空，悬浮后点击回滚箭头恢复默认
+	// 向下滚动到“行内格式”，录制已绑定项（加粗）时点击“无快捷键”按钮置空，悬浮后点击回滚箭头恢复默认
+	tt.Scroll(ui.Point{X: 520, Y: 360}, 0, 480)
+	tt.Frame()
 	if err := tt.Click("修改快捷键 加粗"); err != nil {
 		t.Fatalf("click bold recorder: %v", err)
 	}
@@ -511,12 +517,12 @@ func TestCustomShortcutsExecuteMarkdownAndViewActions(t *testing.T) {
 	}
 
 	// 6. 重绑折叠/展开阅读页（侧边栏）并验证实时生效
-	if err := a.SetShortcut(settings.ActionToggleReaderFold, "CmdOrCtrl+Alt+B"); err != nil {
+	if err := a.SetShortcut(settings.ActionToggleReaderFold, "CmdOrCtrl+Shift+L"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	wasOpen := a.SidebarOpen.Peek()
-	tt.Key(ui.Cmd|ui.Alt, ui.KeyB)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyL)
 	tt.Frame()
 	if a.SidebarOpen.Peek() == wasOpen {
 		t.Fatal("rebound reader fold shortcut did not toggle sidebar")

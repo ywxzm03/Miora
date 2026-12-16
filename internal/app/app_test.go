@@ -193,6 +193,111 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 	}
 }
 
+func TestOpenFolderClosesPreviousTabs(t *testing.T) {
+	dirA, dirB := t.TempDir(), t.TempDir()
+	fileA := filepath.Join(dirA, "a.md")
+	if err := os.WriteFile(fileA, []byte("# A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newHarness(t, nil)
+	h.app.OpenFolderPath(dirA)
+	h.app.OpenFile(fileA)
+	h.waitUntil("file tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
+
+	h.app.OpenFolderPath(dirB)
+	if got := len(h.app.Tabs.Peek()); got != 0 || h.app.ActiveTabID.Peek() != "" {
+		t.Fatalf("tabs after opening another folder = %d (active %q), want 0", got, h.app.ActiveTabID.Peek())
+	}
+}
+
+func TestOpenPathsFileClosesOtherTabs(t *testing.T) {
+	dirA, dirB := t.TempDir(), t.TempDir()
+	fileA1 := filepath.Join(dirA, "a1.md")
+	fileA2 := filepath.Join(dirA, "a2.md")
+	fileB := filepath.Join(dirB, "b.md")
+	for path, text := range map[string]string{fileA1: "# A1\n", fileA2: "# A2\n", fileB: "# B\n"} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	canonB, _ := fileio.CanonicalPath(fileB)
+
+	h := newHarness(t, nil)
+	h.app.OpenFolderPath(dirA)
+	h.app.OpenFile(fileA1)
+	h.waitUntil("first tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
+	h.app.OpenFile(fileA2)
+	h.waitUntil("second tab", func() bool { return len(h.app.Tabs.Peek()) == 2 })
+
+	h.app.OpenPaths([]string{fileB}, true)
+	h.waitUntil("file B replaces previous tabs", func() bool {
+		tab := h.app.ActiveTab()
+		return len(h.app.Tabs.Peek()) == 1 && tab != nil && tab.Path == canonB
+	})
+}
+
+func TestOpenPathsKeepsSelectedOpenTab(t *testing.T) {
+	dir := t.TempDir()
+	fileA := filepath.Join(dir, "a.md")
+	fileB := filepath.Join(dir, "b.md")
+	for path, text := range map[string]string{fileA: "# A\n", fileB: "# B\n"} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	canonA, _ := fileio.CanonicalPath(fileA)
+
+	h := newHarness(t, nil)
+	h.app.OpenFolderPath(dir)
+	h.app.OpenFile(fileA)
+	h.waitUntil("first tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
+	h.app.OpenFile(fileB)
+	h.waitUntil("second tab", func() bool { return len(h.app.Tabs.Peek()) == 2 })
+	kept := h.app.TabByID(canonA)
+	kept.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "edited "})
+	h.app.SyncTabText(kept)
+
+	h.app.OpenPaths([]string{fileA}, true)
+	h.waitUntil("only selected tab remains", func() bool { return len(h.app.Tabs.Peek()) == 1 })
+	if h.app.ActiveTab() != kept || kept.Editor.Buffer.String() != "edited # A\n" {
+		t.Fatalf("reopening an open file replaced its tab: active=%p kept=%p text=%q",
+			h.app.ActiveTab(), kept, kept.Editor.Buffer.String())
+	}
+}
+
+func TestOpenDialogsClosePreviousTabs(t *testing.T) {
+	dirA, dirB := t.TempDir(), t.TempDir()
+	fileA := filepath.Join(dirA, "a.md")
+	fileB := filepath.Join(dirB, "b.md")
+	if err := os.WriteFile(fileA, []byte("# A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileB, []byte("# B\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	canonB, _ := fileio.CanonicalPath(fileB)
+	canonDirB, _ := fileio.CanonicalPath(dirB)
+
+	h := newHarness(t, nil)
+	h.app.OpenFolderPath(dirA)
+	h.app.OpenFile(fileA)
+	h.waitUntil("initial tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
+
+	h.dialogs.openFiles = []string{fileB}
+	h.app.OpenFilesDialog()
+	h.waitUntil("open files dialog replaces tabs", func() bool {
+		tab := h.app.ActiveTab()
+		return len(h.app.Tabs.Peek()) == 1 && tab != nil && tab.Path == canonB
+	})
+
+	h.dialogs.openFolder = dirB
+	h.app.OpenFolderDialog()
+	h.waitUntil("open folder dialog closes tabs", func() bool {
+		return h.app.WorkspaceRoot.Peek() == canonDirB && len(h.app.Tabs.Peek()) == 0
+	})
+}
+
 func TestMountLoadedTabRemapsReadCompletedBeforeRename(t *testing.T) {
 	h := newHarness(t, nil)
 	dir := t.TempDir()

@@ -3,6 +3,7 @@ package settings
 import (
 	"maps"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -20,10 +21,11 @@ const (
 type ShortcutCategory string
 
 const (
-	CategoryHeading ShortcutCategory = "heading"
-	CategoryInline  ShortcutCategory = "inline"
-	CategoryBlock   ShortcutCategory = "block"
-	CategoryView    ShortcutCategory = "view"
+	CategoryQuickCreate ShortcutCategory = "quick_create"
+	CategoryHeading     ShortcutCategory = "heading"
+	CategoryInline      ShortcutCategory = "inline"
+	CategoryBlock       ShortcutCategory = "block"
+	CategoryView        ShortcutCategory = "view"
 )
 
 // ShortcutCategoryMeta describes a display group for shortcuts.
@@ -33,6 +35,7 @@ type ShortcutCategoryMeta struct {
 }
 
 var shortcutCategories = []ShortcutCategoryMeta{
+	{ID: CategoryQuickCreate, Label: "快速创建"},
 	{ID: CategoryHeading, Label: "标题与段落"},
 	{ID: CategoryInline, Label: "行内格式"},
 	{ID: CategoryBlock, Label: "块级元素"},
@@ -94,7 +97,25 @@ type ShortcutSpec struct {
 	Default  string
 }
 
+func defaultImageShortcut() string {
+	if runtime.GOOS == "darwin" {
+		return "CmdOrCtrl+Ctrl+I"
+	}
+	return "CmdOrCtrl+Shift+I"
+}
+
 var shortcutSpecs = []ShortcutSpec{
+	// 快速创建
+	{ID: ActionUnorderedList, Category: CategoryQuickCreate, Label: "无序列表"},
+	{ID: ActionOrderedList, Category: CategoryQuickCreate, Label: "有序列表"},
+	{ID: ActionTaskList, Category: CategoryQuickCreate, Label: "任务列表"},
+	{ID: ActionTable, Category: CategoryQuickCreate, Label: "表格", Default: "CmdOrCtrl+Alt+T"},
+	{ID: ActionCodeBlock, Category: CategoryQuickCreate, Label: "代码块", Default: "CmdOrCtrl+Alt+C"},
+	{ID: ActionMathBlock, Category: CategoryQuickCreate, Label: "公式块", Default: "CmdOrCtrl+Alt+B"},
+	{ID: ActionImage, Category: CategoryQuickCreate, Label: "图片", Default: defaultImageShortcut()},
+	{ID: ActionBlockquote, Category: CategoryQuickCreate, Label: "引用块"},
+	{ID: ActionHorizontalRule, Category: CategoryQuickCreate, Label: "水平分割线", Default: "CmdOrCtrl+Alt+Minus"},
+
 	// 标题与段落
 	{ID: ActionHeading1, Category: CategoryHeading, Label: "一级标题"},
 	{ID: ActionHeading2, Category: CategoryHeading, Label: "二级标题"},
@@ -110,19 +131,10 @@ var shortcutSpecs = []ShortcutSpec{
 	{ID: ActionStrikethrough, Category: CategoryInline, Label: "删除线", Default: "CmdOrCtrl+U"},
 	{ID: ActionInlineCode, Category: CategoryInline, Label: "行内代码", Default: "CmdOrCtrl+E"},
 	{ID: ActionLink, Category: CategoryInline, Label: "链接"},
-	{ID: ActionImage, Category: CategoryInline, Label: "图片"},
 	{ID: ActionInlineMath, Category: CategoryInline, Label: "行内公式"},
 	{ID: ActionFootnote, Category: CategoryInline, Label: "脚注"},
 
 	// 块级元素
-	{ID: ActionUnorderedList, Category: CategoryBlock, Label: "无序列表"},
-	{ID: ActionOrderedList, Category: CategoryBlock, Label: "有序列表"},
-	{ID: ActionTaskList, Category: CategoryBlock, Label: "任务列表"},
-	{ID: ActionBlockquote, Category: CategoryBlock, Label: "引用块"},
-	{ID: ActionCodeBlock, Category: CategoryBlock, Label: "代码块"},
-	{ID: ActionMathBlock, Category: CategoryBlock, Label: "公式块"},
-	{ID: ActionTable, Category: CategoryBlock, Label: "表格"},
-	{ID: ActionHorizontalRule, Category: CategoryBlock, Label: "水平分割线"},
 	{ID: ActionAlert, Category: CategoryBlock, Label: "提示框"},
 	{ID: ActionMermaid, Category: CategoryBlock, Label: "Mermaid 图表"},
 	{ID: ActionDetails, Category: CategoryBlock, Label: "折叠块"},

@@ -206,3 +206,128 @@ func TestRewriteImageAlignHTMLNoOp(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractHTMLImageAlignFromBlockMargins(t *testing.T) {
+	for _, tc := range []struct {
+		name, src string
+		want      ImageAlign
+	}{
+		{
+			name: "center shorthand",
+			src:  `<img src="a.png" style="display:block;margin:0 auto;">` + "\n",
+			want: ImageAlignCenter,
+		},
+		{
+			name: "left shorthand",
+			src:  `<img src="a.png" style="display:block;margin:0;">` + "\n",
+			want: ImageAlignStart,
+		},
+		{
+			name: "right longhand",
+			src:  `<img src="a.png" style="display:block;margin-left:auto;margin-right:0;">` + "\n",
+			want: ImageAlignEnd,
+		},
+		{
+			name: "image margin overrides wrapper",
+			src:  `<p align="center"><img src="a.png" style="display:block;margin:0;"></p>` + "\n",
+			want: ImageAlignStart,
+		},
+		{
+			name: "img align attribute",
+			src:  `<img src="a.png" align="right">` + "\n",
+			want: ImageAlignEnd,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := parser.New(parser.GFM)
+			d.Set(tc.src)
+			block, ok := ExtractImageBlock(d, 1)
+			if !ok {
+				t.Fatalf("image block not extracted from %q", tc.src)
+			}
+			if block.Align != tc.want {
+				t.Fatalf("alignment = %v, want %v", block.Align, tc.want)
+			}
+		})
+	}
+}
+
+func TestRewriteImageAlignHTMLBlockMargins(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, want string
+		align           ImageAlign
+	}{
+		{
+			name:  "center shorthand to left",
+			src:   `<img src="a.png" style="display:block;margin:0 auto;">` + "\n",
+			align: ImageAlignStart,
+			want:  `<img src="a.png" style="display:block;margin:0;">` + "\n",
+		},
+		{
+			name:  "center shorthand to right",
+			src:   `<img src="a.png" style="display:block;margin:0 auto;">` + "\n",
+			align: ImageAlignEnd,
+			want:  `<img src="a.png" style="display:block;margin:0 0 0 auto;">` + "\n",
+		},
+		{
+			name:  "right shorthand to center",
+			src:   `<img src="a.png" style="display:block;margin:0 0 0 auto;">` + "\n",
+			align: ImageAlignCenter,
+			want:  `<img src="a.png" style="display:block;margin:0 auto;">` + "\n",
+		},
+		{
+			name:  "separate margins",
+			src:   `<img src="a.png" style="display:block;margin-left:auto;margin-right:auto;">` + "\n",
+			align: ImageAlignEnd,
+			want:  `<img src="a.png" style="display:block;margin-left:auto;margin-right:0;">` + "\n",
+		},
+		{
+			name:  "block image without margin to center",
+			src:   `<img src="a.png" style="display:block;margin:0;">` + "\n",
+			align: ImageAlignCenter,
+			want:  `<img src="a.png" style="display:block;margin:0 auto;">` + "\n",
+		},
+		{
+			name:  "wrapper and image margin",
+			src:   `<p align="center"><img src="a.png" style="display:block;margin:0 auto;"></p>` + "\n",
+			align: ImageAlignStart,
+			want:  `<p align="left"><img src="a.png" style="display:block;margin:0;"></p>` + "\n",
+		},
+		{
+			name:  "img align attribute",
+			src:   `<img src="a.png" align="right">` + "\n",
+			align: ImageAlignCenter,
+			want:  `<img src="a.png" align="center">` + "\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := parser.New(parser.GFM)
+			d.Set(tc.src)
+			block, ok := ExtractImageBlock(d, 1)
+			if !ok {
+				t.Fatalf("image block not extracted from %q", tc.src)
+			}
+			edits, ok := RewriteImageAlign(d.Source(), block, tc.align)
+			if !ok {
+				t.Fatalf("rewrite (%q, %v) returned no edits", tc.src, tc.align)
+			}
+			got, applied := applyImageEditsForTest(d.Source(), edits)
+			if !applied || got != tc.want {
+				t.Fatalf("rewritten source = %q, want %q (edits %+v)", got, tc.want, edits)
+			}
+		})
+	}
+}
+
+func TestRewriteImageAlignHTMLBlockMarginNoOp(t *testing.T) {
+	const src = `<img src="a.png" style="display:block;margin:0 auto;">` + "\n"
+	d := parser.New(parser.GFM)
+	d.Set(src)
+	block, ok := ExtractImageBlock(d, 1)
+	if !ok {
+		t.Fatalf("image block not extracted from %q", src)
+	}
+	if edits, ok := RewriteImageAlign(d.Source(), block, ImageAlignCenter); ok || len(edits) != 0 {
+		t.Fatalf("unexpected rewrite: %+v, %v", edits, ok)
+	}
+}

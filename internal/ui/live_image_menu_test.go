@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"mdx/internal/app"
 	mdxmd "mdx/internal/markdown"
@@ -43,7 +44,7 @@ func TestLiveImageViewerOpensFromMenuAndDoubleClick(t *testing.T) {
 					t.Errorf("viewer got the wrong image: %q, %v", title, src)
 				}
 				opened++
-			}, liveImageStyles{})
+			}, liveImageStyles{}, 0, true, true)
 	}, 640, 480)
 	t.Cleanup(tt.Close)
 	picture, ok := tt.Find("测试图片")
@@ -153,7 +154,7 @@ func TestLiveImageNavigationHasNoSideCarets(t *testing.T) {
 	st := a.ActiveTab().Editor
 	text := st.Buffer.String()
 	imageEnd := strings.Index(text, source) + len(source)
-	before := strings.IndexByte(text, '\n')
+	before := strings.IndexByte(text, '\n') + 1
 	after := strings.Index(text, "后续正文")
 	picture, _ := tt.Find("测试图片")
 	tt.ClickAt(picture.Center())
@@ -227,6 +228,150 @@ func TestLiveImageSelectionAndDelete(t *testing.T) {
 				t.Fatalf("undo = %q, want %q", got, before)
 			}
 		})
+	}
+}
+
+func TestLiveBottomImageSelectionDeleteRemovesWholeSource(t *testing.T) {
+	for _, tc := range []struct {
+		name, trailing string
+	}{
+		{"without trailing newline", ""},
+		{"with trailing newline", "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt, source := openLiveImageFixture(t, false)
+			st := a.ActiveTab().Editor
+			const before = "上方正文\n\n"
+			snap := st.Buffer.Snapshot()
+			st.Buffer.Edit(editor.Edit{Start: 0, End: snap.Len(), Text: before + source + tc.trailing})
+			waitApp(t, tt, func() bool {
+				_, ok := tt.Find("测试图片")
+				return ok
+			})
+			picture, _ := tt.Find("测试图片")
+			tt.ClickAt(picture.Center())
+			tt.Advance(250 * time.Millisecond)
+			tt.Key(0, ui.KeyDelete)
+			if got, want := st.Buffer.String(), before+tc.trailing; got != want {
+				t.Fatalf("delete bottom image = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestLiveBottomImageDeleteSelectsThenDeletes(t *testing.T) {
+	for _, key := range []struct {
+		name string
+		code ui.Key
+	}{
+		{"backspace", ui.KeyBackspace},
+		{"delete", ui.KeyDelete},
+	} {
+		t.Run(key.name, func(t *testing.T) {
+			a, tt, source := openLiveImageFixture(t, false)
+			st := a.ActiveTab().Editor
+			const before = "上方正文\n\n"
+			snap := st.Buffer.Snapshot()
+			st.Buffer.Edit(editor.Edit{Start: 0, End: snap.Len(), Text: before + source + "\n"})
+			waitApp(t, tt, func() bool {
+				_, ok := tt.Find("测试图片")
+				return ok
+			})
+			picture, ok := tt.Find("测试图片")
+			if !ok {
+				t.Fatal("rendered image is missing")
+			}
+			rest := tt.Image()
+			st.Select(st.Buffer.Len(), st.Buffer.Len())
+			tt.Frame()
+			tt.Key(0, key.code)
+			if got, want := st.Buffer.String(), before+source+"\n"; got != want {
+				t.Fatalf("first delete below image = %q, want %q", got, want)
+			}
+			end := strings.Index(before+source+"\n", source) + len(source)
+			if got := st.Cursor(); got != end {
+				t.Fatalf("first delete placed caret at %d, want image selection %d", got, end)
+			}
+			tt.Frame()
+			selected := tt.Image()
+			blueBorder := false
+			x, y := int(picture.Center().X), int(picture.Y)
+			for row := y - 1; row <= y+2; row++ {
+				pixel := selected.RGBAAt(x, row)
+				if pixel != rest.RGBAAt(x, row) && pixel.B > 190 && int(pixel.B)-int(pixel.R) > 130 {
+					blueBorder = true
+				}
+			}
+			if !blueBorder {
+				t.Fatal("first delete did not select the image with a blue outline")
+			}
+			tt.Advance(time.Second)
+			tt.Key(0, key.code)
+			if got, want := st.Buffer.String(), before+"\n"; got != want {
+				t.Fatalf("second delete below image = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestLiveImageDeleteAfterLeavingBlankLineAboveRemovesWholeSource(t *testing.T) {
+	a, tt, source := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	const before = "上方正文\n\n"
+	snap := st.Buffer.Snapshot()
+	st.Buffer.Edit(editor.Edit{Start: 0, End: snap.Len(), Text: before + source + "\n"})
+	waitApp(t, tt, func() bool {
+		_, ok := tt.Find("测试图片")
+		return ok
+	})
+	picture, _ := tt.Find("测试图片")
+	tt.ClickAt(picture.Center())
+	tt.Advance(250 * time.Millisecond)
+	tt.Key(0, ui.KeyLeft)
+	tt.Key(0, ui.KeyDelete)
+	tt.Key(0, ui.KeyDelete)
+	if got, want := st.Buffer.String(), "上方正文\n\n"; got != want {
+		t.Fatalf("delete image after removing blank line = %q, want %q", got, want)
+	}
+}
+
+func TestLiveImageInputDeletesFromSourceStart(t *testing.T) {
+	const source = "![测试图片](fixture.png)"
+	live := &liveReader{
+		st:         &editor.State{Buffer: editor.NewBuffer(source)},
+		projection: liveProjection{doc: parser.New(mdxmd.PreviewExtensions)},
+		ctx:        &previewRenderCtx{th: markdownTheme()},
+	}
+	snap := live.st.Buffer.Snapshot()
+	live.projection.read(snap, live.ctx.th)
+	live.version, live.ready = snap.Version(), true
+	live.st.Select(0, 0)
+	if !live.imageInput(editor.InputEvent{Kind: editor.InputKeyDown, Key: ui.KeyDelete}) {
+		t.Fatal("Delete at image source start was not handled")
+	}
+	if got := live.st.Buffer.String(); got != "" {
+		t.Fatalf("buffer after Delete = %q, want empty", got)
+	}
+}
+
+func TestLiveInlineImageDeleteRemovesWholeMarker(t *testing.T) {
+	const before = "上方正文\n"
+	const source = "![测试图片](fixture.png)"
+	const after = "\n"
+	live := &liveReader{
+		st:         &editor.State{Buffer: editor.NewBuffer(before + source + after)},
+		projection: liveProjection{doc: parser.New(mdxmd.PreviewExtensions)},
+		ctx:        &previewRenderCtx{th: markdownTheme()},
+	}
+	snap := live.st.Buffer.Snapshot()
+	live.projection.read(snap, live.ctx.th)
+	start := strings.Index(before+source+after, source)
+	live.st.Select(start, start)
+	if !live.moveAcrossInlineMarker(editor.InputEvent{Kind: editor.InputKeyDown, Key: ui.KeyDelete}) {
+		t.Fatal("Delete at inline image start was not handled")
+	}
+	if got, want := live.st.Buffer.String(), before+after; got != want {
+		t.Fatalf("buffer after inline image Delete = %q, want %q", got, want)
 	}
 }
 
@@ -1020,6 +1165,29 @@ func TestLiveImageMarkdownSourceIsEditableInPopover(t *testing.T) {
 	tt.ClickAt(ui.Point{X: 1040, Y: 620})
 	if got, want := a.ActiveTab().Editor.Buffer.String(), "# 图片验收\n\n"+updated+"\n\n后续正文\n"; got != want {
 		t.Fatalf("source after editing the image = %q, want %q", got, want)
+	}
+}
+
+func TestLiveImageSourceEnterSavesAndShiftEnterBreaksLine(t *testing.T) {
+	a, tt, source := openLiveImageFixture(t, false)
+	openLiveImageMenu(t, tt)
+	if err := tt.Click("查看源码"); err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(source, "测试图片", "更新图片", 1)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(updated)
+	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Type("第二行")
+	field, ok := tt.AccessByRole(ui.RoleTextField, "图片源码")
+	if !ok || !strings.Contains(field.Value, "\n第二行") {
+		t.Fatalf("Shift+Enter did not insert a newline: %+v", field)
+	}
+	tt.Key(0, ui.KeyEnter)
+	want := "# 图片验收\n\n" + updated + "\n第二行\n\n后续正文\n"
+	waitApp(t, tt, func() bool { return a.ActiveTab().Editor.Buffer.String() == want })
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "图片源码"); ok {
+		t.Fatal("Enter did not close the source popover")
 	}
 }
 

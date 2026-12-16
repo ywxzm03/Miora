@@ -344,137 +344,20 @@ func drawEditorRangeRule(p *ui.Painter, ed *editor.State, bounds ui.Rect, lineSt
 }
 
 type markdownEditorHighlighter struct {
-	ctrl           *markdownURLController
-	base           editor.Tokenizer
-	text           editor.Snapshot
-	states         []uint64 // 已确认的行首状态和可能复用的后缀
-	ready          int      // 已确认的前缀长度
-	dirtyUntil     int      // 最后一个需要重新扫描的行
-	scratch        []editor.Token
-	baseScratch    []editor.Token
-	styles         []markdownInlineStyle
-	bracketScratch []editor.Token
+	ctrl        *markdownURLController
+	base        editor.Tokenizer
+	text        editor.Snapshot
+	states      []uint64 // 已确认的行首状态和可能复用的后缀
+	ready       int      // 已确认的前缀长度
+	dirtyUntil  int      // 最后一个需要重新扫描的行
+	scratch     []editor.Token
+	baseScratch []editor.Token
+	styles      []markdownInlineStyle
 }
 
-const markdownBracketWindow = 8 << 10
-
-// EnclosingBrackets bounds Markdown bracket matching to the caret's nearby lines.
-func (h *markdownEditorHighlighter) EnclosingBrackets(start, end int) (editor.Range, editor.Range, bool) {
-	snap := h.text
-	n := snap.Len()
-	if n == 0 {
-		return editor.Range{}, editor.Range{}, false
-	}
-	start = max(0, min(start, n))
-	end = max(start, min(end, n))
-	opens, closes := markdownBracketPairs(h.ctrl)
-	if opens == "" || closes == "" {
-		return editor.Range{}, editor.Range{}, false
-	}
-	brackets := opens + closes
-	windowStart := max(0, start-markdownBracketWindow)
-	windowEnd := min(n, end+markdownBracketWindow)
-	if h.base == nil ||
-		!markdownChunkContainsAny(snap, windowStart, min(start+1, n), opens) ||
-		!markdownChunkContainsAny(snap, max(0, end-1), windowEnd, closes) {
-		return editor.Range{}, editor.Range{}, false
-	}
-
-	caretLine := snap.LineOf(start)
-	current := snap.Line(caretLine)
-	from := max(snap.LineOf(windowStart), caretLine-1)
-	to := min(snap.LineOf(windowEnd), caretLine+1)
-	type openBracket struct {
-		at   int
-		pair int
-	}
-	var stack []openBracket
-	var bestOpen, bestClose = -1, -1
-	for line := from; line <= to; line++ {
-		text := current
-		if line != caretLine {
-			text = snap.Line(line)
-		}
-		if !strings.ContainsAny(text, brackets) {
-			continue
-		}
-		state, ready := h.stateOf(line)
-		if !ready || syntax.MarkdownFenced(state) {
-			continue
-		}
-		h.bracketScratch, _ = h.base.Tokenize(text, state, h.bracketScratch[:0])
-		lineStart := snap.LineStart(line)
-		for col := 0; col < len(text); col++ {
-			c := text[col]
-			open := strings.IndexByte(opens, c)
-			close := strings.IndexByte(closes, c)
-			if open < 0 && close < 0 {
-				continue
-			}
-			if !markdownBracketToken(h.bracketScratch, col) {
-				continue
-			}
-			at := lineStart + col
-			if at < windowStart || at >= windowEnd {
-				continue
-			}
-			if open >= 0 {
-				stack = append(stack, openBracket{at: at, pair: open})
-				continue
-			}
-			if len(stack) == 0 || closes[stack[len(stack)-1].pair] != c {
-				continue
-			}
-			openAt := stack[len(stack)-1].at
-			stack = stack[:len(stack)-1]
-			if openAt <= start && at+1 >= end && openAt > bestOpen {
-				bestOpen, bestClose = openAt, at+1
-			}
-		}
-	}
-	if bestOpen < 0 {
-		return editor.Range{}, editor.Range{}, false
-	}
-	return editor.Range{Start: bestOpen, End: bestOpen + 1}, editor.Range{Start: bestClose - 1, End: bestClose}, true
-}
-
-func markdownChunkContainsAny(snap editor.Snapshot, from, to int, chars string) bool {
-	found := false
-	snap.Chunks(from, to, func(text string) bool {
-		found = strings.ContainsAny(text, chars)
-		return !found
-	})
-	return found
-}
-
-func markdownBracketPairs(ctrl *markdownURLController) (string, string) {
-	if ctrl == nil || ctrl.baseLang == nil {
-		return "([{", ")]}"
-	}
-	var opens, closes string
-	for _, pair := range ctrl.baseLang.Brackets {
-		if len(pair.Open) == 1 && len(pair.Close) == 1 && pair.Open != "<" {
-			opens += pair.Open
-			closes += pair.Close
-		}
-	}
-	return opens, closes
-}
-
-func markdownBracketToken(tokens []editor.Token, col int) bool {
-	start := 0
-	for _, token := range tokens {
-		if col < token.End {
-			switch token.Kind {
-			case editor.TokenString, editor.TokenComment, editor.TokenRegexp, editor.TokenEscape, editor.TokenCode:
-				return false
-			default:
-				return col >= start
-			}
-		}
-		start = token.End
-	}
-	return true
+// EnclosingBrackets disables bracket-match outlines in Markdown prose.
+func (h *markdownEditorHighlighter) EnclosingBrackets(int, int) (editor.Range, editor.Range, bool) {
+	return editor.Range{}, editor.Range{}, false
 }
 
 func (h *markdownEditorHighlighter) Edit(old, next editor.Snapshot, changes []editor.Change) {
@@ -587,6 +470,7 @@ const (
 	mdStyleCode
 	mdStyleLink
 	mdStyleStrike
+	mdStyleUnlinked
 )
 
 type markdownInlineDelimiter struct {
@@ -621,15 +505,36 @@ func markdownInlineTokens(toks []editor.Token, text string, styles []markdownInl
 			continue
 		}
 		if !markdownInlineKind(tok.Kind) {
-			out = appendMarkdownToken(out, end, tok.Kind)
+			if tok.Kind == editor.TokenString {
+				for i := pos; i < end; {
+					kind := tok.Kind
+					if styles[i]&mdStyleUnlinked != 0 {
+						kind = editor.TokenText
+					}
+					j := i + 1
+					for j < end {
+						nextKind := tok.Kind
+						if styles[j]&mdStyleUnlinked != 0 {
+							nextKind = editor.TokenText
+						}
+						if nextKind != kind {
+							break
+						}
+						j++
+					}
+					out = appendMarkdownToken(out, j, kind)
+					i = j
+				}
+			} else {
+				out = appendMarkdownToken(out, end, tok.Kind)
+			}
 			pos = end
 			continue
 		}
-		base := markdownStyleOfKind(tok.Kind)
 		for i := pos; i < end; {
-			style := base | styles[i]
+			style := markdownBaseStyle(tok.Kind, styles[i]) | styles[i]
 			j := i + 1
-			for j < end && base|styles[j] == style {
+			for j < end && markdownBaseStyle(tok.Kind, styles[j])|styles[j] == style {
 				j++
 			}
 			out = appendMarkdownToken(out, j, markdownKindOfStyle(style))
@@ -667,12 +572,19 @@ func markdownStyleOfKind(k editor.TokenKind) markdownInlineStyle {
 	return 0
 }
 
+func markdownBaseStyle(kind editor.TokenKind, style markdownInlineStyle) markdownInlineStyle {
+	if style&mdStyleUnlinked != 0 {
+		return 0
+	}
+	return markdownStyleOfKind(kind)
+}
+
 func markdownKindOfStyle(style markdownInlineStyle) editor.TokenKind {
 	return editor.MarkdownToken(
 		style&mdStyleBold != 0,
 		style&mdStyleItalic != 0,
 		style&mdStyleCode != 0,
-		style&mdStyleLink != 0,
+		style&mdStyleLink != 0 && style&mdStyleUnlinked == 0,
 		style&mdStyleStrike != 0,
 	)
 }
@@ -725,8 +637,12 @@ func scanMarkdownInline(text string, from, to int, styles []markdownInlineStyle)
 				i++
 			}
 		case c == '!' && i+1 < to && text[i+1] == '[' || c == '[':
-			if labelEnd, next, ok := markdownLinkAt(text, i, to); ok {
-				applyMarkdownStyle(styles, i, labelEnd, mdStyleLink)
+			if labelEnd, next, hasDest, ok := markdownLinkAt(text, i, to); ok {
+				if hasDest {
+					applyMarkdownStyle(styles, i, labelEnd, mdStyleLink)
+				} else {
+					applyMarkdownStyle(styles, i, next, mdStyleUnlinked)
+				}
 				open := i
 				if text[open] == '!' {
 					open++
@@ -734,7 +650,16 @@ func scanMarkdownInline(text string, from, to int, styles []markdownInlineStyle)
 				scanMarkdownInline(text, open+1, labelEnd-1, styles)
 				i = next
 			} else {
-				i++
+				open := i
+				if text[open] == '!' {
+					open++
+				}
+				if open+1 < to && text[open+1] == ']' {
+					applyMarkdownStyle(styles, i, open+2, mdStyleUnlinked)
+					i = open + 2
+				} else {
+					i++
+				}
 			}
 		case c == 'h' && (strings.HasPrefix(text[i:to], "http://") || strings.HasPrefix(text[i:to], "https://")):
 			j := i
@@ -885,29 +810,32 @@ func markdownAngleEnd(text string, start, to int) int {
 	return -1
 }
 
-func markdownLinkAt(text string, i, to int) (labelEnd, next int, ok bool) {
+func markdownLinkAt(text string, i, to int) (labelEnd, next int, hasDest, ok bool) {
 	open := i
 	if text[i] == '!' {
 		open++
 	}
 	close := markdownBracketClose(text, open, to)
 	if close < 0 || close+1 >= to {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
 	after := close + 1
 	var end int
+	hasDest = false
 	switch text[after] {
 	case '(':
 		end = markdownParenClose(text, after, to)
+		hasDest = end >= 0 && strings.TrimSpace(text[after+1:end]) != ""
 	case '[':
 		end = markdownBracketClose(text, after, to)
+		hasDest = end >= 0
 	default:
-		return 0, 0, false
+		return 0, 0, false, false
 	}
 	if end < 0 {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
-	return close + 1, end + 1, true
+	return close + 1, end + 1, hasDest, true
 }
 
 func markdownBracketClose(text string, open, to int) int {
