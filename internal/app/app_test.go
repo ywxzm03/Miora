@@ -15,12 +15,15 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 
 	"mdx/internal/fileio"
+	"mdx/internal/settings"
+	"mdx/internal/workspace"
 )
 
 type fakeDialogs struct {
 	mu              sync.Mutex
 	openFiles       []string
 	openFolder      string
+	saveFile        string
 	unsavedChoice   ConfirmChoice
 	overwriteChoice ConfirmChoice
 	unsavedCalls    [][]string
@@ -28,6 +31,9 @@ type fakeDialogs struct {
 
 func (d *fakeDialogs) OpenFiles(context.Context) ([]string, error) { return d.openFiles, nil }
 func (d *fakeDialogs) OpenFolder(context.Context) (string, error)  { return d.openFolder, nil }
+func (d *fakeDialogs) SaveFile(context.Context, SaveDialogOptions) (string, error) {
+	return d.saveFile, nil
+}
 func (d *fakeDialogs) ConfirmUnsaved(_ context.Context, titles []string) (ConfirmChoice, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -170,14 +176,9 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 	if h.app.SidebarMode.Peek() != SidebarFiles {
 		t.Fatalf("single-file open should stay on SidebarFiles, got %v", h.app.SidebarMode.Peek())
 	}
-	rows := h.app.FileRows.Peek()
-	if len(rows) < 3 || !rows[0].IsDir || rows[0].Name != "CSAPP" {
-		t.Fatalf("expected parent dir CSAPP and sibling md files in FileRows, got %+v", rows)
-	}
-	for _, r := range rows[1:] {
-		if r.IsDir {
-			t.Fatalf("single-file parent view should list sibling md files only, got dir %q", r.Name)
-		}
+	rows := h.app.TempRows.Peek()
+	if len(rows) != 1 || rows[0].IsDir || rows[0].Name != "Chapter-01.md" {
+		t.Fatalf("expected single file mounted in TempRows, got %+v", rows)
 	}
 
 	h.app.OpenFile(link)
@@ -188,85 +189,12 @@ func TestOpenFileDeduplicatesCanonicalPath(t *testing.T) {
 	if len(h.app.Tabs.Peek()) != 1 {
 		t.Fatalf("duplicate tab created: got %d", len(h.app.Tabs.Peek()))
 	}
-	if h.app.WorkspaceRoot.Peek() == "" {
-		t.Fatalf("expected WorkspaceRoot to be populated after OpenFile")
+	if !h.app.HasRoots.Peek() {
+		t.Fatalf("expected HasRoots=true after OpenFile")
 	}
 }
 
-func TestOpenFolderClosesPreviousTabs(t *testing.T) {
-	dirA, dirB := t.TempDir(), t.TempDir()
-	fileA := filepath.Join(dirA, "a.md")
-	if err := os.WriteFile(fileA, []byte("# A\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	h := newHarness(t, nil)
-	h.app.OpenFolderPath(dirA)
-	h.app.OpenFile(fileA)
-	h.waitUntil("file tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
-
-	h.app.OpenFolderPath(dirB)
-	if got := len(h.app.Tabs.Peek()); got != 0 || h.app.ActiveTabID.Peek() != "" {
-		t.Fatalf("tabs after opening another folder = %d (active %q), want 0", got, h.app.ActiveTabID.Peek())
-	}
-}
-
-func TestOpenPathsFileClosesOtherTabs(t *testing.T) {
-	dirA, dirB := t.TempDir(), t.TempDir()
-	fileA1 := filepath.Join(dirA, "a1.md")
-	fileA2 := filepath.Join(dirA, "a2.md")
-	fileB := filepath.Join(dirB, "b.md")
-	for path, text := range map[string]string{fileA1: "# A1\n", fileA2: "# A2\n", fileB: "# B\n"} {
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	canonB, _ := fileio.CanonicalPath(fileB)
-
-	h := newHarness(t, nil)
-	h.app.OpenFolderPath(dirA)
-	h.app.OpenFile(fileA1)
-	h.waitUntil("first tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
-	h.app.OpenFile(fileA2)
-	h.waitUntil("second tab", func() bool { return len(h.app.Tabs.Peek()) == 2 })
-
-	h.app.OpenPaths([]string{fileB}, true)
-	h.waitUntil("file B replaces previous tabs", func() bool {
-		tab := h.app.ActiveTab()
-		return len(h.app.Tabs.Peek()) == 1 && tab != nil && tab.Path == canonB
-	})
-}
-
-func TestOpenPathsKeepsSelectedOpenTab(t *testing.T) {
-	dir := t.TempDir()
-	fileA := filepath.Join(dir, "a.md")
-	fileB := filepath.Join(dir, "b.md")
-	for path, text := range map[string]string{fileA: "# A\n", fileB: "# B\n"} {
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	canonA, _ := fileio.CanonicalPath(fileA)
-
-	h := newHarness(t, nil)
-	h.app.OpenFolderPath(dir)
-	h.app.OpenFile(fileA)
-	h.waitUntil("first tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
-	h.app.OpenFile(fileB)
-	h.waitUntil("second tab", func() bool { return len(h.app.Tabs.Peek()) == 2 })
-	kept := h.app.TabByID(canonA)
-	kept.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "edited "})
-	h.app.SyncTabText(kept)
-
-	h.app.OpenPaths([]string{fileA}, true)
-	h.waitUntil("only selected tab remains", func() bool { return len(h.app.Tabs.Peek()) == 1 })
-	if h.app.ActiveTab() != kept || kept.Editor.Buffer.String() != "edited # A\n" {
-		t.Fatalf("reopening an open file replaced its tab: active=%p kept=%p text=%q",
-			h.app.ActiveTab(), kept, kept.Editor.Buffer.String())
-	}
-}
-
-func TestOpenDialogsClosePreviousTabs(t *testing.T) {
+func TestOpenFolderAndPathsAppendWithoutClosingTabs(t *testing.T) {
 	dirA, dirB := t.TempDir(), t.TempDir()
 	fileA := filepath.Join(dirA, "a.md")
 	fileB := filepath.Join(dirB, "b.md")
@@ -276,26 +204,41 @@ func TestOpenDialogsClosePreviousTabs(t *testing.T) {
 	if err := os.WriteFile(fileB, []byte("# B\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	canonB, _ := fileio.CanonicalPath(fileB)
+	canonDirA, _ := fileio.CanonicalPath(dirA)
 	canonDirB, _ := fileio.CanonicalPath(dirB)
+	canonA, _ := fileio.CanonicalPath(fileA)
+	canonB, _ := fileio.CanonicalPath(fileB)
 
 	h := newHarness(t, nil)
 	h.app.OpenFolderPath(dirA)
 	h.app.OpenFile(fileA)
-	h.waitUntil("initial tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
+	h.waitUntil("first tab", func() bool { return len(h.app.Tabs.Peek()) == 1 })
 
+	kept := h.app.TabByID(canonA)
+	kept.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "edited "})
+	h.app.SyncTabText(kept)
+
+	// 打开第二个文件夹追加到临时区且不关闭已有标签
+	h.app.OpenFolderPath(dirB)
+	if got := len(h.app.Tabs.Peek()); got != 1 || h.app.ActiveTab() != kept {
+		t.Fatalf("opening another folder should preserve tabs: count=%d active=%v", got, h.app.ActiveTab())
+	}
+	if _, _, _, ok := h.app.RootForPath(canonDirA); !ok {
+		t.Fatal("dirA should remain mounted in temp section")
+	}
+	if _, _, _, ok := h.app.RootForPath(canonDirB); !ok {
+		t.Fatal("dirB should be appended to temp section")
+	}
+
+	// OpenPaths / OpenFilesDialog 追加文件且保留既有编辑态标签
 	h.dialogs.openFiles = []string{fileB}
 	h.app.OpenFilesDialog()
-	h.waitUntil("open files dialog replaces tabs", func() bool {
-		tab := h.app.ActiveTab()
-		return len(h.app.Tabs.Peek()) == 1 && tab != nil && tab.Path == canonB
+	h.waitUntil("second tab appended", func() bool {
+		return len(h.app.Tabs.Peek()) == 2 && h.app.ActiveTab() != nil && h.app.ActiveTab().Path == canonB
 	})
-
-	h.dialogs.openFolder = dirB
-	h.app.OpenFolderDialog()
-	h.waitUntil("open folder dialog closes tabs", func() bool {
-		return h.app.WorkspaceRoot.Peek() == canonDirB && len(h.app.Tabs.Peek()) == 0
-	})
+	if kept.Editor.Buffer.String() != "edited # A\n" {
+		t.Fatalf("existing tab text lost: %q", kept.Editor.Buffer.String())
+	}
 }
 
 func TestMountLoadedTabRemapsReadCompletedBeforeRename(t *testing.T) {
@@ -658,7 +601,7 @@ func (m *memRecentStore) Save(dirs []string) error {
 	return nil
 }
 
-func TestRecentDirsRecordsFolderAndFileParent(t *testing.T) {
+func TestRecentItemsRecordsFoldersAndFiles(t *testing.T) {
 	root := t.TempDir()
 	dirA := filepath.Join(root, "FolderA")
 	dirB := filepath.Join(root, "FolderB")
@@ -672,35 +615,34 @@ func TestRecentDirsRecordsFolderAndFileParent(t *testing.T) {
 	if err := os.WriteFile(fileA, []byte("# A\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	canonFileA, _ := fileio.CanonicalPath(fileA)
 	canonA, _ := fileio.CanonicalPath(dirA)
 	canonB, _ := fileio.CanonicalPath(dirB)
 
 	h := newHarness(t, &memRecentStore{})
 
-	// Opening a file must record its parent directory (dirA), never the file path.
-	h.app.OpenFile(fileA)
+	h.app.OpenPaths([]string{fileA}, true)
 	h.waitUntil("open file", func() bool { return len(h.app.Tabs.Peek()) == 1 })
-	got := h.app.RecentDirs.Peek()
-	if len(got) != 1 || got[0] != canonA {
-		t.Fatalf("RecentDirs after OpenFile = %v, want [%s]", got, canonA)
+	got := h.app.RecentItems.Peek()
+	if len(got) != 1 || got[0].Path != canonFileA || got[0].IsDir {
+		t.Fatalf("RecentItems after OpenPaths file = %+v, want file %s", got, canonFileA)
 	}
 
-	// Opening folder B puts B first and keeps A second; reopening A moves A back to front.
 	h.app.OpenFolderPath(dirB)
-	got = h.app.RecentDirs.Peek()
-	if len(got) != 2 || got[0] != canonB || got[1] != canonA {
-		t.Fatalf("RecentDirs after OpenFolder B = %v, want [%s %s]", got, canonB, canonA)
+	got = h.app.RecentItems.Peek()
+	if len(got) != 2 || got[0].Path != canonB || !got[0].IsDir || got[1].Path != canonFileA {
+		t.Fatalf("RecentItems after OpenFolder B = %+v", got)
 	}
 	h.app.OpenFolderPath(dirA)
-	got = h.app.RecentDirs.Peek()
-	if len(got) != 2 || got[0] != canonA || got[1] != canonB {
-		t.Fatalf("RecentDirs after reopen A = %v, want [%s %s]", got, canonA, canonB)
+	got = h.app.RecentItems.Peek()
+	if len(got) != 3 || got[0].Path != canonA {
+		t.Fatalf("RecentItems after OpenFolder A = %+v", got)
 	}
 
-	// Opening more than 5 folders caps RecentDirs at 5, keeping the 5 most recent.
-	extra := make([]string, 5)
+	// Cap at maxRecentItems.
+	extra := make([]string, maxRecentItems+2)
 	for i := range extra {
-		d := filepath.Join(root, "Extra"+string(rune('1'+i)))
+		d := filepath.Join(root, "Extra"+string(rune('A'+i)))
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -708,70 +650,81 @@ func TestRecentDirsRecordsFolderAndFileParent(t *testing.T) {
 		extra[i] = canon
 		h.app.OpenFolderPath(d)
 	}
-	got = h.app.RecentDirs.Peek()
-	if len(got) != 5 {
-		t.Fatalf("RecentDirs len = %d, want 5 (%v)", len(got), got)
+	got = h.app.RecentItems.Peek()
+	if len(got) != maxRecentItems {
+		t.Fatalf("RecentItems len = %d, want %d", len(got), maxRecentItems)
 	}
-	for i := range 5 {
-		if want := extra[4-i]; got[i] != want {
-			t.Fatalf("RecentDirs[%d] = %q, want %q", i, got[i], want)
-		}
+	if got[0].Path != extra[len(extra)-1] {
+		t.Fatalf("RecentItems[0] = %q, want %q", got[0].Path, extra[len(extra)-1])
 	}
 
-	// Startup load also caps persisted entries at 5.
-	preloaded := &memRecentStore{dirs: append([]string{canonA, canonB}, extra...)}
+	preloaded := &memRecentStore{dirs: append([]string{canonA, canonFileA}, extra...)}
 	a2 := New(Config{Recent: preloaded, OutlineDebounce: 5 * time.Millisecond})
 	t.Cleanup(func() { a2.Shutdown() })
-	if got2 := a2.RecentDirs.Peek(); len(got2) != 5 {
-		t.Fatalf("startup RecentDirs len = %d, want 5 (%v)", len(got2), got2)
+	if got2 := a2.RecentItems.Peek(); len(got2) != maxRecentItems {
+		t.Fatalf("startup RecentItems len = %d, want %d", len(got2), maxRecentItems)
 	}
 }
 
-func TestRecentDirsKeepsOriginalTopLevelFolderForNestedNavigation(t *testing.T) {
-	root := t.TempDir()
-	dirA := filepath.Join(root, "A")
-	dirB := filepath.Join(dirA, "B")
-	dirC := filepath.Join(root, "C")
-	for _, dir := range []string{dirB, dirC} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+func TestNotesPersistAcrossRestartAndTempClears(t *testing.T) {
+	base := t.TempDir()
+	noteDir := filepath.Join(base, "MyNotes")
+	tempDir := filepath.Join(base, "Scratch")
+	for _, d := range []string{noteDir, tempDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	fileB := filepath.Join(dirB, "note.md")
-	if err := os.WriteFile(fileB, []byte("# Note\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	canonA, _ := fileio.CanonicalPath(dirA)
-	canonB, _ := fileio.CanonicalPath(dirB)
-	canonC, _ := fileio.CanonicalPath(dirC)
+	notesStore := fileio.NewNotesFileStore(filepath.Join(base, "notes.json"))
+	posted := make(chan func(), 64)
+	a1 := New(Config{
+		Notes:           notesStore,
+		Post:            func(fn func()) { posted <- fn },
+		OutlineDebounce: 5 * time.Millisecond,
+	})
+	t.Cleanup(a1.Shutdown)
 
-	h := newHarness(t, &memRecentStore{})
-	h.app.OpenFolderPath(dirA)
-	if got := h.app.RecentDirs.Peek(); len(got) != 1 || got[0] != canonA {
-		t.Fatalf("RecentDirs after opening A = %v, want [%s]", got, canonA)
+	a1.OpenFolderPath(tempDir)
+	a1.ImportPath(noteDir)
+	if a1.notesSaveDone != nil {
+		<-a1.notesSaveDone
 	}
-
-	// Entering a nested folder changes the workspace root, not the top-level recent entry.
-	h.app.OpenFolderPath(dirB)
-	if got := h.app.WorkspaceRoot.Peek(); got != canonB {
-		t.Fatalf("WorkspaceRoot after entering B = %q, want %q", got, canonB)
-	}
-	if got := h.app.RecentDirs.Peek(); len(got) != 1 || got[0] != canonA {
-		t.Fatalf("RecentDirs after entering B = %v, want [%s]", got, canonA)
+	if len(a1.NoteRows.Peek()) != 1 || len(a1.TempRows.Peek()) != 1 {
+		t.Fatalf("expected 1 note and 1 temp row, got notes=%d temp=%d", len(a1.NoteRows.Peek()), len(a1.TempRows.Peek()))
 	}
 
-	// Opening a file inside the nested folder must also keep A.
-	h.app.OpenFile(fileB)
-	h.waitUntil("open nested file", func() bool { return len(h.app.Tabs.Peek()) == 1 })
-	if got := h.app.RecentDirs.Peek(); len(got) != 1 || got[0] != canonA {
-		t.Fatalf("RecentDirs after opening B/note.md = %v, want [%s]", got, canonA)
+	// 重启后仅恢复常驻笔记，临时区清空
+	a2 := New(Config{Notes: notesStore, OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a2.Shutdown)
+	if len(a2.NoteRows.Peek()) != 1 || a2.NoteRows.Peek()[0].Name != "MyNotes" || a2.NoteRows.Peek()[0].Section != workspace.SectionNotes {
+		t.Fatalf("restarted NoteRows = %+v", a2.NoteRows.Peek())
+	}
+	if len(a2.TempRows.Peek()) != 0 {
+		t.Fatalf("restarted TempRows should be empty, got %+v", a2.TempRows.Peek())
+	}
+}
+
+func TestCreateItemWithDialogRespectsPersistNewItems(t *testing.T) {
+	base := t.TempDir()
+	noteFile := filepath.Join(base, "persisted.md")
+	tempFile := filepath.Join(base, "ephemeral.md")
+
+	h := newHarness(t, nil)
+	h.dialogs.saveFile = noteFile
+	h.app.CreateItemWithDialog(false)
+	h.waitUntil("persisted file mounted in notes", func() bool {
+		return len(h.app.NoteRows.Peek()) == 1 && h.app.ActiveTab() != nil
+	})
+	if len(h.app.TempRows.Peek()) != 0 {
+		t.Fatalf("expected file in notes when PersistNewItems=true, temp=%+v", h.app.TempRows.Peek())
 	}
 
-	// A folder outside the original top-level root starts a new recent session.
-	h.app.OpenFolderPath(dirC)
-	if got := h.app.RecentDirs.Peek(); len(got) != 2 || got[0] != canonC || got[1] != canonA {
-		t.Fatalf("RecentDirs after opening C = %v, want [%s %s]", got, canonC, canonA)
-	}
+	h.app.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.PersistNewItems = false })
+	h.dialogs.saveFile = tempFile
+	h.app.CreateItemWithDialog(false)
+	h.waitUntil("ephemeral file mounted in temp", func() bool {
+		return len(h.app.TempRows.Peek()) == 1 && h.app.TempRows.Peek()[0].Name == "ephemeral.md"
+	})
 }
 
 func TestSetCodeBlockLanguageUpdatesBufferAndDirty(t *testing.T) {

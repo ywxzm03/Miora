@@ -100,10 +100,6 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	canonRoot, err := fileio.CanonicalPath(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	canonSub, err := fileio.CanonicalPath(subDir)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +161,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	if err := tt.RightClick("guides"); err != nil {
 		t.Fatalf("right click folder: %v", err)
 	}
-	wantFolderMenu := []string{createFile, createFolder, "重命名", "复制路径", "复制相对路径", fmLabel, "删除"}
+	wantFolderMenu := []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", fmLabel, "删除"}
 	assertDrawnMenu(t, tt, wantFolderMenu)
 	assertRowMenuPosition(t, tt, "guides")
 	assertRedMenuItem(t, tt, "删除")
@@ -178,8 +174,8 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		assertBlueMenuHighlight(t, tt, "删除")
 	}
 	clickMenu(fmLabel)
-	if len(revealed) != 1 || revealed[0].path != canonRoot || !revealed[0].dir {
-		t.Fatalf("folder reveal must target top-level workspace root (%q, true), got %+v", canonRoot, revealed)
+	if len(revealed) != 1 || revealed[0].path != canonSub || !revealed[0].dir {
+		t.Fatalf("folder reveal must target clicked folder (%q, true), got %+v", canonSub, revealed)
 	}
 
 	// Copy absolute & relative path on subfolder.
@@ -244,7 +240,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	if err := tt.RightClick("setup.md"); err != nil {
 		t.Fatalf("right click file: %v", err)
 	}
-	wantFileMenu := []string{createFile, createFolder, "重命名", "复制路径", "复制相对路径", fmLabel, "删除"}
+	wantFileMenu := []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", fmLabel, "删除"}
 	assertDrawnMenu(t, tt, wantFileMenu)
 	assertRowMenuPosition(t, tt, "setup.md")
 	assertRedMenuItem(t, tt, "删除")
@@ -319,7 +315,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 
 	// 3. Right-click blank area below file rows: verify exact 2 items and direct top-level Untitled folder creation + inline rename.
 	tt.RightClickAt(ui.Point{X: 110, Y: 430})
-	wantBlankMenu := []string{createFile, createFolder}
+	wantBlankMenu := []string{"导入文件夹…", "导入文件…", createFolder, createFile}
 	assertDrawnMenu(t, tt, wantBlankMenu)
 	clickMenu(createFolder)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled") })
@@ -728,8 +724,12 @@ func TestFileTreeFocusSurvivesOpenFileAndSupportsArrowNavigation(t *testing.T) {
 		t.Fatal("Down must move the file tree selection to the next row")
 	}
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
-	if want := filepath.Join(a.WorkspaceRoot.Peek(), "b.md"); tt.Clipboard() != want {
-		t.Fatalf("copy path shortcut from file tree = %q, want %q", tt.Clipboard(), want)
+	wantB, err := fileio.CanonicalPath(filepath.Join(dir, "b.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tt.Clipboard() != wantB {
+		t.Fatalf("copy path shortcut from file tree = %q, want %q", tt.Clipboard(), wantB)
 	}
 	tt.Key(0, ui.KeyUp)
 	if !fileTreeRowFocused(tt, "a.md") {
@@ -737,7 +737,7 @@ func TestFileTreeFocusSurvivesOpenFileAndSupportsArrowNavigation(t *testing.T) {
 	}
 
 	tt.Key(ui.Cmd, ui.KeyN)
-	wantMenu := []string{createFile, createFolder, "重命名", "复制路径", "复制相对路径", platform.FileManagerActionLabel(), "删除"}
+	wantMenu := []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", platform.FileManagerActionLabel(), "删除"}
 	assertDrawnMenu(t, tt, wantMenu)
 	assertRowMenuPosition(t, tt, "a.md")
 	tt.Key(0, ui.KeyEscape)
@@ -777,7 +777,7 @@ func TestCmdNOpensSelectedFileMenuFromEditor(t *testing.T) {
 	}
 
 	tt.Key(ui.Cmd, ui.KeyN)
-	assertDrawnMenu(t, tt, []string{createFile, createFolder, "重命名", "复制路径", "复制相对路径", platform.FileManagerActionLabel(), "删除"})
+	assertDrawnMenu(t, tt, []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", platform.FileManagerActionLabel(), "删除"})
 	assertRowMenuPosition(t, tt, "b.md")
 	tt.Key(0, ui.KeyEscape)
 	if !tt.Focused("Code editor") {

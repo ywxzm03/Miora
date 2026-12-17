@@ -197,7 +197,14 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			s.Cursor(s.CursorPointer),
 		)
 		return selectablePillStyle(isActive.Is(tab.ID), base)
-	})).OnClick(func() {
+	})).PopoverMenu(func(m *ui.Menu) {
+		stylePopoverMenu(m)
+		if !a.IsNotePath(tab.Path) {
+			m.Item(l10n.T("导入到笔记")).OnClick(func() { a.ImportPath(tab.Path) })
+			m.Separator()
+		}
+		m.Item(l10n.T("关闭标签页")).OnClick(func() { a.RequestCloseTab(tab.ID) })
+	}).OnClick(func() {
 		a.SelectTab(tab.ID)
 	}).Children(func() {
 		ui.Box().Style(

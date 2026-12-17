@@ -210,13 +210,15 @@ func settingsGeneralView(a *app.App) {
 	readingWidthSignal := ui.NewSignal(formatPxOption(initial.ReadingWidth))
 	cursorMotionSignal := ui.NewSignal(initial.CursorMotion)
 	autoSaveSignal := ui.NewSignal(initial.AutoSave)
+	persistNewItemsSignal := ui.NewSignal(initial.PersistNewItems)
 	fontOptionsSignal := ui.NewSignalFunc(buildFontFamilyOptions(initial.FontFamily, nil), nil)
 
 	var closed atomic.Bool
 	ui.OnCleanup(func() { closed.Store(true) })
 	post := c.Post
+	loadFonts := loadSystemFontFamilies
 	go func() {
-		families := loadSystemFontFamilies()
+		families := loadFonts()
 		if closed.Load() {
 			return
 		}
@@ -253,6 +255,9 @@ func settingsGeneralView(a *app.App) {
 		}
 		if autoSaveSignal.Peek() != cfg.AutoSave {
 			autoSaveSignal.Set(cfg.AutoSave)
+		}
+		if persistNewItemsSignal.Peek() != cfg.PersistNewItems {
+			persistNewItemsSignal.Set(cfg.PersistNewItems)
 		}
 	})
 
@@ -328,6 +333,12 @@ func settingsGeneralView(a *app.App) {
 		}
 		a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.AutoSave = on })
 	})
+	ui.Watch(persistNewItemsSignal.Get, func(on, prev bool) {
+		if on == prev || on == a.Settings.Peek().General.PersistNewItems {
+			return
+		}
+		a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.PersistNewItems = on })
+	})
 
 	ui.ScrollView().Style(
 		s.Width(s.Fill),
@@ -401,6 +412,9 @@ func settingsGeneralView(a *app.App) {
 				})
 				settingsGeneralRow(l10n.T("自动保存"), true, func() {
 					ui.Switch(autoSaveSignal, "").Label(l10n.T("自动保存"))
+				})
+				settingsGeneralRow(l10n.T("新建项常驻"), true, func() {
+					ui.Switch(persistNewItemsSignal, "").Label(l10n.T("新建项常驻"))
 				})
 			})
 		})

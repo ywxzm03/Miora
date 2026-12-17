@@ -2,7 +2,6 @@ package ui
 
 import (
 	"bytes"
-	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -229,8 +228,8 @@ func TestTabDirtyDotLifecycleAndOutlineSync(t *testing.T) {
 		return tab != nil && len(tab.Outline.Peek().Items) == 2
 	})
 
-	if !tt.HasText("Notes") || !tt.HasText("sibling.md") {
-		t.Fatalf("expected parent dir Notes and sibling.md in Files sidebar, got %q", tt.Texts())
+	if !tt.HasText("sync.md") || tt.HasText("sibling.md") {
+		t.Fatalf("expected only standalone sync.md in Files sidebar, got %q", tt.Texts())
 	}
 
 	tab := a.ActiveTab()
@@ -416,102 +415,90 @@ func TestTabWidthStableOnBoldToggle(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
-type fakeSplitDialog struct {
-	files  []string
-	folder string
-}
-
-func (d *fakeSplitDialog) OpenFiles(context.Context) ([]string, error) { return d.files, nil }
-func (d *fakeSplitDialog) OpenFolder(context.Context) (string, error)  { return d.folder, nil }
-func (d *fakeSplitDialog) ConfirmUnsaved(context.Context, []string) (app.ConfirmChoice, error) {
-	return app.ChoiceCancel, nil
-}
-func (d *fakeSplitDialog) ConfirmOverwrite(context.Context, string) (app.ConfirmChoice, error) {
-	return app.ChoiceCancel, nil
-}
-
-type fakeUnifiedDialog struct {
-	fakeSplitDialog
-	paths []string
-}
-
-func (d *fakeUnifiedDialog) OpenAny(context.Context) ([]string, error) { return d.paths, nil }
-
-func TestWelcomeScreenAndRecentFolders(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "CSAPP")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
+func TestNotesAndTempSectionsDividerAndPromotion(t *testing.T) {
+	base := t.TempDir()
+	noteDir := filepath.Join(base, "PermanentNotes")
+	tempDir := filepath.Join(base, "TempScratch")
+	tempSubDir := filepath.Join(tempDir, "SubTopic")
+	for _, d := range []string{noteDir, tempSubDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	file := filepath.Join(dir, "Chapter-01.md")
-	if err := os.WriteFile(file, []byte("# Ch1\n"), 0o644); err != nil {
+	tempFile := filepath.Join(tempDir, "draft.md")
+	if err := os.WriteFile(tempFile, []byte("# Draft\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	dlg := &fakeSplitDialog{files: []string{file}, folder: dir}
-	a := app.New(app.Config{Dialogs: dlg, OutlineDebounce: 5 * time.Millisecond})
-	t.Cleanup(func() { a.Shutdown() })
-	a.RecentDirs.Set([]string{dir})
-
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
 	tt := ui.NewTester(NewView(a), 1080, 700)
 	tt.Frame()
 
-	// Welcome state hides sidebar chrome and top-right controls; non-unified platforms show split open buttons + recent dirs.
-	for _, hidden := range []string{"切换侧栏视图", "搜索", "文件", "大纲", "切换侧边栏", "切换模式"} {
-		if _, ok := tt.Find(hidden); ok {
-			t.Fatalf("element %q must be hidden during welcome state", hidden)
+	// 无欢迎页：直接进入工作区
+	if !tt.HasText("文件") || !tt.HasText("暂无文件") {
+		t.Fatalf("expected workspace sidebar directly on startup, got %q", tt.Texts())
+	}
+
+	a.ImportPath(noteDir)
+	waitApp(t, tt, func() bool { return tt.HasText("PermanentNotes") })
+	if _, ok := tt.Find("临时打开 · 重启后清空"); ok {
+		t.Fatal("divider should stay hidden when only notes exist")
+	}
+
+	a.OpenFolderPath(tempDir)
+	waitApp(t, tt, func() bool { return tt.HasText("TempScratch") && tt.HasText("SubTopic") && tt.HasText("draft.md") })
+	if _, ok := tt.Find("临时打开 · 重启后清空"); !ok {
+		t.Fatal("expected hourglass divider when both notes and temp items exist")
+	}
+
+	// 悬停临时区子文件夹与子文件，均可看到行尾 + 导入按钮（无 × 移除按钮），点击可单独导入笔记区
+	for _, child := range []string{"SubTopic", "draft.md"} {
+		row, ok := tt.Find(child)
+		if !ok {
+			t.Fatalf("missing temp child row %q", child)
+		}
+		tt.MoveTo(row.Center())
+		importBtn := "导入到笔记 " + child
+		if _, ok := tt.Find(importBtn); !ok {
+			t.Fatalf("missing hover import button %q on temp child", importBtn)
+		}
+		if _, ok := tt.Find("从临时打开移除 " + child); ok {
+			t.Fatalf("temp child %q should not show remove-root button", child)
 		}
 	}
-	if !tt.HasText("打开文件") || !tt.HasText("打开文件夹") || !tt.HasText("最近打开") || !tt.HasText(dir) {
-		t.Fatalf("expected split open buttons and recent dir %q, got %q", dir, tt.Texts())
+	if err := tt.Click("导入到笔记 draft.md"); err != nil {
+		t.Fatal(err)
 	}
+	waitApp(t, tt, func() bool { return len(a.NoteRows.Peek()) == 2 })
 
-	// Clicking a recent folder dismisses the welcome page and shows the sidebar workspace.
-	if err := tt.Click(dir); err != nil {
-		t.Fatalf("click recent dir: %v", err)
+	// 悬停临时顶层项，点击行尾 + 导入到笔记区，分割线随之消失
+	tempRow, ok := tt.Find("TempScratch")
+	if !ok {
+		t.Fatal("missing TempScratch row")
 	}
-	waitApp(t, tt, func() bool { return tt.HasText("Chapter-01.md") })
-	if tt.HasText("最近打开") || tt.HasText("MDX") {
-		t.Fatalf("welcome page should be dismissed once a folder is opened, got %q", tt.Texts())
+	tt.MoveTo(tempRow.Center())
+	importBtn := "导入到笔记 TempScratch"
+	if _, ok := tt.Find(importBtn); !ok {
+		t.Fatalf("missing hover import button %q", importBtn)
 	}
-	tt.MoveTo(ui.Point{X: 120, Y: 40})
-	if _, ok := tt.Find("切换侧栏视图"); !ok {
-		t.Fatalf("expected sidebar chrome after opening workspace")
+	if err := tt.Click(importBtn); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return len(a.TempRows.Peek()) == 0 && len(a.NoteRows.Peek()) >= 2 })
+	if _, ok := tt.Find("临时打开 · 重启后清空"); ok {
+		t.Fatal("divider should disappear once temp section becomes empty")
 	}
 	assertNoReactiveIssues(t, tt)
-
-	// Split buttons invoke their respective dialogs.
-	aFile := app.New(app.Config{Dialogs: dlg, OutlineDebounce: 5 * time.Millisecond})
-	t.Cleanup(func() { aFile.Shutdown() })
-	ttFile := ui.NewTester(NewView(aFile), 1080, 700)
-	ttFile.Frame()
-	if err := ttFile.Click("打开文件"); err != nil {
-		t.Fatalf("click 打开文件: %v", err)
-	}
-	waitApp(t, ttFile, func() bool { return aFile.ActiveTab() != nil && ttFile.HasText("Chapter-01.md") })
-	assertNoReactiveIssues(t, ttFile)
-
-	aDir := app.New(app.Config{Dialogs: dlg, OutlineDebounce: 5 * time.Millisecond})
-	t.Cleanup(func() { aDir.Shutdown() })
-	ttDir := ui.NewTester(NewView(aDir), 1080, 700)
-	ttDir.Frame()
-	if err := ttDir.Click("打开文件夹"); err != nil {
-		t.Fatalf("click 打开文件夹: %v", err)
-	}
-	waitApp(t, ttDir, func() bool { return ttDir.HasText("CSAPP") && ttDir.HasText("Chapter-01.md") })
-	assertNoReactiveIssues(t, ttDir)
 }
 
-func TestCloseAllTabsAfterOpenFileDoesNotShowWelcomePage(t *testing.T) {
+func TestCloseAllTabsKeepsStandaloneTempFileInSidebar(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "CSAPP")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	p1 := filepath.Join(dir, "Chapter-01.md")
-	p2 := filepath.Join(dir, "Chapter-02.md")
 	if err := os.WriteFile(p1, []byte("# Ch1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p2, []byte("# Ch2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -522,10 +509,8 @@ func TestCloseAllTabsAfterOpenFileDoesNotShowWelcomePage(t *testing.T) {
 	tt.Frame()
 
 	a.OpenFile(p1)
-	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && tt.HasText("Chapter-02.md") })
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && tt.HasText("Chapter-01.md") })
 
-	// Collapse sidebar while viewing the file, then close the only open tab:
-	// sidebar must re-expand, collapse icon must disappear, and welcome page must NOT reappear.
 	a.ToggleSidebarOpen()
 	tt.Frame()
 	a.RequestCloseTab(a.ActiveTab().ID)
@@ -537,44 +522,9 @@ func TestCloseAllTabsAfterOpenFileDoesNotShowWelcomePage(t *testing.T) {
 	if _, ok := tt.Find("切换侧边栏"); ok {
 		t.Fatalf("collapse icon must be hidden when no file is selected")
 	}
-	if tt.HasText("MDX") || tt.HasText("最近打开") {
-		t.Fatalf("welcome page must not reappear after closing all tabs, got %q", tt.Texts())
+	if !tt.HasText("Chapter-01.md") {
+		t.Fatalf("closing tab should keep standalone temp file in sidebar, got %q", tt.Texts())
 	}
-	if !tt.HasText("CSAPP") || !tt.HasText("Chapter-01.md") || !tt.HasText("Chapter-02.md") {
-		t.Fatalf("expected sidebar folder and sibling files to remain visible, got %q", tt.Texts())
-	}
-	assertNoReactiveIssues(t, tt)
-}
-
-func TestEmptyViewDirectUnifiedOpenOnMac(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Notes")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(dir, "Intro.md")
-	if err := os.WriteFile(file, []byte("# Intro\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	a := app.New(app.Config{
-		Dialogs:         &fakeUnifiedDialog{paths: []string{dir, file}},
-		OutlineDebounce: 5 * time.Millisecond,
-	})
-	t.Cleanup(func() { a.Shutdown() })
-
-	tt := ui.NewTester(NewView(a), 1080, 700)
-	tt.Frame()
-
-	if !tt.HasText("打开") || tt.HasText("打开文件") || tt.HasText("打开文件夹") {
-		t.Fatalf("unified-dialog platform should show single 打开 button only, got %q", tt.Texts())
-	}
-
-	if err := tt.Click("打开"); err != nil {
-		t.Fatalf("click 打开: %v", err)
-	}
-	waitApp(t, tt, func() bool {
-		return tt.HasText("Notes") && tt.HasText("Intro.md") && a.ActiveTab() != nil
-	})
 	assertNoReactiveIssues(t, tt)
 }
 

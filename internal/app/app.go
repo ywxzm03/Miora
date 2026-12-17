@@ -35,12 +35,14 @@ type App struct {
 	SidebarWidth      *ui.Signal[float32]
 	SearchOpen        *ui.Signal[bool]
 	SearchQuery       *ui.Signal[string]
-	WorkspaceRoot     *ui.Signal[string]
+	NoteRows          *ui.Signal[[]workspace.FileTreeRow]
+	TempRows          *ui.Signal[[]workspace.FileTreeRow]
 	FileRows          *ui.Signal[[]workspace.FileTreeRow]
+	HasRoots          *ui.Signal[bool]
 	FileTreeFocus     *ui.Signal[string]
 	FileTreeSelected  *ui.Signal[string]
 	RenamingPath      *ui.Signal[string]
-	RecentDirs        *ui.Signal[[]string]
+	RecentItems       *ui.Signal[[]RecentItem]
 	ScanTruncated     *ui.Signal[bool]
 	StatusMessage     *ui.Signal[string]
 	StatusModeChange  *ui.Signal[bool]
@@ -53,11 +55,13 @@ type App struct {
 	RecordingShortcut *ui.Signal[bool]
 
 	workspace               *workspace.Index
-	workspaceTopLevel       string // 当前工作区会话最初打开的顶级目录
+	initialScansStarted     bool
 	dialogs                 DialogService
 	watcher                 WatchService
 	recent                  RecentStore
 	recentSaveDone          chan struct{}
+	notesStore              NotesStore
+	notesSaveDone           chan struct{}
 	settingsStore           settings.Store
 	settingsSaveDone        chan struct{}
 	exporter                export.Service
@@ -91,14 +95,23 @@ func New(cfg Config) *App {
 		autoSaveDebounce = defaultAutoSaveDebounce
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	var initialRecent []string
+	var initialRecent []RecentItem
 	if cfg.Recent != nil {
 		if loaded, err := cfg.Recent.Load(); err != nil {
-			slog.Warn("load recent dirs failed", "err", err)
+			slog.Warn("load recent items failed", "err", err)
 		} else {
-			initialRecent = normalizeRecentDirs(loaded)
+			initialRecent = normalizeRecentItems(loaded)
 		}
 	}
+	ws := workspace.NewIndex()
+	if cfg.Notes != nil {
+		if loaded, err := cfg.Notes.Load(); err != nil {
+			slog.Warn("load persisted notes failed", "err", err)
+		} else {
+			ws.RestoreNotes(loaded)
+		}
+	}
+	initialNotes, initialTemps, initialRows := ws.VisibleSections("")
 	initialSettings := settings.Default()
 	if cfg.Settings != nil {
 		if loaded, err := cfg.Settings.Load(); err != nil {
@@ -112,7 +125,7 @@ func New(cfg Config) *App {
 		exp = export.New(nil)
 	}
 	initialLang := l10n.ApplyPreference(initialSettings.General.Language)
-	return &App{
+	a := &App{
 		Tabs:                    ui.NewSignalFunc([]*Tab(nil), nil),
 		ActiveTabID:             ui.NewSignal(""),
 		ImmersiveMode:           ui.NewSignal(false),
@@ -122,12 +135,14 @@ func New(cfg Config) *App {
 		SidebarWidth:            ui.NewSignal[float32](260),
 		SearchOpen:              ui.NewSignal(false),
 		SearchQuery:             ui.NewSignal(""),
-		WorkspaceRoot:           ui.NewSignal(""),
-		FileRows:                ui.NewSignalFunc([]workspace.FileTreeRow(nil), nil),
+		NoteRows:                ui.NewSignalFunc(initialNotes, nil),
+		TempRows:                ui.NewSignalFunc(initialTemps, nil),
+		FileRows:                ui.NewSignalFunc(initialRows, nil),
+		HasRoots:                ui.NewSignal(ws.HasAnyRoots()),
 		FileTreeFocus:           ui.NewSignal(""),
 		FileTreeSelected:        ui.NewSignal(""),
 		RenamingPath:            ui.NewSignal(""),
-		RecentDirs:              ui.NewSignalFunc(initialRecent, nil),
+		RecentItems:             ui.NewSignalFunc(initialRecent, nil),
 		ScanTruncated:           ui.NewSignal(false),
 		StatusMessage:           ui.NewSignal(""),
 		StatusModeChange:        ui.NewSignal(false),
@@ -138,10 +153,11 @@ func New(cfg Config) *App {
 		Lang:                    ui.NewSignal(initialLang),
 		Exporting:               ui.NewSignal(false),
 		RecordingShortcut:       ui.NewSignal(false),
-		workspace:               workspace.NewIndex(),
+		workspace:               ws,
 		dialogs:                 cfg.Dialogs,
 		watcher:                 cfg.Watcher,
 		recent:                  cfg.Recent,
+		notesStore:              cfg.Notes,
 		settingsStore:           cfg.Settings,
 		exporter:                exp,
 		onShortcutsChanged:      cfg.OnShortcutsChanged,
@@ -159,6 +175,11 @@ func New(cfg Config) *App {
 		ctx:                     ctx,
 		cancel:                  cancel,
 	}
+	if cfg.Post != nil && ws.HasNotes() {
+		a.initialScansStarted = true
+		a.startAllScans()
+	}
+	return a
 }
 
 // SetPost installs the main-thread dispatcher (e.g. Window.Update or Context.Post).
@@ -166,6 +187,10 @@ func (a *App) SetPost(fn PostFunc) {
 	a.postMu.Lock()
 	a.postFn = fn
 	a.postMu.Unlock()
+	if fn != nil && !a.initialScansStarted && a.workspace.HasNotes() {
+		a.initialScansStarted = true
+		a.startAllScans()
+	}
 }
 
 // EnsurePost installs fn as the dispatcher only when no dispatcher is set yet.
@@ -237,39 +262,18 @@ func (a *App) notifyStatus(msg string, modeChange bool) {
 	a.StatusSeq.Update(func(n uint64) uint64 { return n + 1 })
 }
 
-// SupportsUnifiedOpen reports whether the active platform dialog can pick both files and folders at once.
-func (a *App) SupportsUnifiedOpen() bool {
-	_, ok := a.dialogs.(UnifiedOpenDialog)
-	return ok
+func (a *App) pickFiles(title string) ([]string, error) {
+	if titled, ok := a.dialogs.(TitledOpenDialog); ok {
+		return titled.PickFiles(a.ctx, title)
+	}
+	return a.dialogs.OpenFiles(a.ctx)
 }
 
-// OpenPrimaryDialog opens the unified file/folder picker when supported, or falls back to the file picker.
-func (a *App) OpenPrimaryDialog() {
-	if a.SupportsUnifiedOpen() {
-		a.OpenAnyDialog()
-		return
+func (a *App) pickFolder(title string) (string, error) {
+	if titled, ok := a.dialogs.(TitledOpenDialog); ok {
+		return titled.PickFolder(a.ctx, title)
 	}
-	a.OpenFilesDialog()
-}
-
-// OpenAnyDialog prompts with a single unified file/folder picker on platforms that support it.
-func (a *App) OpenAnyDialog() {
-	u, ok := a.dialogs.(UnifiedOpenDialog)
-	if !ok {
-		return
-	}
-	go func() {
-		paths, err := u.OpenAny(a.ctx)
-		if err != nil {
-			slog.Warn("open dialog failed", "err", err)
-			a.post(func() { a.NotifyStatus(l10n.F("打开失败：%s", err.Error())) })
-			return
-		}
-		if len(paths) == 0 {
-			return
-		}
-		a.post(func() { a.OpenPaths(paths, true) })
-	}()
+	return a.dialogs.OpenFolder(a.ctx)
 }
 
 func (a *App) OpenFilesDialog() {
@@ -277,7 +281,7 @@ func (a *App) OpenFilesDialog() {
 		return
 	}
 	go func() {
-		paths, err := a.dialogs.OpenFiles(a.ctx)
+		paths, err := a.pickFiles(l10n.T("打开 Markdown 文件"))
 		if err != nil {
 			slog.Warn("open files dialog failed", "err", err)
 			a.post(func() { a.NotifyStatus(l10n.F("打开文件失败：%s", err.Error())) })
@@ -287,9 +291,8 @@ func (a *App) OpenFilesDialog() {
 			return
 		}
 		a.post(func() {
-			a.closeTabsExcept(paths)
 			for _, p := range paths {
-				a.openFile(p, true)
+				a.openFile(p, true, true)
 			}
 		})
 	}()
@@ -300,7 +303,7 @@ func (a *App) OpenFolderDialog() {
 		return
 	}
 	go func() {
-		dir, err := a.dialogs.OpenFolder(a.ctx)
+		dir, err := a.pickFolder(l10n.T("打开文件夹"))
 		if err != nil {
 			slog.Warn("open folder dialog failed", "err", err)
 			a.post(func() { a.NotifyStatus(l10n.F("打开文件夹失败：%s", err.Error())) })
@@ -313,9 +316,46 @@ func (a *App) OpenFolderDialog() {
 	}()
 }
 
-// OpenPaths dispatches mixed file and directory paths to OpenFolderPath / OpenFile.
+// ImportFilesDialog 弹出文件选择器并将所选 Markdown 文件原位挂载到常驻笔记区。
+func (a *App) ImportFilesDialog() {
+	if a.dialogs == nil {
+		return
+	}
+	go func() {
+		paths, err := a.pickFiles(l10n.T("导入 Markdown 文件"))
+		if err != nil {
+			slog.Warn("import files dialog failed", "err", err)
+			a.post(func() { a.NotifyStatus(l10n.F("导入失败：%s", err.Error())) })
+			return
+		}
+		if len(paths) == 0 {
+			return
+		}
+		a.post(func() { a.ImportPaths(paths) })
+	}()
+}
+
+// ImportFolderDialog 弹出文件夹选择器并将所选文件夹原位挂载到常驻笔记区。
+func (a *App) ImportFolderDialog() {
+	if a.dialogs == nil {
+		return
+	}
+	go func() {
+		dir, err := a.pickFolder(l10n.T("导入文件夹"))
+		if err != nil {
+			slog.Warn("import folder dialog failed", "err", err)
+			a.post(func() { a.NotifyStatus(l10n.F("导入失败：%s", err.Error())) })
+			return
+		}
+		if dir == "" {
+			return
+		}
+		a.post(func() { a.ImportPaths([]string{dir}) })
+	}()
+}
+
+// OpenPaths 将混合的文件和文件夹路径追加到当前会话（保留现有标签页）。
 func (a *App) OpenPaths(paths []string, notifyErr bool) {
-	var dirs, files []string
 	for _, p := range paths {
 		if p == "" {
 			continue
@@ -328,34 +368,45 @@ func (a *App) OpenPaths(paths []string, notifyErr bool) {
 			continue
 		}
 		if info.IsDir() {
-			dirs = append(dirs, p)
+			a.OpenFolderPath(p)
 		} else {
-			files = append(files, p)
+			a.openFile(p, true, true)
 		}
 	}
-	for _, dir := range dirs {
-		a.OpenFolderPath(dir)
-	}
-	if len(files) == 0 {
+}
+
+// OpenRecentItem 打开最近列表中的文件或文件夹；若磁盘项已失效则自动从历史中移除。
+func (a *App) OpenRecentItem(path string) {
+	if path == "" {
 		return
 	}
-	a.closeTabsExcept(files)
-	for _, file := range files {
-		a.openFile(file, true)
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			a.RemoveRecentItem(path)
+		}
+		a.NotifyStatus(l10n.F("无法打开：%s", filepath.Base(path)))
+		return
 	}
+	if info.IsDir() {
+		a.OpenFolderPath(path)
+		return
+	}
+	a.openFile(path, true, true)
 }
 
 // OpenFile opens a Markdown file or activates its existing tab if already open.
 func (a *App) OpenFile(path string) {
-	a.openFile(path, false)
+	a.openFile(path, false, false)
 }
 
-func (a *App) openFile(path string, focusTree bool) {
+func (a *App) openFile(path string, focusTree, recordRecent bool) {
 	if path == "" {
 		return
 	}
 	if canon, err := fileio.CanonicalPath(path); err == nil {
 		path = canon
+		a.ensureFileMounted(canon, recordRecent)
 		if existing := a.TabByID(canon); existing != nil {
 			a.SelectTab(existing.ID)
 			if focusTree {
@@ -365,62 +416,15 @@ func (a *App) openFile(path string, focusTree bool) {
 		}
 	}
 
-	request := &pendingOpen{path: path, focusTree: focusTree}
+	request := &pendingOpen{path: path, focusTree: focusTree, recordRecent: recordRecent}
 	a.opening[request] = struct{}{}
 	a.readOpenRequest(request)
 }
 
-func (a *App) closeTabsExcept(paths []string) {
-	keep := make(map[string]struct{}, len(paths))
-	for _, path := range paths {
-		canon, err := fileio.CanonicalPath(path)
-		if err != nil {
-			canon = filepath.Clean(path)
-		}
-		keep[canon] = struct{}{}
-	}
-	for request := range a.opening {
-		if _, ok := keep[request.path]; !ok {
-			delete(a.opening, request)
-		}
-	}
-	tabs := a.Tabs.Peek()
-	next := make([]*Tab, 0, len(tabs))
-	activeKept := false
-	for _, tab := range tabs {
-		if _, ok := keep[tab.ID]; ok {
-			next = append(next, tab)
-			if tab.ID == a.ActiveTabID.Peek() {
-				activeKept = true
-			}
-			continue
-		}
-		if tab.outlineTimer != nil {
-			tab.outlineTimer.Stop()
-			tab.outlineTimer = nil
-		}
-		a.cancelAutoSave(tab)
-		a.unwatchTabDir(tab.Path)
-	}
-	if len(next) == len(tabs) {
-		return
-	}
-	a.Tabs.Set(next)
-	if activeKept {
-		return
-	}
-	if len(next) == 0 {
-		a.ActiveTabID.Set("")
-		a.SidebarOpen.Set(true)
-		a.setImmersiveMode(false)
-		return
-	}
-	a.SelectTab(next[0].ID)
-}
-
 type pendingOpen struct {
-	path      string // 主线程持有的当前读取目标
-	focusTree bool
+	path         string // 主线程持有的当前读取目标
+	focusTree    bool
+	recordRecent bool
 }
 
 func (a *App) readOpenRequest(request *pendingOpen) {
@@ -448,6 +452,7 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 				a.NotifyStatus(l10n.F("无法打开文件：%s (%s)", filepath.Base(path), err.Error()))
 				return
 			}
+			a.ensureFileMounted(res.CanonicalPath, request.recordRecent)
 			a.mountLoadedTab(res)
 			if request.focusTree {
 				a.focusFileTree(res.CanonicalPath)
@@ -484,7 +489,6 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 	a.Tabs.Set(tabs)
 	a.ActiveTabID.Set(tab.ID)
 	a.watchTabDir(tab.Path)
-	a.syncFileParentWorkspace(tab.Path)
 	a.parseOutlineNow(tab)
 }
 
@@ -496,7 +500,9 @@ func (a *App) SelectTab(id string) {
 	}
 	a.ActiveTabID.Set(tab.ID)
 	a.FileTreeSelected.Set(tab.ID)
-	a.syncFileParentWorkspace(tab.Path)
+	if err := a.workspace.EnsurePathVisible(tab.Path); err == nil {
+		a.RebuildFileRows()
+	}
 }
 
 // SelectAdjacentTab selects the tab at offset from the active tab in the tab strip.

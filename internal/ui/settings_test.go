@@ -168,17 +168,16 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	}
 	settingsScreenshot(t, tt, "01b-settings-general-english")
 
-	// 验证欢迎页在 English 下翻译“一款轻量级 Markdown 编辑器”
-	welcomeApp := app.New(app.Config{})
-	t.Cleanup(welcomeApp.Shutdown)
-	welcomeApp.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.Language = settings.LanguageEn })
-	welcomeTT := ui.NewTester(NewView(welcomeApp), 900, 620)
-	t.Cleanup(welcomeTT.Close)
-	welcomeTT.Frame()
-	if !welcomeTT.HasText("A lightweight Markdown editor") {
-		t.Fatalf("welcome screen not translated to English: %q", welcomeTT.Texts())
+	// 验证空工作区在 English 下翻译侧栏与底栏标签，且通用页展示 Persist New Items
+	emptyApp := app.New(app.Config{})
+	t.Cleanup(emptyApp.Shutdown)
+	emptyApp.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.Language = settings.LanguageEn })
+	emptyTT := ui.NewTester(NewView(emptyApp), 900, 620)
+	t.Cleanup(emptyTT.Close)
+	emptyTT.Frame()
+	if !emptyTT.HasText("Files") || !emptyTT.HasText("No files") || !emptyTT.HasText("Recent") || !tt.HasText("Persist New Items") {
+		t.Fatalf("UI not translated to English: empty=%q settings=%q", emptyTT.Texts(), tt.Texts())
 	}
-	settingsScreenshot(t, welcomeTT, "01c-welcome-english")
 
 	// 切回简体中文继续后续中文交互验证
 	if err := tt.Click("Language"); err != nil {
@@ -607,8 +606,12 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 	}
 
 	darkBg := mdxDarkUITheme.Resolve(appPalette.EditorBg)
-	if px := welcomeTT.Image().RGBAAt(10, 10); px.R != darkBg.R || px.G != darkBg.G || px.B != darkBg.B {
-		t.Fatalf("welcome dark bg = %v, want %v", px, darkBg)
+	darkSidebarBg := mdxDarkUITheme.Resolve(appPalette.SidebarBg)
+	if px := welcomeTT.Image().RGBAAt(10, 10); px.R != darkSidebarBg.R || px.G != darkSidebarBg.G || px.B != darkSidebarBg.B {
+		t.Fatalf("sidebar dark bg = %v, want %v", px, darkSidebarBg)
+	}
+	if px := welcomeTT.Image().RGBAAt(600, 10); px.R != darkBg.R || px.G != darkBg.G || px.B != darkBg.B {
+		t.Fatalf("editor canvas dark bg = %v, want %v", px, darkBg)
 	}
 	if px := settingsTT.Image().RGBAAt(600, 20); px.R != darkBg.R || px.G != darkBg.G || px.B != darkBg.B {
 		t.Fatalf("settings dark bg = %v, want %v", px, darkBg)

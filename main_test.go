@@ -26,12 +26,12 @@ func TestOpenArgPathsHandlesFolderAndFile(t *testing.T) {
 	openArgPaths(controller, []string{"--ignored-flag", dir, doc})
 
 	deadline := time.After(2 * time.Second)
-	for controller.WorkspaceRoot.Peek() == "" || controller.ActiveTab() == nil {
+	for !controller.HasRoots.Peek() || controller.ActiveTab() == nil {
 		select {
 		case fn := <-posted:
 			fn()
 		case <-deadline:
-			t.Fatalf("expected folder and file opened, root=%q active=%v", controller.WorkspaceRoot.Peek(), controller.ActiveTab())
+			t.Fatalf("expected folder and file opened, hasRoots=%v active=%v", controller.HasRoots.Peek(), controller.ActiveTab())
 		}
 	}
 }

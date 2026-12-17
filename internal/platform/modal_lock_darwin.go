@@ -10,6 +10,8 @@ var (
 	selEventWindow              = objc.RegisterName("window")
 	selParentWindow             = objc.RegisterName("parentWindow")
 	selAddChildWindow           = objc.RegisterName("addChildWindow:ordered:")
+	selRetain                   = objc.RegisterName("retain")
+	selRelease                  = objc.RegisterName("release")
 	modalLockMonitor            objc.ID
 )
 

@@ -46,10 +46,9 @@ func (a *App) unwatchTabDir(filePath string) {
 }
 
 func (a *App) handleDirWatchEvent(dir string) {
-	if a.workspace.FilesOnly() && dir == a.workspace.RootPath() {
-		if err := a.workspace.RefreshExpanded(); err == nil {
-			a.RebuildFileRows()
-		}
+	if a.workspace.ContainsDir(dir) {
+		a.workspace.RefreshExpanded()
+		a.RebuildFileRows()
 	}
 	type checkItem struct {
 		tab        *Tab

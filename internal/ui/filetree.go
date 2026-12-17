@@ -83,6 +83,10 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			return
 		}
 		if target, ok := selectedFileTreeTarget(a, a.FileTreeSelected.Peek()); ok {
+			if target.Missing {
+				a.RemoveNoteRoot(target.Path)
+				return
+			}
 			dialogs.deleting.Set(target)
 		}
 	}
@@ -93,7 +97,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 		}
 		for _, row := range a.FileRows.Peek() {
 			if row.Path == path {
-				a.FileTreeFocus.Set(path)
+				a.FileTreeFocus.Set(row.Key())
 				return
 			}
 		}
@@ -106,22 +110,26 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 		if !a.SidebarOpen.Peek() || a.ImmersiveMode.Peek() || a.SidebarMode.Peek() != app.SidebarFiles || a.RenamingPath.Peek() != "" {
 			return
 		}
-		path := a.FileTreeSelected.Peek()
-		if path == "" {
-			path = a.ActiveTabID.Peek()
-		}
-		if opener := menuOpeners[path]; opener != nil {
-			opener.Set(true)
-			return
-		}
 		rows := a.FileRows.Peek()
 		if len(rows) == 0 {
 			return
 		}
-		path = rows[0].Path
-		a.FileTreeSelected.Set(path)
-		a.FileTreeFocus.Set(path)
-		if opener := menuOpeners[path]; opener != nil {
+		path := a.FileTreeSelected.Peek()
+		if path == "" {
+			path = a.ActiveTabID.Peek()
+		}
+		for _, row := range rows {
+			if row.Path == path {
+				if opener := menuOpeners[row.Key()]; opener != nil {
+					opener.Set(true)
+					return
+				}
+			}
+		}
+		first := rows[0]
+		a.FileTreeSelected.Set(first.Path)
+		a.FileTreeFocus.Set(first.Key())
+		if opener := menuOpeners[first.Key()]; opener != nil {
 			opener.Set(true)
 		}
 	}
@@ -136,7 +144,6 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
 			s.Background(s.Transparent),
 		).Children(func() {
-			// 搜索命中扫描上限时提示
 			ui.Show(func() bool { return a.ScanTruncated.Get() && searching() }, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(4, 14)).Children(func() {
 					ui.Text(l10n.T("文件过多，仅索引前 20,000 项")).Style(
@@ -163,14 +170,55 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 					s.MinHeight(0),
 					s.Padding(6, 10, 16, 12),
 				).PopoverMenu(blankMenu).Children(func() {
-					ui.ForStore(a.FileRows, func(r workspace.FileTreeRow) string { return r.Path }, func(row *ui.Store[workspace.FileTreeRow]) {
-						fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
+					ui.Show(searching, func() {
+						ui.ForStore(a.FileRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
+							fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
+						})
+					}, func() {
+						ui.ForStore(a.NoteRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
+							fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
+						})
+						ui.Show(func() bool { return len(a.NoteRows.Get()) > 0 && len(a.TempRows.Get()) > 0 }, func() {
+							tempSectionDivider(a)
+						})
+						ui.ForStore(a.TempRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
+							fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
+						})
 					})
 				})
 			})
 		})
 		fileFooterView(a, footerHovered, restoreFileTreeFocus)
 		mountFileTreeDialogs(a, dialogs)
+	})
+}
+
+// tempSectionDivider 在笔记区与临时区并存时渲染极简分割线与线性沙漏标识。
+func tempSectionDivider(a *app.App) {
+	hovered := ui.NewSignal(false)
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Height(26),
+		s.Padding(6, 4, 2, 4),
+		s.Gap(6),
+		s.Align(s.Center),
+	).OnHover(hovered.Set).Children(func() {
+		ui.Box().Style(s.Width(8), s.Height(1), s.Background(appPalette.BorderSubtle), s.NoShrink(true))
+		ui.Box().Label(l10n.T("临时打开 · 重启后清空")).Tooltip(l10n.T("临时打开 · 重启后清空")).Style(
+			s.Width(16), s.Height(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		).Children(func() {
+			ui.Icon(iconHourglass).Style(s.Width(12), s.Height(12), s.TextColor(appPalette.TextMuted))
+		})
+		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(appPalette.BorderSubtle))
+		ui.Show(hovered, func() {
+			ui.Box().Role(ui.RoleButton).Label(l10n.T("清空临时打开")).Tooltip(l10n.T("清空临时打开")).Style(
+				s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
+				s.NoShrink(true), s.Cursor(s.CursorPointer), s.TextColor(appPalette.TextMuted),
+				s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary)),
+			).OnClick(a.ClearTempRoots).Children(func() {
+				ui.Icon(iconClose).Style(s.Width(11), s.Height(11))
+			})
+		})
 	})
 }
 
@@ -182,35 +230,84 @@ func selectedFileTreeTarget(a *app.App, selectedPath string) (fileActionTarget, 
 		}
 		for _, row := range rows {
 			if row.Path == candidate {
-				return fileActionTarget{Path: row.Path, Name: row.Name, IsDir: row.IsDir}, true
+				return fileActionTarget{
+					Path:    row.Path,
+					Name:    row.Name,
+					IsDir:   row.IsDir,
+					IsRoot:  row.IsRoot,
+					Missing: row.Missing,
+					Section: row.Section,
+				}, true
 			}
 		}
 	}
 	return fileActionTarget{}, false
 }
 
+func tempRowActions(a *app.App, rowData workspace.FileTreeRow, hovered *ui.Signal[bool], isRenaming *ui.Selector[string]) {
+	if rowData.Section != workspace.SectionTemp || rowData.SearchHit {
+		return
+	}
+	rowPath := rowData.Path
+	canImport := func() bool {
+		_ = a.NoteRows.Get()
+		return !a.IsNotePath(rowPath)
+	}
+	ui.Show(func() bool {
+		return hovered.Get() && !isRenaming.Is(rowPath) && (rowData.IsRoot || canImport())
+	}, func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
+			ui.Show(canImport, func() {
+				ui.Box().Role(ui.RoleButton).Label(l10n.F("导入到笔记 %s", rowData.Name)).Tooltip(l10n.T("导入到笔记")).Style(
+					s.Width(20), s.Height(20), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
+					s.Cursor(s.CursorPointer), s.TextColor(appPalette.TextMuted),
+					s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
+				).OnClick(func() {
+					a.ImportPath(rowPath)
+				}).Children(func() {
+					ui.Icon(iconPlus).Style(s.Width(12), s.Height(12))
+				})
+			})
+
+			if rowData.IsRoot {
+				ui.Box().Role(ui.RoleButton).Label(l10n.F("从临时打开移除 %s", rowData.Name)).Tooltip(l10n.T("从列表移除")).Style(
+					s.Width(20), s.Height(20), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
+					s.Cursor(s.CursorPointer), s.TextColor(appPalette.TextMuted),
+					s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
+				).OnClick(func() {
+					a.RemoveTempRoot(rowPath)
+				}).Children(func() {
+					ui.Icon(iconClose).Style(s.Width(11), s.Height(11))
+				})
+			}
+		})
+	})
+}
+
 func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow], isSelected func(string) bool, isRenaming *ui.Selector[string], dialogs *fileTreeDialogs, menuOpeners map[string]*ui.Signal[bool], clicks *fileRowClickTracker) {
 	rowData := row.Peek()
 	rowPath := rowData.Path
+	rowKey := rowData.Key()
 	expanded := row.Select(func(r *workspace.FileTreeRow) bool { return r.Expanded })
 	hasChildren := row.Select(func(r *workspace.FileTreeRow) bool { return r.HasChildren })
+	missing := row.Select(func(r *workspace.FileTreeRow) bool { return r.Missing })
 	rowMenu := fileRowContextMenu(c, a, rowData, dialogs)
-	menuOpen := menuOpeners[rowPath]
+	menuOpen := menuOpeners[rowKey]
 	if menuOpen == nil {
 		menuOpen = ui.NewSignal(false)
-		menuOpeners[rowPath] = menuOpen
+		menuOpeners[rowKey] = menuOpen
 	}
 	onRowPointer := func(pill *ui.Element) func(ui.PointerEvent) {
 		return func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress {
 				a.FileTreeSelected.Set(rowPath)
-				a.FileTreeFocus.Set(rowPath)
+				a.FileTreeFocus.Set(rowKey)
 				if ev.Button == 1 {
 					menuOpen.Set(true)
 					return
 				}
 			}
-			if a.RenamingPath.Peek() == rowPath {
+			if missing.Peek() || a.RenamingPath.Peek() == rowPath {
 				return
 			}
 			b := pill.LayoutBounds()
@@ -227,28 +324,34 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			return
 		}
 		a.FileTreeSelected.Set(rowPath)
-		a.FileTreeFocus.Set(rowPath)
+		a.FileTreeFocus.Set(rowKey)
 		menuOpen.Set(true)
 	}
 	toggleFolder := func() {
 		a.FileTreeSelected.Set(rowPath)
-		a.FileTreeFocus.Set(rowPath)
+		a.FileTreeFocus.Set(rowKey)
+		if missing.Peek() {
+			a.NotifyStatus(l10n.F("原路径已失效：%s", rowPath))
+			return
+		}
 		if a.RenamingPath.Peek() == rowPath {
 			return
 		}
-		a.ToggleDir(rowPath)
+		a.ToggleDir(rowData.Section, rowPath)
 		c.Post(func() {
 			if a.FileTreeSelected.Peek() == rowPath {
-				a.FileTreeFocus.Set(rowPath)
+				a.FileTreeFocus.Set(rowKey)
 			}
 		})
 	}
+
 	if rowData.IsDir {
+		rowHovered := ui.NewSignal(false)
 		base := s.Of(
 			s.Grow(1),
 			s.MinWidth(0),
 			s.Height(32),
-			s.Padding(0, 10, 0, 0),
+			s.Padding(0, 8, 0, 0),
 			s.Align(s.Center),
 			s.Radius(appPalette.PillRadius),
 			s.Cursor(s.CursorPointer),
@@ -269,17 +372,25 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			fileRowMenuAnchor(rowMenu, menuOpen, fileFolderRowHeight)
 			treeRowIndent(rowData.Depth, fileGuideSpec.indent)
 			var pill ui.Element
-			ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).Focusable().FocusRing(false).Style(
+			pillEl := ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).Focusable().FocusRing(false).Style(
 				s.Dynamic(func() s.Attr {
-					return selectablePillStyle(isSelected(rowPath), base)
+					st := selectablePillStyle(isSelected(rowPath), base)
+					if missing.Get() {
+						st = s.Of(st, s.Opacity(0.48))
+					}
+					return st
 				}),
-			).FocusBind(a.FileTreeFocus, rowPath).OnFocus(func(focused bool) {
+			).FocusBind(a.FileTreeFocus, rowKey).OnHover(rowHovered.Set).OnFocus(func(focused bool) {
 				if focused {
 					a.FileTreeSelected.Set(rowPath)
 				}
-			}).OnKey(fileTreeSelectionKey(a, rowPath)).OnPointer(onRowPointer(&pill)).OnClick(func() {
+			}).OnKey(fileTreeSelectionKey(a, rowKey)).OnPointer(onRowPointer(&pill)).OnClick(func() {
 				toggleFolder()
-			}).Children(func() {
+			})
+			if rowData.Missing {
+				pillEl.Tooltip(l10n.T("原路径已失效"))
+			}
+			pillEl.Children(func() {
 				ui.Box().Label(func() string {
 					if expanded.Get() {
 						return l10n.F("收起 %s", rowData.Name)
@@ -306,7 +417,11 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 					})
 				})
 				ui.Box().Style(s.Width(4), s.Height(1), s.NoShrink(true))
-				ui.Icon(iconFolder).Style(s.Width(19), s.Height(19), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
+				if rowData.Section == workspace.SectionTemp {
+					ui.Icon(iconFolderOutline).Style(s.Width(19), s.Height(19), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
+				} else {
+					ui.Icon(iconFolder).Style(s.Width(19), s.Height(19), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
+				}
 				ui.Box().Style(s.Width(7), s.Height(1), s.NoShrink(true))
 				ui.Show(func() bool { return isRenaming.Is(rowPath) }, func() {
 					fileInlineRenameInput(a, rowData)
@@ -321,11 +436,13 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 						s.MinWidth(0),
 					)
 				})
+				tempRowActions(a, rowData, rowHovered, isRenaming)
 			})
 		})
 		return
 	}
 
+	rowHovered := ui.NewSignal(false)
 	el := ui.Row().Style(
 		s.Width(s.Fill),
 		s.Height(fileDocumentRowHeight),
@@ -345,28 +462,44 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			s.Grow(1),
 			s.MinWidth(0),
 			s.Height(34),
-			s.Padding(0, 14, 0, 11),
+			s.Padding(0, 8, 0, 11),
 			s.Gap(9),
 			s.Align(s.Center),
 			s.Radius(appPalette.PillRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		var pill ui.Element
-		ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).Focusable().FocusRing(false).Style(s.Dynamic(func() s.Attr {
-			return selectablePillStyle(isSelected(rowPath), base)
-		})).FocusBind(a.FileTreeFocus, rowPath).OnFocus(func(focused bool) {
+		pillEl := ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).Focusable().FocusRing(false).Style(s.Dynamic(func() s.Attr {
+			st := selectablePillStyle(isSelected(rowPath), base)
+			if missing.Get() {
+				st = s.Of(st, s.Opacity(0.48))
+			}
+			return st
+		})).FocusBind(a.FileTreeFocus, rowKey).OnHover(rowHovered.Set).OnFocus(func(focused bool) {
 			if focused {
 				a.FileTreeSelected.Set(rowPath)
 			}
-		}).OnKey(fileTreeSelectionKey(a, rowPath)).OnPointer(onRowPointer(&pill)).OnClick(func() {
+		}).OnKey(fileTreeSelectionKey(a, rowKey)).OnPointer(onRowPointer(&pill)).OnClick(func() {
 			a.FileTreeSelected.Set(rowPath)
-			a.FileTreeFocus.Set(rowPath)
+			a.FileTreeFocus.Set(rowKey)
+			if missing.Peek() {
+				a.NotifyStatus(l10n.F("原路径已失效：%s", rowPath))
+				return
+			}
 			if a.RenamingPath.Peek() == rowPath {
 				return
 			}
 			a.OpenFile(rowPath)
-		}).Children(func() {
-			ui.Icon(iconDoc).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+		})
+		if rowData.Missing {
+			pillEl.Tooltip(l10n.T("原路径已失效"))
+		}
+		pillEl.Children(func() {
+			docIconStyle := s.Of(s.Width(16), s.Height(16), s.NoShrink(true))
+			if rowData.Section == workspace.SectionTemp {
+				docIconStyle = s.Of(docIconStyle, s.TextColor(appPalette.TextMuted))
+			}
+			ui.Icon(iconDoc).Style(docIconStyle)
 			name := func() {
 				ui.Show(func() bool { return isRenaming.Is(rowPath) }, func() {
 					fileInlineRenameInput(a, rowData)
@@ -378,17 +511,18 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			}
 			if rowData.SearchDir == "" {
 				name()
-				return
+			} else {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					name()
+					ui.Text(rowData.SearchDir).Style(
+						s.FontSize(11),
+						s.TextColor(appPalette.TextMuted),
+						s.SingleLine(true),
+						s.Ellipsis("..."),
+					)
+				})
 			}
-			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-				name()
-				ui.Text(rowData.SearchDir).Style(
-					s.FontSize(11),
-					s.TextColor(appPalette.TextMuted),
-					s.SingleLine(true),
-					s.Ellipsis("..."),
-				)
-			})
+			tempRowActions(a, rowData, rowHovered, isRenaming)
 		})
 	})
 }
@@ -413,7 +547,7 @@ func fileRowMenuAnchor(build func(*ui.Menu), open *ui.Signal[bool], rowHeight fl
 }
 
 // fileTreeSelectionKey 在可见行之间移动选择。
-func fileTreeSelectionKey(a *app.App, current string) func(ui.KeyEvent) bool {
+func fileTreeSelectionKey(a *app.App, currentKey string) func(ui.KeyEvent) bool {
 	return func(event ui.KeyEvent) bool {
 		if event.Mods != 0 || a.RenamingPath.Peek() != "" {
 			return false
@@ -421,7 +555,7 @@ func fileTreeSelectionKey(a *app.App, current string) func(ui.KeyEvent) bool {
 		rows := a.FileRows.Peek()
 		index := -1
 		for i, row := range rows {
-			if row.Path == current {
+			if row.Key() == currentKey {
 				index = i
 				break
 			}
@@ -433,27 +567,27 @@ func fileTreeSelectionKey(a *app.App, current string) func(ui.KeyEvent) bool {
 		case ui.KeyUp:
 			if index > 0 {
 				a.FileTreeSelected.Set(rows[index-1].Path)
-				a.FileTreeFocus.Set(rows[index-1].Path)
+				a.FileTreeFocus.Set(rows[index-1].Key())
 			}
 			return true
 		case ui.KeyDown:
 			if index+1 < len(rows) {
 				a.FileTreeSelected.Set(rows[index+1].Path)
-				a.FileTreeFocus.Set(rows[index+1].Path)
+				a.FileTreeFocus.Set(rows[index+1].Key())
 			}
 			return true
 		case ui.KeyRight:
 			row := rows[index]
-			if row.IsDir && row.HasChildren && !row.Expanded {
-				a.ToggleDir(row.Path)
-				a.FileTreeFocus.Set(row.Path)
+			if row.IsDir && row.HasChildren && !row.Expanded && !row.Missing {
+				a.ToggleDir(row.Section, row.Path)
+				a.FileTreeFocus.Set(row.Key())
 			}
 			return true
 		case ui.KeyLeft:
 			row := rows[index]
-			if row.IsDir && row.Expanded {
-				a.ToggleDir(row.Path)
-				a.FileTreeFocus.Set(row.Path)
+			if row.IsDir && row.Expanded && !row.Missing {
+				a.ToggleDir(row.Section, row.Path)
+				a.FileTreeFocus.Set(row.Key())
 			}
 			return true
 		}

@@ -25,10 +25,14 @@ func (d *Dialogs) SetWindow(w *mygo.Window) {
 	d.win.Store(w)
 }
 
-func (d *Dialogs) OpenFiles(_ context.Context) ([]string, error) {
+func (d *Dialogs) OpenFiles(ctx context.Context) ([]string, error) {
+	return d.PickFiles(ctx, l10n.T("打开 Markdown 文件"))
+}
+
+func (d *Dialogs) PickFiles(_ context.Context, title string) ([]string, error) {
 	return mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:   d.win.Load(),
-		Title:    l10n.T("打开 Markdown 文件"),
+		Title:    title,
 		Multiple: true,
 		Filters: []mygo.FileFilter{
 			{Name: "Markdown", Extensions: []string{"md", "markdown"}},
@@ -36,11 +40,16 @@ func (d *Dialogs) OpenFiles(_ context.Context) ([]string, error) {
 	})
 }
 
-func (d *Dialogs) OpenFolder(_ context.Context) (string, error) {
+func (d *Dialogs) OpenFolder(ctx context.Context) (string, error) {
+	return d.PickFolder(ctx, l10n.T("打开文件夹"))
+}
+
+func (d *Dialogs) PickFolder(_ context.Context, title string) (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:    d.win.Load(),
-		Title:     l10n.T("打开文件夹"),
-		Directory: true,
+		Parent:            d.win.Load(),
+		Title:             title,
+		Directory:         true,
+		CreateDirectories: true,
 	})
 	if err != nil || len(paths) == 0 {
 		return "", err

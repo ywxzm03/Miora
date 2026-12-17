@@ -17,9 +17,12 @@ import (
 var openInFileManager = platform.OpenInFileManager
 
 type fileActionTarget struct {
-	Path  string
-	Name  string
-	IsDir bool
+	Path    string
+	Name    string
+	IsDir   bool
+	IsRoot  bool
+	Missing bool
+	Section workspace.Section
 }
 
 type fileTreeDialogs struct {
@@ -38,41 +41,92 @@ func mountFileTreeDialogs(a *app.App, d *fileTreeDialogs) {
 	})
 }
 
+func fileImportAndCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
+	m.Item(l10n.T("导入文件夹…")).OnClick(a.ImportFolderDialog)
+	m.Item(l10n.T("导入文件…")).OnClick(a.ImportFilesDialog)
+	m.Separator()
+	m.Item(l10n.T(createFolder)).OnClick(func() {
+		a.CreateUntitledItemIn(baseDir, true)
+	})
+	m.Item(l10n.T(createFile)).OnClick(func() {
+		a.CreateUntitledItemIn(baseDir, false)
+	})
+}
+
 func fileBlankContextMenu(a *app.App) func(*ui.Menu) {
 	return func(m *ui.Menu) {
 		stylePopoverMenu(m)
-		root := a.WorkspaceRoot.Peek()
-		fileCreateMenuItems(m, a, root)
+		fileImportAndCreateMenuItems(m, a, fileBlankCreateBaseDir(a))
 	}
+}
+
+func fileBlankCreateBaseDir(a *app.App) string {
+	if target, ok := selectedFileTreeTarget(a, a.FileTreeSelected.Peek()); ok && !target.Missing {
+		if root, rootIsDir, _, hasRoot := a.RootForPath(target.Path); hasRoot && rootIsDir {
+			return root
+		}
+		return ""
+	}
+	if tab := a.ActiveTab(); tab != nil {
+		if root, rootIsDir, _, hasRoot := a.RootForPath(tab.Path); hasRoot && rootIsDir {
+			return root
+		}
+	}
+	return ""
 }
 
 func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d *fileTreeDialogs) func(*ui.Menu) {
 	return func(m *ui.Menu) {
 		stylePopoverMenu(m)
-		root := a.WorkspaceRoot.Peek()
-		target := fileActionTarget{Path: row.Path, Name: row.Name, IsDir: row.IsDir}
-		relative := relativeWorkspacePath(root, row.Path)
+		if row.Missing {
+			m.Item(l10n.T("从笔记移除")).OnClick(func() { a.RemoveNoteRoot(row.Path) })
+			return
+		}
 
-		fileCreateMenuItems(m, a, fileCreateBaseDir(row))
+		target := fileActionTarget{
+			Path:    row.Path,
+			Name:    row.Name,
+			IsDir:   row.IsDir,
+			IsRoot:  row.IsRoot,
+			Section: row.Section,
+		}
+
+		hasMountActions := false
+		if row.Section == workspace.SectionTemp && !a.IsNotePath(row.Path) {
+			m.Item(l10n.T("导入到笔记")).OnClick(func() { a.ImportPath(row.Path) })
+			hasMountActions = true
+		}
+		if row.IsRoot {
+			if row.Section == workspace.SectionNotes {
+				m.Item(l10n.T("从笔记移除")).OnClick(func() { a.RemoveNoteRoot(row.Path) })
+			} else {
+				m.Item(l10n.T("从列表移除")).OnClick(func() { a.RemoveTempRoot(row.Path) })
+			}
+			hasMountActions = true
+		}
+		if hasMountActions {
+			m.Separator()
+		}
+
+		if baseDir := fileCreateBaseDir(row); baseDir != "" {
+			fileCreateMenuItems(m, a, baseDir)
+		}
 		m.Item(l10n.T("重命名")).OnClick(func() { a.StartRename(row.Path) })
 		m.Separator()
+
+		relative := ""
+		if root, rootIsDir, _, ok := a.RootForPath(row.Path); ok && rootIsDir {
+			relative = relativeWorkspacePath(root, row.Path)
+		}
 		m.Item(l10n.T("复制路径")).Shortcut(ui.Cmd|ui.Shift, ui.KeyC).OnClick(func() { c.WriteClipboard(row.Path) })
 		m.Item(l10n.T("复制相对路径")).Disabled(relative == "").OnClick(func() { c.WriteClipboard(relative) })
 		m.Separator()
 
-		if row.IsDir {
-			m.Item(platform.FileManagerActionLabel()).Disabled(root == "").OnClick(func() {
-				if err := openInFileManager(root, true); err != nil {
-					a.NotifyStatus(l10n.F("打开位置失败：%s", err.Error()))
-				}
-			})
-		} else {
-			m.Item(platform.FileManagerActionLabel()).OnClick(func() {
-				if err := openInFileManager(row.Path, false); err != nil {
-					a.NotifyStatus(l10n.F("打开位置失败：%s", err.Error()))
-				}
-			})
-		}
+		m.Item(platform.FileManagerActionLabel()).OnClick(func() {
+			if err := openInFileManager(row.Path, row.IsDir); err != nil {
+				a.NotifyStatus(l10n.F("打开位置失败：%s", err.Error()))
+			}
+		})
 
 		m.Separator()
 		m.Item(l10n.T("删除")).Danger().OnClick(func() { d.deleting.Set(target) })
@@ -80,11 +134,10 @@ func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d 
 }
 
 func fileCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
-	disabled := a.WorkspaceRoot.Peek() == "" || baseDir == ""
-	m.Item(l10n.T(createFile)).Disabled(disabled).OnClick(func() {
+	m.Item(l10n.T(createFile)).OnClick(func() {
 		a.CreateUntitledItemIn(baseDir, false)
 	})
-	m.Item(l10n.T(createFolder)).Disabled(disabled).OnClick(func() {
+	m.Item(l10n.T(createFolder)).OnClick(func() {
 		a.CreateUntitledItemIn(baseDir, true)
 	})
 }
@@ -92,6 +145,9 @@ func fileCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
 func fileCreateBaseDir(row workspace.FileTreeRow) string {
 	if row.IsDir {
 		return row.Path
+	}
+	if row.IsRoot {
+		return ""
 	}
 	return filepath.Dir(row.Path)
 }
@@ -170,7 +226,7 @@ func relativeWorkspacePath(root, target string) string {
 	}
 	rel, err := filepath.Rel(root, target)
 	if err != nil {
-		return target
+		return ""
 	}
 	return rel
 }

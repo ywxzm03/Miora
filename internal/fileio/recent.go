@@ -27,10 +27,11 @@ func NewRecentFileStore(path string) *RecentFileStore {
 }
 
 type recentPayload struct {
-	Dirs []string `json:"dirs"`
+	Paths []string `json:"paths,omitempty"`
+	Dirs  []string `json:"dirs,omitempty"`
 }
 
-// Load reads persisted folder paths. A missing file returns an empty slice and nil error.
+// Load reads persisted recent paths. A missing file returns an empty slice and nil error.
 func (s *RecentFileStore) Load() ([]string, error) {
 	if s.path == "" {
 		return nil, nil
@@ -46,18 +47,21 @@ func (s *RecentFileStore) Load() ([]string, error) {
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return nil, err
 	}
+	if len(payload.Paths) > 0 {
+		return payload.Paths, nil
+	}
 	return payload.Dirs, nil
 }
 
-// Save atomically persists dirs to the JSON store file, creating parent directories if needed.
-func (s *RecentFileStore) Save(dirs []string) error {
+// Save atomically persists paths to the JSON store file, creating parent directories if needed.
+func (s *RecentFileStore) Save(paths []string) error {
 	if s.path == "" {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	data, _ := json.MarshalIndent(recentPayload{Dirs: dirs}, "", "  ")
+	data, _ := json.MarshalIndent(recentPayload{Paths: paths}, "", "  ")
 	_, err := SaveAtomic(s.path, bytes.NewReader(data))
 	return err
 }

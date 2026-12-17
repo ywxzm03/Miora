@@ -35,78 +35,38 @@ func TestLongPathLabels(t *testing.T) {
 	}
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)
-	a.RecentDirs.Set([]string{root, short})
+	a.RecentItems.Set([]app.RecentItem{
+		{Path: root, IsDir: true},
+		{Path: short, IsDir: true},
+	})
 	tt := ui.NewTester(NewView(a), 1160, 760)
 	t.Cleanup(tt.Close)
 
-	t.Run("welcome", func(t *testing.T) {
-		row, ok := tt.Find(root)
-		text, textOK := tt.Find(folder)
-		if !ok || !textOK || text.X+text.W > row.X+row.W-38 {
-			t.Errorf("recent folder title overlaps the chevron area: title=%+v row=%+v", text, row)
-		}
-		tt.MoveTo(row.Center())
-		frame := tt.Image()
-		x := int(row.X + row.W + 1)
-		y := int(row.Y)
-		bg := frame.RGBAAt(x, y)
-		for dy := range int(row.H) {
-			if frame.RGBAAt(x, y+dy) != bg {
-				t.Error("recent folder text paints past the row's right edge")
-				break
-			}
-		}
-		saveScreenshot(t, tt, "long-path-01-welcome")
-	})
-	if err := tt.Click(root); err != nil {
-		t.Fatal(err)
-	}
-	waitApp(t, tt, func() bool { return a.WorkspaceRoot.Peek() != "" })
+	a.OpenFolderPath(root)
+	waitApp(t, tt, func() bool { return a.HasRoots.Peek() })
 	tt.MoveTo(ui.Point{X: 130, Y: 745})
-	t.Run("footer", func(t *testing.T) {
-		button, ok := tt.Find("切换文件夹")
-		if !ok {
-			t.Fatal("missing folder switcher")
-		}
-		frame := tt.Image()
-		left, right := int(button.X), int(button.X+button.W)
-		y := int(button.Center().Y)
-		bg := frame.RGBAAt(left+2, y)
-		first, last := right, left
-		for dy := -8; dy <= 8; dy++ {
-			for x := left + 2; x < right-2; x++ {
-				if frame.RGBAAt(x, y+dy) != bg {
-					first, last = min(first, x), max(last, x)
-				}
-			}
-		}
-		if first >= last || first-left < 10 || right-last < 10 || math.Abs(float64(first+last-left-right)) > 5 {
-			t.Errorf("footer text pixels are not centered inside the button: text=%d–%d button=%d–%d", first, last, left, right)
-		}
-		saveScreenshot(t, tt, "long-path-02-footer")
-	})
-	t.Run("folder-menu", func(t *testing.T) {
-		if err := tt.Click("切换文件夹"); err != nil {
+
+	t.Run("recent-menu", func(t *testing.T) {
+		if err := tt.Click("最近打开"); err != nil {
 			t.Fatal(err)
 		}
-		menu, ok := tt.AccessByRole(ui.RoleMenu, "切换文件夹")
+		menu, ok := tt.AccessByRole(ui.RoleMenu, "最近打开")
 		if !ok || math.Abs(float64(menu.Bounds.W-204)) > 0.5 {
-			t.Errorf("folder menu width = %g, want 204 DIPs", menu.Bounds.W)
+			t.Errorf("recent menu width = %g, want 204 DIPs", menu.Bounds.W)
 		}
-		saveScreenshot(t, tt, "long-path-03-folder-menu")
 		tt.Key(0, ui.KeyEscape)
-		a.RecentDirs.Set([]string{string(filepath.Separator) + "笔记"})
+		a.RecentItems.Set([]app.RecentItem{{Path: string(filepath.Separator) + "笔记", IsDir: true}})
 		tt.MoveTo(ui.Point{X: 130, Y: 745})
-		if err := tt.Click("切换文件夹"); err != nil {
+		if err := tt.Click("最近打开"); err != nil {
 			t.Fatal(err)
 		}
-		shortMenu, ok := tt.AccessByRole(ui.RoleMenu, "切换文件夹")
+		shortMenu, ok := tt.AccessByRole(ui.RoleMenu, "最近打开")
 		if !ok || math.Abs(float64(shortMenu.Bounds.W-menu.Bounds.W)) > 0.5 {
-			t.Errorf("folder menu width changed with its content: short=%+v long=%+v", shortMenu.Bounds, menu.Bounds)
+			t.Errorf("recent menu width changed with its content: short=%+v long=%+v", shortMenu.Bounds, menu.Bounds)
 		}
-		saveScreenshot(t, tt, "long-path-06-folder-menu-short")
 		tt.Key(0, ui.KeyEscape)
 	})
+
 	t.Run("tab", func(t *testing.T) {
 		a.OpenFile(file)
 		waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
@@ -129,7 +89,6 @@ func TestLongPathLabels(t *testing.T) {
 		tt.Resize(1160, 760)
 		tt.MoveTo(ui.Point{X: 1130, Y: 16})
 		wideText, wide := display()
-		saveScreenshot(t, tt, "long-path-04-tab-wide")
 		tt.Resize(700, 600)
 		tt.MoveTo(ui.Point{X: 670, Y: 16})
 		narrowText, narrow := display()
@@ -141,7 +100,6 @@ func TestLongPathLabels(t *testing.T) {
 		if !closeOK || !controlsOK || close.X+close.W > controls.X {
 			t.Errorf("close button overlaps header controls: close=%+v controls=%+v", close, controls)
 		}
-		saveScreenshot(t, tt, "long-path-05-tab-narrow")
 	})
 	assertNoReactiveIssues(t, tt)
 }

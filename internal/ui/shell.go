@@ -117,7 +117,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 			}
 		}
 		ui.Shortcut(ui.Cmd, ui.KeyS, whenInteractive(func() { a.SaveActiveTab() }))
-		ui.Shortcut(ui.Cmd, ui.KeyO, whenInteractive(func() { a.OpenPrimaryDialog() }))
+		ui.Shortcut(ui.Cmd, ui.KeyO, whenInteractive(func() { a.OpenFilesDialog() }))
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyO, whenInteractive(func() { a.OpenFolderDialog() }))
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyC, whenInteractive(func() {
 			if vb.fileTree.FocusWithin() && !c.FocusTakesText() {
@@ -128,8 +128,6 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 			}
 			if tab := a.ActiveTab(); tab != nil && tab.Path != "" {
 				c.WriteClipboard(tab.Path)
-			} else if root := a.WorkspaceRoot.Peek(); root != "" {
-				c.WriteClipboard(root)
 			}
 		}))
 		ui.Shortcut(ui.Cmd, ui.KeyW, whenInteractive(func() {
@@ -182,11 +180,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		).Children(func() {
 			ui.DynamicOn(a.Lang.Get, func(_ l10n.Lang) {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					ui.Show(func() bool { return isWelcomeState(a) }, func() {
-						welcomeScreenView(a)
-					}, func() {
-						workspaceView(a, vb)
-					})
+					workspaceView(a, vb)
 				})
 			})
 

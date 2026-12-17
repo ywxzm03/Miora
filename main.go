@@ -53,6 +53,9 @@ func buildMenu(a *app.App, documentWindow func() *mygo.Window) (*mygo.Menu, map[
 			{Label: l10n.T("打开文件…"), Accelerator: "CmdOrCtrl+O", Click: documentAction(func() { a.OpenFilesDialog() })},
 			{Label: l10n.T("打开文件夹…"), Accelerator: "CmdOrCtrl+Shift+O", Click: documentAction(func() { a.OpenFolderDialog() })},
 			mygo.Separator(),
+			{Label: l10n.T("导入文件夹…"), Click: documentAction(func() { a.ImportFolderDialog() })},
+			{Label: l10n.T("导入文件…"), Click: documentAction(func() { a.ImportFilesDialog() })},
+			mygo.Separator(),
 			{Label: l10n.T("保存"), Accelerator: "CmdOrCtrl+S", Click: documentAction(func() { a.SaveActiveTab() })},
 			{Label: l10n.T("导出"), Submenu: []*mygo.MenuItem{
 				{Label: l10n.T("导出为 PDF…"), Click: documentAction(func() { a.ExportActiveTab(export.FormatPDF) })},
@@ -185,6 +188,7 @@ func main() {
 		Dialogs:  dialogs,
 		Watcher:  platform.Watcher{},
 		Recent:   fileio.NewRecentFileStore(fileio.DefaultRecentStorePath()),
+		Notes:    fileio.NewNotesFileStore(fileio.DefaultNotesStorePath()),
 		Settings: settings.NewFileStore(settings.DefaultStorePath()),
 		Exporter: export.New(platform.NewPDFPrinter()),
 		SetWindowButtonsHidden: func(hidden bool) {

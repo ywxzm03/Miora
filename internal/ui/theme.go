@@ -41,13 +41,7 @@ type palette struct {
 	BrandTileBg        s.Color
 	PrimaryButtonHover s.Color
 	PrimaryText        s.Color
-	PrimaryHint        s.Color
 	EmptyBrandMark     s.Color
-	RecentIcon         s.Color
-	RecentIconHover    s.Color
-	RecentTitle        s.Color
-	RecentTitleHover   s.Color
-	RecentPath         s.Color
 	CodeBlockHeaderBg  s.Color
 	ConflictBg         s.Color
 	ConflictBorder     s.Color
@@ -91,13 +85,7 @@ var appPalette = palette{
 	BrandTileBg:        ld("#2C2C31", "#ECEEF2"),
 	PrimaryButtonHover: ld("#45454B", "#FFFFFF"),
 	PrimaryText:        ld("#FFFFFF", "#1B1C1F"),
-	PrimaryHint:        s.LightDark(s.RGBA(255, 255, 255, 0.55), s.RGBA(27, 28, 31, 0.55)),
 	EmptyBrandMark:     s.LightDark(s.RGBA(44, 44, 49, 0.06), s.RGBA(236, 238, 242, 0.07)),
-	RecentIcon:         ld("#B3B3B3", "#686C78"),
-	RecentIconHover:    ld("#6B6B6B", "#C4C8D2"),
-	RecentTitle:        ld("#6B6B6B", "#B8BCC6"),
-	RecentTitleHover:   ld("#2E2E2E", "#F0F2F5"),
-	RecentPath:         ld("#9E9E9E", "#767B87"),
 	CodeBlockHeaderBg:  ld("#F2F2F5", "#1F2026"),
 	ConflictBg:         ld("#FEF9E7", "#2D2514"),
 	ConflictBorder:     ld("#F3DF99", "#5C481C"),

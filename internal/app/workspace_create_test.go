@@ -8,7 +8,7 @@ import (
 	"mdx/internal/fileio"
 )
 
-func TestCreateFolderFromSingleFileWorkspace(t *testing.T) {
+func TestCreateFolderFromStandaloneFileUsesDialog(t *testing.T) {
 	h := newHarness(t, nil)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "README.md")
@@ -18,13 +18,12 @@ func TestCreateFolderFromSingleFileWorkspace(t *testing.T) {
 	h.app.OpenFile(path)
 	h.waitUntil("open initial file", func() bool { return h.app.ActiveTab() != nil })
 	active := h.app.ActiveTab()
-	if !h.app.workspace.FilesOnly() {
-		t.Fatal("expected shallow workspace from opening one file")
-	}
 
+	targetParent := t.TempDir()
+	h.dialogs.openFolder = targetParent
 	h.app.CreateUntitledItemIn("", true)
-	h.waitUntil("create child directory", func() bool {
-		for _, row := range h.app.FileRows.Peek() {
+	h.waitUntil("create top-level directory via dialog", func() bool {
+		for _, row := range h.app.NoteRows.Peek() {
 			if row.Name == "Untitled" && row.IsDir {
 				return true
 			}

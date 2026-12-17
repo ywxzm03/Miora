@@ -3,98 +3,103 @@ package app
 import (
 	"log/slog"
 	"os"
-	"path/filepath"
 
 	"mdx/internal/fileio"
 )
 
-const maxRecentDirs = 5
+const maxRecentItems = 10
 
-// recordWorkspaceTopLevel records the original top-level directory and treats descendant folders as navigation.
-func (a *App) recordWorkspaceTopLevel(dir string) {
-	if dir == "" {
+func (a *App) recordRecentPath(canon string, isDir bool) {
+	if canon == "" {
 		return
 	}
-	if a.workspaceTopLevel != "" && isNestedWorkspacePath(a.workspaceTopLevel, dir) {
-		return
-	}
-	a.workspaceTopLevel = dir
-	a.recordRecentDir(dir)
-}
-
-func isNestedWorkspacePath(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
-	return err == nil && rel != "." && filepath.IsLocal(rel)
-}
-
-func (a *App) recordRecentDir(canon string) {
-	prev := a.RecentDirs.Peek()
-	next := make([]string, 0, min(len(prev)+1, maxRecentDirs))
-	next = append(next, canon)
-	for _, p := range prev {
-		if p == canon {
+	prev := a.RecentItems.Peek()
+	next := make([]RecentItem, 0, min(len(prev)+1, maxRecentItems))
+	next = append(next, RecentItem{Path: canon, IsDir: isDir})
+	for _, item := range prev {
+		if item.Path == canon {
 			continue
 		}
-		next = append(next, p)
-		if len(next) >= maxRecentDirs {
+		next = append(next, item)
+		if len(next) >= maxRecentItems {
 			break
 		}
 	}
-	a.RecentDirs.Set(next)
-	a.persistRecentDirs(next)
+	a.RecentItems.Set(next)
+	a.persistRecentItems(next)
 }
 
-// RemoveRecentDir removes a folder from the recent list.
-func (a *App) RemoveRecentDir(dir string) {
-	prev := a.RecentDirs.Peek()
-	next := make([]string, 0, len(prev))
+// RemoveRecentItem removes a folder or file from the recent list.
+func (a *App) RemoveRecentItem(path string) {
+	prev := a.RecentItems.Peek()
+	next := make([]RecentItem, 0, len(prev))
 	changed := false
-	for _, p := range prev {
-		if p == dir {
+	for _, item := range prev {
+		if item.Path == path {
 			changed = true
 			continue
 		}
-		next = append(next, p)
+		next = append(next, item)
 	}
 	if !changed {
 		return
 	}
-	a.RecentDirs.Set(next)
-	a.persistRecentDirs(next)
+	a.RecentItems.Set(next)
+	a.persistRecentItems(next)
 }
 
-func (a *App) persistRecentDirs(dirs []string) {
+func (a *App) remapRecentItem(oldPath, newPath string, isDir bool) {
+	prev := a.RecentItems.Peek()
+	next := make([]RecentItem, 0, len(prev))
+	changed := false
+	for _, item := range prev {
+		if updated, ok := remapPath(item.Path, oldPath, newPath, isDir); ok {
+			item.Path = updated
+			changed = true
+		}
+		next = append(next, item)
+	}
+	if !changed {
+		return
+	}
+	a.RecentItems.Set(next)
+	a.persistRecentItems(next)
+}
+
+func (a *App) persistRecentItems(items []RecentItem) {
 	if a.recent == nil {
 		return
 	}
-	toSave := append([]string(nil), dirs...)
+	paths := make([]string, len(items))
+	for i, item := range items {
+		paths[i] = item.Path
+	}
 	previous := a.recentSaveDone
 	done := make(chan struct{})
 	a.recentSaveDone = done
 	go func() {
 		defer close(done)
-		// Keep earlier snapshots from overwriting a newer list.
 		if previous != nil {
 			<-previous
 		}
-		if err := a.recent.Save(toSave); err != nil {
-			slog.Warn("save recent dirs failed", "err", err)
+		if err := a.recent.Save(paths); err != nil {
+			slog.Warn("save recent items failed", "err", err)
 		}
 	}()
 }
 
-func normalizeRecentDirs(dirs []string) []string {
-	seen := make(map[string]struct{}, len(dirs))
-	out := make([]string, 0, min(len(dirs), maxRecentDirs))
-	for _, d := range dirs {
-		if d == "" {
+func normalizeRecentItems(paths []string) []RecentItem {
+	seen := make(map[string]struct{}, len(paths))
+	out := make([]RecentItem, 0, min(len(paths), maxRecentItems))
+	for _, p := range paths {
+		if p == "" {
 			continue
 		}
-		info, err := os.Stat(d)
-		if err != nil || !info.IsDir() {
+		info, err := os.Stat(p)
+		if err != nil {
 			continue
 		}
-		canon, err := fileio.CanonicalPath(d)
+		canon, err := fileio.CanonicalPath(p)
 		if err != nil {
 			continue
 		}
@@ -102,8 +107,8 @@ func normalizeRecentDirs(dirs []string) []string {
 			continue
 		}
 		seen[canon] = struct{}{}
-		out = append(out, canon)
-		if len(out) >= maxRecentDirs {
+		out = append(out, RecentItem{Path: canon, IsDir: info.IsDir()})
+		if len(out) >= maxRecentItems {
 			break
 		}
 	}

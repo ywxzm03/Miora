@@ -189,27 +189,29 @@ const (
 
 // GeneralConfig stores theme, language, typography, reading layout, and editing preferences.
 type GeneralConfig struct {
-	Theme        string  `json:"theme,omitempty"`
-	Language     string  `json:"language,omitempty"`
-	FontSize     int     `json:"font_size,omitempty"`
-	FontFamily   string  `json:"font_family"`
-	LineHeight   float32 `json:"line_height,omitempty"`
-	ReadingWidth int     `json:"reading_width,omitempty"`
-	CursorMotion bool    `json:"cursor_motion"`
-	AutoSave     bool    `json:"auto_save"`
+	Theme           string  `json:"theme,omitempty"`
+	Language        string  `json:"language,omitempty"`
+	FontSize        int     `json:"font_size,omitempty"`
+	FontFamily      string  `json:"font_family"`
+	LineHeight      float32 `json:"line_height,omitempty"`
+	ReadingWidth    int     `json:"reading_width,omitempty"`
+	CursorMotion    bool    `json:"cursor_motion"`
+	AutoSave        bool    `json:"auto_save"`
+	PersistNewItems bool    `json:"persist_new_items"`
 }
 
 // DefaultGeneral returns the default General settings.
 func DefaultGeneral() GeneralConfig {
 	return GeneralConfig{
-		Theme:        ThemeSystem,
-		Language:     LanguageSystem,
-		FontSize:     DefaultFontSize,
-		FontFamily:   FontFamilySerif,
-		LineHeight:   DefaultLineHeight,
-		ReadingWidth: DefaultReadingWidth,
-		CursorMotion: true,
-		AutoSave:     false,
+		Theme:           ThemeSystem,
+		Language:        LanguageSystem,
+		FontSize:        DefaultFontSize,
+		FontFamily:      FontFamilySerif,
+		LineHeight:      DefaultLineHeight,
+		ReadingWidth:    DefaultReadingWidth,
+		CursorMotion:    true,
+		AutoSave:        false,
+		PersistNewItems: true,
 	}
 }
 

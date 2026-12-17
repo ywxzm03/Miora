@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
-	"mdx/internal/fileio"
+	"mdx/internal/platform"
 	"mdx/internal/settings"
 )
 
@@ -21,11 +21,11 @@ func TestFileFooterMenusFollowThemeAndLightOverride(t *testing.T) {
 	tt.SetDark(true)
 	tt.SetSystemMenus(true)
 	a.OpenFolderPath(t.TempDir())
-	waitApp(t, tt, func() bool { return a.WorkspaceRoot.Peek() != "" && tt.HasText("文件") })
+	waitApp(t, tt, func() bool { return a.HasRoots.Peek() && tt.HasText("文件") })
 
 	checkMenuBg := func(want color.RGBA) {
 		t.Helper()
-		for _, label := range []string{"切换文件夹", "文件操作"} {
+		for _, label := range []string{"导入与新建", "最近打开", "文件操作"} {
 			tt.MoveTo(ui.Point{X: 100, Y: 680})
 			button, ok := tt.Find(label)
 			if !ok {
@@ -58,7 +58,7 @@ func TestFileFooterMenusFollowThemeAndLightOverride(t *testing.T) {
 	checkMenuBg(color.RGBA{R: 255, G: 255, B: 255, A: 255})
 }
 
-func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
+func TestFileFooterPinnedWhenEmptyAndThreePartMenus(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "CSAPP")
 	other := filepath.Join(dir, "其他笔记")
@@ -70,11 +70,32 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)
 	tt := ui.NewTester(NewView(a), 1080, 700)
+	tt.Frame()
+
+	// 空态时跳过欢迎页，底栏三段按钮常驻显示
+	for _, label := range []string{"导入与新建", "最近打开", "文件操作"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("empty workspace should keep %q visible", label)
+		}
+	}
+	if err := tt.Click("最近打开"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("暂无最近打开") || tt.HasText("打开文件夹…") {
+		t.Fatalf("empty recent menu should show placeholder only, got %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+
+	// 打开目录后，底栏恢复悬停下部 1/3 显隐
 	a.OpenFolderPath(other)
 	a.OpenFolderPath(root)
-	waitApp(t, tt, func() bool { return tt.HasText("CSAPP") })
+	waitApp(t, tt, func() bool { return tt.HasText("CSAPP") && tt.HasText("其他笔记") })
 
-	const footerActions = "文件操作"
+	const (
+		footerAdd     = "导入与新建"
+		footerRecent  = "最近打开"
+		footerActions = "文件操作"
+	)
 	moveToFooter := func() {
 		t.Helper()
 		tt.MoveTo(ui.Point{X: 180, Y: 687})
@@ -86,21 +107,18 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	chooseAction := func(label string) {
+	chooseFrom := func(menuLabel, itemLabel string) {
 		t.Helper()
 		moveToFooter()
-		click(footerActions)
-		bounds, ok := tt.Find(label)
+		click(menuLabel)
+		bounds, ok := tt.Find(itemLabel)
 		if !ok {
-			t.Fatalf("missing action %q: %q", label, tt.Texts())
+			t.Fatalf("missing action %q in %q: %q", itemLabel, menuLabel, tt.Texts())
 		}
 		tt.MoveTo(bounds.Center())
-		click(label)
+		click(itemLabel)
 	}
 
-	if tt.HasText(footerActions) {
-		t.Fatal("file toolbar should be hidden before hover")
-	}
 	tt.MoveTo(ui.Point{X: 180, Y: 450})
 	if tt.HasText(footerActions) {
 		t.Fatal("file toolbar should stay hidden above the lower third")
@@ -115,55 +133,35 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 		t.Fatal("file toolbar should hide when resizing puts the pointer above the lower third")
 	}
 	tt.Resize(1080, 700)
-	tt.MoveTo(ui.Point{X: 180, Y: 450})
-	if tt.HasText(footerActions) {
-		t.Fatal("file toolbar should hide when moving back above the lower third")
-	}
-	moveToFooter()
-	saveScreenshot(t, tt, "file-footer-hover")
 	tt.MoveTo(ui.Point{X: 560, Y: 390})
 	if tt.HasText(footerActions) {
 		t.Fatal("file toolbar should hide after leaving the footer")
 	}
 
+	// 验证左侧 + 菜单项（导入文件夹、导入文件、新建文件夹、新建文件）
 	moveToFooter()
-	click("切换文件夹")
-	click("其他笔记")
-	waitApp(t, tt, func() bool { return filepath.Base(a.WorkspaceRoot.Peek()) == "其他笔记" })
-	moveToFooter()
-	click("切换文件夹")
-	click("CSAPP")
-	waitApp(t, tt, func() bool { return filepath.Base(a.WorkspaceRoot.Peek()) == "CSAPP" })
+	click(footerAdd)
+	for _, want := range []string{"导入文件夹…", "导入文件…", "新建文件夹", "新建文件"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("missing %q in add menu: %q", want, tt.Texts())
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
 
-	chooseAction("新建文件夹")
+	// 通过 + 菜单在当前选中的 CSAPP 目录新建文件夹与文件
+	chooseFrom(footerAdd, "新建文件夹")
 	waitApp(t, tt, func() bool { return tt.HasText("Untitled") })
-	chooseAction("新建文件")
+	chooseFrom(footerAdd, "新建文件")
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "Untitled.md" })
 
-	chooseAction("复制相对路径")
-	if got := tt.Clipboard(); got != filepath.Join("Untitled", "Untitled.md") {
-		t.Fatalf("relative path clipboard = %q", got)
-	}
-	chooseAction("复制路径")
-	want, err := fileio.CanonicalPath(filepath.Join(root, "Untitled", "Untitled.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := tt.Clipboard(); got != want {
-		t.Fatalf("absolute path clipboard = %q, want %q", got, want)
-	}
-	if err := tt.Focus("Code editor"); err != nil {
-		t.Fatal(err)
-	}
-	tt.SetClipboard("")
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
-	if got := tt.Clipboard(); got != want {
-		t.Fatalf("copy path shortcut from editor = %q, want %q", got, want)
-	}
-
+	// 验证右侧 ⋮ 菜单仅保留打开/导出/设置，不含新建、复制路径与打开于访达
 	moveToFooter()
 	click(footerActions)
-	saveScreenshot(t, tt, "file-footer-actions")
+	for _, removed := range []string{"新建文件", "新建文件夹", "复制路径", "复制相对路径", platform.FileManagerActionLabel()} {
+		if tt.HasText(removed) {
+			t.Fatalf("actions menu should not contain %q: %q", removed, tt.Texts())
+		}
+	}
 	for _, item := range []struct {
 		label string
 		mods  ui.Modifiers
@@ -171,7 +169,7 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 	}{
 		{"打开文件", ui.Cmd, ui.KeyO},
 		{"打开文件夹", ui.Cmd | ui.Shift, ui.KeyO},
-		{"复制路径", ui.Cmd | ui.Shift, ui.KeyC},
+		{"设置", ui.Cmd, ui.KeyComma},
 	} {
 		row, ok := tt.AccessByRole(ui.RoleMenuItem, item.label)
 		shortcut, shown := tt.Find(ui.ShortcutText(item.mods, item.key))
@@ -181,6 +179,15 @@ func TestFileFooterHoverMenusAndWorkspaceActions(t *testing.T) {
 		}
 	}
 	tt.Key(0, ui.KeyEscape)
+
+	// 验证中间「最近打开」菜单只列历史项，不含打开文件夹/文件选项
+	moveToFooter()
+	click(footerRecent)
+	if tt.HasText("打开文件夹…") || tt.HasText("打开文件…") {
+		t.Fatalf("recent menu should not contain open actions: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+
 	tt.MoveTo(ui.Point{X: 120, Y: 40})
 	click("切换侧栏视图")
 	tt.MoveTo(ui.Point{X: 180, Y: 687})
@@ -208,7 +215,7 @@ func TestFooterMenuCloseRestoresSelectedFileTreeFocus(t *testing.T) {
 	}
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "a.md" })
 
-	for _, label := range []string{"切换文件夹", "文件操作"} {
+	for _, label := range []string{"导入与新建", "最近打开", "文件操作"} {
 		tt.MoveTo(ui.Point{X: 180, Y: 687})
 		waitApp(t, tt, func() bool { return tt.HasText(label) })
 		if err := tt.Click(label); err != nil {

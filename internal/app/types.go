@@ -52,9 +52,10 @@ type DialogService interface {
 	ConfirmOverwrite(ctx context.Context, title string) (ConfirmChoice, error)
 }
 
-// UnifiedOpenDialog 可选能力接口：在支持单弹窗混选文件与文件夹的平台（如 macOS）上实现。
-type UnifiedOpenDialog interface {
-	OpenAny(ctx context.Context) ([]string, error)
+// TitledOpenDialog 可选能力接口：支持自定义标题的文件与文件夹选择弹窗。
+type TitledOpenDialog interface {
+	PickFiles(ctx context.Context, title string) ([]string, error)
+	PickFolder(ctx context.Context, title string) (string, error)
 }
 
 // SaveDialogOptions 描述原生保存对话框配置。
@@ -80,10 +81,22 @@ type WatchService interface {
 	WatchDir(dirPath string, onEvent func(WatchEvent)) (WatchHandle, error)
 }
 
-// RecentStore 抽象最近打开文件夹路径的持久化读写。
+// RecentItem 表示最近打开列表中的单个文件或文件夹。
+type RecentItem struct {
+	Path  string
+	IsDir bool
+}
+
+// RecentStore 抽象最近打开路径的持久化读写。
 type RecentStore interface {
 	Load() ([]string, error)
-	Save(dirs []string) error
+	Save(paths []string) error
+}
+
+// NotesStore 抽象常驻笔记区原位挂载列表的持久化读写。
+type NotesStore interface {
+	Load() ([]fileio.MountedEntry, error)
+	Save(items []fileio.MountedEntry) error
 }
 
 // PostFunc 将后台任务结果派发回主线程执行。
@@ -94,6 +107,7 @@ type Config struct {
 	Dialogs                 DialogService
 	Watcher                 WatchService
 	Recent                  RecentStore
+	Notes                   NotesStore
 	Settings                settings.Store
 	Exporter                export.Service
 	Post                    PostFunc
