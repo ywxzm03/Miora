@@ -260,9 +260,24 @@ func normalizeLanguage(raw string) string {
 	}
 }
 
+// UpdateConfig stores automatic update preferences.
+type UpdateConfig struct {
+	AutoCheck    bool `json:"auto_check"`
+	AutoDownload bool `json:"auto_download"`
+}
+
+// DefaultUpdates returns the default automatic update preferences.
+func DefaultUpdates() UpdateConfig {
+	return UpdateConfig{
+		AutoCheck:    true,
+		AutoDownload: true,
+	}
+}
+
 // Settings holds all persisted user settings for MDX.
 type Settings struct {
 	General   GeneralConfig       `json:"general,omitempty"`
+	Updates   UpdateConfig        `json:"updates"`
 	Shortcuts map[ActionID]string `json:"shortcuts,omitempty"`
 }
 
@@ -274,6 +289,7 @@ func Default() Settings {
 	}
 	return Settings{
 		General:   DefaultGeneral(),
+		Updates:   DefaultUpdates(),
 		Shortcuts: shortcuts,
 	}
 }
@@ -291,6 +307,7 @@ func (s Settings) Normalized() Settings {
 	def := Default()
 	out := Settings{
 		General:   s.General.Normalized(),
+		Updates:   s.Updates,
 		Shortcuts: make(map[ActionID]string, len(shortcutSpecs)),
 	}
 	for _, sp := range shortcutSpecs {

@@ -69,22 +69,29 @@ func welcomeScreenView(a *app.App) {
 	})
 }
 
+func mdxBrandIconTile() {
+	ui.Box().Style(
+		s.Width(56),
+		s.Height(56),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Radius(15),
+		s.Background(ld("#2C2C31", "#0F1013")),
+		s.BorderWidth(1),
+		s.BorderStyle(s.Solid),
+		s.BorderColor(s.LightDark(s.Transparent, s.RGBA(255, 255, 255, 0.12))),
+		s.Shadow(
+			s.BoxShadow{Y: 1, Blur: 2, Color: appPalette.PopoverShadow1},
+			s.BoxShadow{Y: 8, Blur: 22, Color: appPalette.PopoverShadow2},
+		),
+	).Children(func() {
+		ui.Icon(iconBrandHash).Style(s.Width(30), s.Height(30), s.TextColor(s.Hex("#FFFFFF")))
+	})
+}
+
 func welcomeHero(a *app.App) {
 	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-		ui.Box().Style(
-			s.Width(56),
-			s.Height(56),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Radius(15),
-			s.Background(appPalette.BrandTileBg),
-			s.Shadow(
-				s.BoxShadow{Y: 1, Blur: 2, Color: appPalette.PopoverShadow1},
-				s.BoxShadow{Y: 8, Blur: 22, Color: appPalette.PopoverShadow2},
-			),
-		).Children(func() {
-			ui.Icon(iconBrandHash).Style(s.Width(30), s.Height(30), s.TextColor(appPalette.PrimaryText))
-		})
+		mdxBrandIconTile()
 		ui.Text("MDX").Style(
 			s.MarginTop(20),
 			s.FontSize(26),

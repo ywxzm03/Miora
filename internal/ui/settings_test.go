@@ -390,13 +390,49 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 		t.Fatalf("after restore bold = %q, want CmdOrCtrl+B", got)
 	}
 
-	// 验证关于页仍使用“未实现”占位
+	// 验证关于页内容、更新开关、检查更新占位交互与 GitHub 链接跳转
 	if err := tt.Click("关于"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(300 * time.Millisecond)
-	if !tt.HasText("未实现") {
-		t.Fatal("About tab missing 未实现 placeholder")
+	if !tt.HasText("MDX") || !tt.HasText("自动检查更新") || !tt.HasText("自动下载并安装") || !tt.HasText("当前版本 v0.0.1") || !tt.HasText("检查更新") || !tt.HasText("GitHub") {
+		t.Fatalf("About tab missing expected content: %q", tt.Texts())
+	}
+	settingsScreenshot(t, tt, "05-settings-about-light")
+
+	if upd := a.Settings.Peek().Updates; !upd.AutoCheck || !upd.AutoDownload {
+		t.Fatalf("default update settings = %+v, want both enabled", upd)
+	}
+	if err := tt.Click("自动检查更新"); err != nil {
+		t.Fatalf("toggle auto check updates: %v", err)
+	}
+	if err := tt.Click("自动下载并安装"); err != nil {
+		t.Fatalf("toggle auto download updates: %v", err)
+	}
+	tt.Advance(200 * time.Millisecond)
+	if upd := a.Settings.Peek().Updates; upd.AutoCheck || upd.AutoDownload {
+		t.Fatalf("update settings after toggle = %+v, want both disabled", upd)
+	}
+	// 恢复开启态，确保后续截图展示默认开启状态
+	if err := tt.Click("自动检查更新"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("自动下载并安装"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("检查更新"); err != nil {
+		t.Fatalf("click check for updates: %v", err)
+	}
+	tt.Advance(100 * time.Millisecond)
+	if a.StatusMessage.Peek() != "当前已是最新版本" {
+		t.Fatalf("status after check updates = %q", a.StatusMessage.Peek())
+	}
+	if err := tt.Click("GitHub"); err != nil {
+		t.Fatalf("click GitHub link: %v", err)
+	}
+	tt.Frame()
+	if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != aboutGitHubURL {
+		t.Fatalf("opened URLs = %v, want [%q]", urls, aboutGitHubURL)
 	}
 
 	// 通过 Cmd+W 关闭设置窗口
@@ -585,6 +621,12 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 	}
 	settingsTT.Advance(300 * time.Millisecond)
 	settingsScreenshot(t, settingsTT, "dark-03-settings-shortcuts")
+
+	if err := settingsTT.Click("关于"); err != nil {
+		t.Fatal(err)
+	}
+	settingsTT.Advance(300 * time.Millisecond)
+	settingsScreenshot(t, settingsTT, "dark-03b-settings-about")
 
 	// 2. 全元素 Markdown 文档深色渲染验收
 	dir := t.TempDir()

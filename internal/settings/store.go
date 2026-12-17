@@ -47,7 +47,10 @@ func (s *FileStore) Load() (Settings, error) {
 		}
 		return Default(), err
 	}
-	loaded := Settings{General: DefaultGeneral()}
+	loaded := Settings{
+		General: DefaultGeneral(),
+		Updates: DefaultUpdates(),
+	}
 	if err := json.Unmarshal(data, &loaded); err != nil {
 		return Default(), err
 	}
@@ -71,6 +74,7 @@ func (s *FileStore) Save(st Settings) error {
 	}
 	payload := Settings{
 		General:   norm.General,
+		Updates:   norm.Updates,
 		Shortcuts: overrides,
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")

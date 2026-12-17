@@ -105,6 +105,10 @@ func TestConflictDetectionAndStoreRoundTrip(t *testing.T) {
 		CursorMotion: false,
 		AutoSave:     true,
 	}
+	st.Updates = UpdateConfig{
+		AutoCheck:    false,
+		AutoDownload: true,
+	}
 
 	if err := store.Save(st); err != nil {
 		t.Fatalf("Save failed: %v", err)
@@ -127,5 +131,8 @@ func TestConflictDetectionAndStoreRoundTrip(t *testing.T) {
 	}
 	if loaded.General != st.General {
 		t.Fatalf("loaded general = %+v, want %+v", loaded.General, st.General)
+	}
+	if loaded.Updates != st.Updates {
+		t.Fatalf("loaded updates = %+v, want %+v", loaded.Updates, st.Updates)
 	}
 }

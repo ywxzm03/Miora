@@ -106,6 +106,14 @@ func (a *App) UpdateGeneralConfig(mutate func(*settings.GeneralConfig)) {
 	}
 }
 
+// UpdateUpdateConfig updates automatic update preferences and persists them.
+func (a *App) UpdateUpdateConfig(mutate func(*settings.UpdateConfig)) {
+	cur := a.Settings.Peek()
+	next := cur.Clone()
+	mutate(&next.Updates)
+	a.applySettings(next, false)
+}
+
 func (a *App) reconcileAutoSave(wasOn, isOn bool) {
 	if wasOn == isOn {
 		return

@@ -231,7 +231,6 @@ var enCatalog = map[string]string{
 	"快捷键":    "Shortcuts",
 	"关于":     "About",
 	"恢复全部默认": "Reset All Defaults",
-	"未实现":    "Not Implemented",
 	"外观与语言":  "Appearance & Language",
 	"主题":     "Theme",
 	"浅色":     "Light",
@@ -252,6 +251,18 @@ var enCatalog = map[string]string{
 	"搜索字体":   "Search Fonts",
 	"清空字体搜索": "Clear Font Search",
 	"无匹配字体":  "No matching fonts",
+
+	// About page
+	"更新":     "Updates",
+	"自动检查更新": "Automatically Check for Updates",
+	"每天检查一次是否有新版本；上次检查：刚刚": "Checks daily for new versions; last checked: Just now",
+	"自动下载并安装":          "Automatically Download and Install",
+	"在后台下载新版本，下次打开时生效": "Download updates in the background and apply on next launch",
+	"当前版本 %s":          "Current Version %s",
+	"检查更新":             "Check for Updates",
+	"当前已是最新版本":         "You're up to date",
+	"相关链接":             "Links",
+	"查看项目源码与版本发布":      "View source code and releases",
 
 	// Shortcuts page & categories & actions
 	"快速创建":       "Quick Create",

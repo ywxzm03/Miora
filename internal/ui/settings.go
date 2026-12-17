@@ -265,41 +265,11 @@ func settingsContentPaneView(a *app.App) {
 					case settings.SectionShortcuts:
 						settingsShortcutsView(a)
 					case settings.SectionAbout:
-						settingsPlaceholderView(iconInfo)
+						settingsAboutView(a)
 					}
 				})
 			})
 		})
-	})
-}
-
-func settingsPlaceholderView(icon *ui.SVG) {
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.Padding(32),
-		s.Gap(10),
-	).Children(func() {
-		ui.Box().Style(
-			s.Width(48),
-			s.Height(48),
-			s.Radius(14),
-			s.Background(appPalette.SidebarBg),
-			s.BorderWidth(1),
-			s.BorderStyle(s.Solid),
-			s.BorderColor(appPalette.BorderSubtle),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-		).Children(func() {
-			ui.Icon(icon).Style(s.Width(20), s.Height(20), s.TextColor(appPalette.TextMuted))
-		})
-		ui.Text(l10n.T("未实现")).Style(
-			s.FontSize(14),
-			s.FontWeight(s.Weight(500)),
-			s.TextColor(appPalette.TextMuted),
-		)
 	})
 }
 
