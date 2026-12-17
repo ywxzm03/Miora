@@ -12,8 +12,8 @@ import (
 )
 
 type liveInsertMenuTarget struct {
-	version uint64
-	offset  int
+	version      uint64
+	anchor, head int
 }
 
 func (l *liveReader) insertMenuTargetAt(point ui.Point) (liveInsertMenuTarget, bool) {
@@ -31,13 +31,15 @@ func (l *liveReader) insertMenuTargetAt(point ui.Point) (liveInsertMenuTarget, b
 	if _, image := l.imageBlockAt(snap, lineStart); image {
 		return liveInsertMenuTarget{}, false
 	}
+	sel := l.st.Selection()
+	target := liveInsertMenuTarget{version: version, anchor: sel.Anchor, head: sel.Head}
 	if strings.TrimSpace(snap.Line(line)) == "" {
-		return liveInsertMenuTarget{version: version, offset: lineStart}, true
+		return target, true
 	}
 	// 正文行只在行尾右侧留给全局菜单，避免覆盖文本自身的右键操作
 	end := snap.LineEnd(line)
 	if caret, placed := l.st.Rect(end); placed && point.X >= caret.X {
-		return liveInsertMenuTarget{version: version, offset: end}, true
+		return target, true
 	}
 	return liveInsertMenuTarget{}, false
 }
@@ -54,8 +56,9 @@ func (l *liveReader) buildInsertMenu(m *ui.Menu, target liveInsertMenuTarget, ed
 			if l.st.ReadOnly || snap.Version() != target.version {
 				return
 			}
-			at := min(max(0, target.offset), snap.Len())
-			l.st.Select(at, at)
+			anchor := min(max(0, target.anchor), snap.Len())
+			head := min(max(0, target.head), snap.Len())
+			l.st.Select(anchor, head)
 			run()
 			edited()
 		}
@@ -76,7 +79,7 @@ func (l *liveReader) buildInsertMenu(m *ui.Menu, target liveInsertMenuTarget, ed
 	m.Separator()
 	addItem(settings.ActionTable, "表格", apply("|  |  |\n| --- | --- |\n"+emptyLiveTableRow(2), len("| "), true))
 	addItem(settings.ActionCodeBlock, "代码块", apply("```\n\n```", len("```\n"), true))
-	addItem(settings.ActionMathBlock, "公式块", apply("$$\n\n$$", len("$$\n"), true))
+	addItem(settings.ActionMathBlock, "公式块", atTarget(func() { l.insertMathBlock() }))
 	addItem(settings.ActionImage, "图片", atTarget(func() { l.insertImageSource() }))
 	addItem(settings.ActionBlockquote, "引用块", apply("> ", len("> "), false))
 	addItem(settings.ActionHorizontalRule, "水平分割线", apply("---", len("---"), true))

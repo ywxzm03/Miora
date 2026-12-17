@@ -28,6 +28,7 @@ type liveTableChange struct {
 	row, column int
 	delta       int
 	x, top      float32
+	landing     int
 	lead, gap   float32
 }
 
@@ -97,16 +98,17 @@ func (l *liveReader) planTableMotion(row liveGridRow, index, column, delta int) 
 	}
 	motion.pending = &liveTableChange{
 		before: before, version: l.st.Buffer.Version() + 1, row: index, column: column, delta: delta,
-		x: left, top: l.lineY(before[0].line),
+		x: left, top: l.tableRowY(before[0]),
 	}
 }
 
-func (l *liveReader) planWholeTableMotion(header liveGridRow, after int) {
+func (l *liveReader) planWholeTableMotion(header liveGridRow, after, landing int) {
 	l.planTableMotion(header, -1, -1, -1)
 	if l.tableMotion != nil && l.tableMotion.pending != nil {
 		change := l.tableMotion.pending
-		change.lead = change.top - l.lineY(header.line)
-		change.gap = float32(l.st.LineTop(after) - l.st.LineTop(header.line))
+		change.landing = landing
+		change.lead = change.top - l.lineY(landing)
+		change.gap = l.lineY(after) - change.top
 	}
 }
 
@@ -139,7 +141,7 @@ func (l *liveReader) prepareTableMotion(c *ui.Context, snap editor.Snapshot) {
 	}
 	transition := newLiveTableTransition(c, change, after, l.ctx, float32(l.st.ViewportHeight()))
 	if transition.removed {
-		transition.tail = min(change.before[0].line, snap.LineCount()-1)
+		transition.tail = change.landing
 	}
 	motion.transition = transition
 	motion.progress.Jump(0)
@@ -432,13 +434,13 @@ func (l *liveReader) drawTableMotion(p *ui.Painter, bounds ui.Rect) int {
 	line := -1
 	var box ui.Rect
 	if transition.removed {
-		box.X, box.Y = bounds.X+transition.x, bounds.Y+l.lineY(transition.tail)+transition.lead*(1-progress)
+		box.X, box.Y = bounds.X+transition.x, bounds.Y+l.lineY(transition.tail)+transition.lead
 	} else {
 		left, ok := l.tableLeft(transition.header)
 		if !ok {
 			return -1
 		}
-		box.X, box.Y = bounds.X+left, bounds.Y+l.lineY(transition.header.line)
+		box.X, box.Y = bounds.X+left, bounds.Y+l.tableRowY(transition.header)
 		line = transition.header.line
 	}
 	for _, column := range transition.columns {
@@ -464,7 +466,11 @@ func (l *liveReader) drawTableMotion(p *ui.Painter, bounds ui.Rect) int {
 				tail--
 			}
 			height := max(1, transition.rows[tail].size(progress))
-			backdrop.H = max(backdrop.H, bounds.Y+l.lineY(transition.tail)+height-backdrop.Y)
+			tailTop := l.lineY(transition.tail)
+			if transition.tail == transition.header.line {
+				tailTop = l.tableRowY(transition.header)
+			}
+			backdrop.H = max(backdrop.H, bounds.Y+tailTop+height-backdrop.Y)
 		}
 	}
 	p.Fill(backdrop, background, 0)

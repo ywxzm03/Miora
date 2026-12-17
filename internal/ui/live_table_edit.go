@@ -48,25 +48,9 @@ func (l *liveReader) deleteWholeTable(snap editor.Snapshot, rowIndex int) {
 	header := l.grid[headerIndex]
 	tail := l.grid[headerIndex+header.rowCount-1]
 	nextLine := max(header.line+1, tail.line) + 1
-	l.deleteTableLines(snap, header.line, nextLine, func(after int) { l.planWholeTableMotion(header, after) })
-}
-
-func (l *liveReader) deleteTableLines(snap editor.Snapshot, first, nextLine int, animate func(int)) {
-	if nextLine < snap.LineCount()-1 && snap.Line(nextLine) == "" && (first == 0 || snap.Line(first-1) == "") {
-		nextLine++
-	}
-	caret := 0
-	for line := first - 1; line >= 0; line-- {
-		if strings.Trim(snap.Line(line), " \t") != "" {
-			caret = snap.LineEnd(line)
-			break
-		}
-	}
-	if animate != nil {
-		animate(nextLine)
-	}
-	l.st.Buffer.Edit(editor.Edit{Start: snap.LineStart(first), End: snap.LineStart(nextLine)})
-	l.st.Select(caret, caret)
+	l.deleteBlockLines(snap, header.line, nextLine, func(after, landing int) {
+		l.planWholeTableMotion(header, after, landing)
+	})
 }
 
 func (l *liveReader) editTableColumn(snap editor.Snapshot, rowIndex, column int, insert bool) {

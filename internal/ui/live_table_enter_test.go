@@ -118,12 +118,15 @@ func TestLiveReaderDeleteOnBlankLineAfterTableRemovesTable(t *testing.T) {
 		}
 	})
 
-	t.Run("moves caret up to prose before table", func(t *testing.T) {
+	t.Run("moves caret to the line where the table was", func(t *testing.T) {
 		const before = "前文\n\n"
 		const table = "| A | B |\n| --- | --- |\n|  |  |\n"
 		const source = before + table + "\n后文\n"
 		a, tt := openLiveReader(t, source)
 		st := a.ActiveTab().Editor
+		tableTop := float32(st.LineTop(2)) + liveTableMargin
+		proseCaret, _ := st.Rect(0)
+		textInset := proseCaret.Y - float32(st.LineTop(0)-st.ScrollY())
 		st.Select(len(before+table), len(before+table))
 		tt.Frame()
 		tt.Key(0, ui.KeyDelete)
@@ -132,9 +135,14 @@ func TestLiveReaderDeleteOnBlankLineAfterTableRemovesTable(t *testing.T) {
 		}
 		tt.Advance(time.Second)
 		tt.Key(0, ui.KeyDelete)
-		want := strings.Index(before, "前文") + len("前文")
+		want := len("前文\n")
 		if got := st.Cursor(); got != want {
-			t.Fatalf("caret after deleting table = %d, want %d at the end of preceding prose", got, want)
+			t.Fatalf("caret after deleting table = %d, want %d at the start of the blank line", got, want)
+		}
+		tt.Advance(500 * time.Millisecond)
+		r, ok := st.Rect(st.Cursor())
+		if !ok || abs(r.X-proseCaret.X) > 1 || abs(r.Y+float32(st.ScrollY())-textInset-tableTop) > 1 {
+			t.Fatalf("caret after deleting table = %v, want an editable line at the original top-left", r)
 		}
 	})
 

@@ -1535,7 +1535,7 @@ func TestLiveReaderDeleteRemovesOnlyEmptyCodeBlock(t *testing.T) {
 		if got := st.Buffer.String(); got != want {
 			t.Fatalf("deleting surrounded empty code block = %q, want %q", got, want)
 		}
-		if got, wantCaret := st.Cursor(), len("前文"); got != wantCaret {
+		if got, wantCaret := st.Cursor(), len("前文\n"); got != wantCaret {
 			t.Errorf("caret after deleting surrounded empty code block = %d, want %d", got, wantCaret)
 		}
 	})
@@ -3545,9 +3545,36 @@ func TestLiveReaderFormatToggleWithNestedBoldAndStrike(t *testing.T) {
 	}
 }
 
+func TestLiveReaderCodeBlockEnterAndShiftEnter(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, want, caretPrefix string
+		mods                            ui.Modifiers
+	}{
+		{"exit before prose", "```go\nalpha\n```\nAfter", "```go\nalpha\n```\n\nAfter", "```go\nalpha\n```\n", 0},
+		{"exit reuses blank", "```\nalpha\n```\n\nAfter", "```\nalpha\n```\n\nAfter", "```\nalpha\n```\n", 0},
+		{"exit at end", "```\nalpha\n```", "```\nalpha\n```\n", "```\nalpha\n```\n", 0},
+		{"newline inside", "```\n  alpha\n```", "```\n  al\n  pha\n```", "```\n  al\n  ", ui.Shift},
+		{"newline inside quote", "> ```\n>   alpha\n> ```", "> ```\n>   al\n>   pha\n> ```", "> ```\n>   al\n>   ", ui.Shift},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, tc.source)
+			st := a.ActiveTab().Editor
+			at := strings.Index(tc.source, "alpha") + len("al")
+			st.Select(at, at)
+			tt.Frame()
+			tt.Key(tc.mods, ui.KeyEnter)
+			if got := st.Buffer.String(); got != tc.want || st.Cursor() != len(tc.caretPrefix) {
+				t.Fatalf("source = %q, caret = %d, want %q at %d", got, st.Cursor(), tc.want, len(tc.caretPrefix))
+			}
+		})
+	}
+}
+
 func TestLiveReaderInsertContextMenu(t *testing.T) {
 	const before = "前文\n\n"
 	const after = "后文\n"
+	const source = "前文后文\n\n右键位置\n"
+	const remaining = "\n右键位置\n"
 	table := "|  |  |\n| --- | --- |\n" + emptyLiveTableRow(2)
 	def := settings.Default()
 	for _, tc := range []struct {
@@ -3555,26 +3582,28 @@ func TestLiveReaderInsertContextMenu(t *testing.T) {
 		action settings.ActionID
 		want   string
 	}{
-		{"无序列表", settings.ActionUnorderedList, before + "- \n" + after},
-		{"有序列表", settings.ActionOrderedList, before + "1. \n" + after},
-		{"任务列表", settings.ActionTaskList, before + "- [ ] \n" + after},
-		{"表格", settings.ActionTable, before + "\n" + table + "\n\n" + after},
-		{"代码块", settings.ActionCodeBlock, before + "\n```\n\n```\n\n" + after},
-		{"公式块", settings.ActionMathBlock, before + "\n$$\n\n$$\n\n" + after},
-		{"图片", settings.ActionImage, before + "\n![]()\n\n" + after},
-		{"引用块", settings.ActionBlockquote, before + "> \n" + after},
-		{"水平分割线", settings.ActionHorizontalRule, before + "\n---\n\n" + after},
+		{"无序列表", settings.ActionUnorderedList, "前文\n- \n" + after},
+		{"有序列表", settings.ActionOrderedList, "前文\n1. \n" + after},
+		{"任务列表", settings.ActionTaskList, "前文\n- [ ] \n" + after},
+		{"表格", settings.ActionTable, before + table + "\n\n" + after},
+		{"代码块", settings.ActionCodeBlock, before + "```\n\n```\n\n" + after},
+		{"公式块", settings.ActionMathBlock, before + "$$\n\n$$\n\n" + after},
+		{"图片", settings.ActionImage, before + "![]()\n\n" + after},
+		{"引用块", settings.ActionBlockquote, "前文\n> \n" + after},
+		{"水平分割线", settings.ActionHorizontalRule, before + "---\n\n" + after},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			a, tt := openLiveReader(t, before+after)
+			a, tt := openLiveReader(t, source)
 			st := a.ActiveTab().Editor
+			st.Select(len("前文"), len("前文"))
+			tt.Frame()
 			field, ok := tt.AccessByRole(ui.RoleTextField, "")
 			if !ok {
 				t.Fatal("live editor is missing")
 			}
-			caret, placed := st.Rect(st.Buffer.Snapshot().LineStart(1))
+			caret, placed := st.Rect(st.Buffer.Snapshot().LineEnd(2))
 			if !placed {
-				t.Fatal("blank line has no layout")
+				t.Fatal("right-click line has no layout")
 			}
 			tt.RightClickAt(ui.Point{
 				X: field.Bounds.X + caret.X + 40,
@@ -3594,11 +3623,11 @@ func TestLiveReaderInsertContextMenu(t *testing.T) {
 			if err := tt.Click(tc.label); err != nil {
 				t.Fatal(err)
 			}
-			if got := st.Buffer.String(); got != tc.want {
-				t.Fatalf("inserting %s = %q, want %q", tc.label, got, tc.want)
+			if got, want := st.Buffer.String(), tc.want+remaining; got != want {
+				t.Fatalf("inserting %s = %q, want %q", tc.label, got, want)
 			}
 			if tc.action == settings.ActionImage {
-				wantCaret := len(before + "\n![](")
+				wantCaret := len(before + "![](")
 				if got := st.Cursor(); got != wantCaret {
 					t.Fatalf("image caret = %d, want %d", got, wantCaret)
 				}

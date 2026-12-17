@@ -13,10 +13,23 @@ import (
 )
 
 type liveSourcePopoverSpec struct {
-	title       string
-	fieldLabel  string
-	place       ui.Placement
-	matchAnchor bool
+	title          string
+	fieldLabel     string
+	place          ui.Placement
+	matchAnchor    bool
+	autoFocusField bool
+	initialCaret   int
+}
+
+func (l *liveReader) insertMathBlock() {
+	l.insertLiveBlock("$$\n\n$$", len("$$\n"), true)
+	snap := l.st.Buffer.Snapshot()
+	caret := l.st.Selection().Head
+	l.autoEditMath = liveAutoEditMath{
+		active:  true,
+		version: snap.Version(),
+		start:   max(0, caret-len("$$\n")),
+	}
 }
 
 var (
@@ -34,13 +47,19 @@ func (l *liveReader) renderLiveMathBlock(block liveBlock) {
 		source = snap.Slice(sourceRange.start, sourceRange.end)
 	}
 	tex := extractMathBlockTeX(source)
-	empty := strings.TrimSpace(tex) == ""
+	autoOpen := hasSource && !l.st.ReadOnly &&
+		l.autoEditMath.active &&
+		l.autoEditMath.version == snap.Version() &&
+		l.autoEditMath.start == sourceRange.start
+	if autoOpen {
+		l.autoEditMath = liveAutoEditMath{}
+	}
 
-	sourceOpen := ui.NewSignal(false)
+	sourceOpen := ui.NewSignal(autoOpen)
 	sourceText := ui.NewSignal(source)
 	hovered := ui.NewSignal(false)
 
-	l.watchLiveBlockSourceEdit(snap, sourceRange, source, sourceOpen, sourceText)
+	l.watchLiveBlockSourceEdit(snap, sourceRange, source, sourceOpen, sourceText, autoOpen)
 
 	wrapper := ui.Column().
 		Role(ui.RoleButton).
@@ -51,22 +70,27 @@ func (l *liveReader) renderLiveMathBlock(block liveBlock) {
 		Style(s.Dynamic(func() s.Attr {
 			open := sourceOpen.Get()
 			over := hovered.Get()
+			liveTeX := tex
+			if open {
+				liveTeX = extractMathBlockTeX(sourceText.Get())
+			}
+			liveEmpty := strings.TrimSpace(liveTeX) == ""
 			base := s.Of(
 				s.Width(s.Fill),
 				s.Align(s.Center),
-				s.Radius(6),
+				s.Radius(8),
 				s.BorderWidth(1),
 				s.BorderStyle(s.Solid),
 				s.Cursor(s.CursorDefault),
 			)
-			if empty {
-				border := appPalette.BorderSubtle
-				bg := appPalette.CardBg
+			if liveEmpty {
+				border := appPalette.ButtonBorder
+				bg := l.ctx.th.CodeBlockBackground
 				if open || over {
 					border = appPalette.ButtonBorderHover
 					bg = appPalette.HoverBg
 				}
-				return s.Of(base, s.Padding(10, 14), s.Background(bg), s.BorderColor(border))
+				return s.Of(base, s.Padding(14, 16), s.Background(bg), s.BorderColor(border))
 			}
 			switch {
 			case open:
@@ -91,19 +115,27 @@ func (l *liveReader) renderLiveMathBlock(block liveBlock) {
 	}
 
 	wrapper.Children(func() {
-		if empty {
-			emptyMathPlaceholderView(l.ctx.th)
-			return
-		}
-		displayMathContent(l.ctx.math, l.ctx.th, tex)
+		ui.Dynamic(func() {
+			liveTeX := tex
+			if sourceOpen.Get() {
+				liveTeX = extractMathBlockTeX(sourceText.Get())
+			}
+			if strings.TrimSpace(liveTeX) == "" {
+				emptyMathPlaceholderView(l.ctx.th)
+				return
+			}
+			displayMathContent(l.ctx.math, l.ctx.th, liveTeX)
+		})
 	})
 
 	if hasSource && !l.st.ReadOnly {
 		l.attachLiveSourcePopover(c, wrapper, sourceOpen, sourceText, liveSourcePopoverSpec{
-			title:       "LaTeX",
-			fieldLabel:  l10n.T("公式源码"),
-			place:       ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 8},
-			matchAnchor: true,
+			title:          "LaTeX",
+			fieldLabel:     l10n.T("公式源码"),
+			place:          ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 8},
+			matchAnchor:    true,
+			autoFocusField: autoOpen,
+			initialCaret:   len("$$\n"),
 		})
 	}
 }
@@ -122,7 +154,7 @@ func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string) {
 	sourceText := ui.NewSignal(source)
 	hovered := ui.NewSignal(false)
 
-	l.watchLiveBlockSourceEdit(snap, sourceRange, source, sourceOpen, sourceText)
+	l.watchLiveBlockSourceEdit(snap, sourceRange, source, sourceOpen, sourceText, false)
 
 	wrapper := ui.Column().
 		Role(ui.RoleButton).
@@ -176,20 +208,55 @@ func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string) {
 	}
 }
 
-func (l *liveReader) watchLiveBlockSourceEdit(snap editor.Snapshot, sourceRange liveRange, source string, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string]) {
+func (l *liveReader) watchLiveBlockSourceEdit(snap editor.Snapshot, sourceRange liveRange, source string, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string], resumeBelow bool) {
 	ui.Watch(sourceOpen.Get, func(open, wasOpen bool) {
-		if updated := sourceText.Peek(); wasOpen && !open && updated != source {
-			current := l.st.Buffer.Snapshot()
-			if !l.st.ReadOnly && current.Version() == snap.Version() {
-				l.st.Buffer.Edit(editor.Edit{Start: sourceRange.start, End: sourceRange.end, Text: updated})
+		if !wasOpen || open || l.st.ReadOnly || l.st.Buffer.Version() != snap.Version() {
+			return
+		}
+		updated := sourceText.Peek()
+		sel := l.st.Selection()
+		resume := resumeBelow && sel.Anchor == sel.Head && sourceRange.start <= sel.Head && sel.Head <= sourceRange.end
+		resumeBelow = false
+		var edits []editor.Edit
+		if updated != source {
+			edits = append(edits, editor.Edit{Start: sourceRange.start, End: sourceRange.end, Text: updated})
+		}
+		if !resume {
+			if len(edits) > 0 {
+				l.st.Buffer.Edit(edits...)
 			}
+			return
+		}
+
+		// 创建公式时正文光标曾在 $$ 内，关闭源码后将输入位置移到块下方
+		nextLine := snap.LineOf(sourceRange.end) + 1
+		at := snap.LineStart(nextLine)
+		caret := at + len(updated) - len(source)
+		if nextLine == snap.LineCount() {
+			if at == sourceRange.end && len(edits) > 0 {
+				edits[0].Text += "\n"
+			} else {
+				edits = append(edits, editor.Edit{Start: at, End: at, Text: "\n"})
+			}
+			caret++
+		} else if strings.TrimSpace(snap.Line(nextLine)) != "" {
+			edits = append(edits, editor.Edit{Start: at, End: at, Text: "\n"})
+		}
+		if len(edits) > 0 {
+			l.st.Buffer.Edit(edits...)
+		}
+		l.st.Select(caret, caret)
+		if l.focusEditor != nil {
+			l.focusEditor()
 		}
 	})
 }
 
 func (l *liveReader) attachLiveSourcePopover(c *ui.Context, anchor ui.Element, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string], spec liveSourcePopoverSpec) {
 	ui.PopoverBase(anchor, sourceOpen, func(panel ui.Element) {
-		editingFocused := ui.NewSignal(false)
+		focusField := spec.autoFocusField
+		spec.autoFocusField = false
+		editingFocused := ui.NewSignal(focusField)
 		copied := ui.NewSignal(false)
 		var cancelCopy func()
 		ui.OnCleanup(func() {
@@ -226,7 +293,10 @@ func (l *liveReader) attachLiveSourcePopover(c *ui.Context, anchor ui.Element, s
 			s.Enter(s.Translate(0, -4), s.Opacity(0)),
 			s.Exit(s.Translate(0, -3), s.Opacity(0)),
 			s.MaxWidth(func() float32 { return window.Get().Width - 24 }),
-		).Focus()
+		)
+		if !focusField {
+			panel.Focus()
+		}
 		if spec.matchAnchor {
 			panel.Style(s.Width(func() float32 {
 				w := anchor.LayoutBounds().W
@@ -295,14 +365,15 @@ func (l *liveReader) attachLiveSourcePopover(c *ui.Context, anchor ui.Element, s
 				})
 		})
 
-		ui.TextAreaBase(sourceText).Lines(2, 16).
+		ta := ui.TextAreaBase(sourceText).Lines(2, 16).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Key != ui.KeyEnter || k.Mods != 0 {
 					return false
 				}
 				sourceOpen.Set(false)
 				return true
-			}).Label(spec.fieldLabel).
+			})
+		ta.Label(spec.fieldLabel).
 			FocusRing(false).
 			OnFocus(editingFocused.Set).
 			Style(
@@ -319,6 +390,10 @@ func (l *liveReader) attachLiveSourcePopover(c *ui.Context, anchor ui.Element, s
 				s.Cursor(s.CursorText),
 				liveImagePopoverContentMotion(),
 			)
+		if focusField {
+			ta.SetTextSelection(spec.initialCaret, spec.initialCaret)
+			ta.Focus()
+		}
 	}, spec.place)
 }
 

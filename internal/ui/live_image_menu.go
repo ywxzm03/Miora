@@ -323,6 +323,10 @@ func (l *liveReader) removeImage(item mdxmd.ImageItem, block mdxmd.ImageBlock, v
 	if !ok {
 		return false
 	}
+	if len(block.Items) == 1 {
+		line := snap.LineOf(start)
+		l.rememberBlockDeleteLanding(snap, snap.LineStart(line), line, l.lineY(line))
+	}
 	l.planImageDeleteMotion(snap, item)
 	l.st.Buffer.Edit(editor.Edit{Start: start, End: end})
 	l.st.Select(start, start)

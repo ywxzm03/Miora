@@ -65,7 +65,7 @@ func (l *liveReader) executeMarkdownAction(id settings.ActionID) bool {
 		l.insertLiveBlock("```\n\n```", len("```\n"), true)
 		return true
 	case settings.ActionMathBlock:
-		l.insertLiveBlock("$$\n\n$$", len("$$\n"), true)
+		l.insertMathBlock()
 		return true
 	case settings.ActionTable:
 		l.insertLiveBlock("|  |  |\n| --- | --- |\n"+emptyLiveTableRow(2), len("| "), true)

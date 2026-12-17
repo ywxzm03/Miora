@@ -42,7 +42,6 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, active func() b
 					left, top, _ := wrap.WindowToLocal(at.X, at.Y)
 					insertTarget = cell
 					insertAnchor.Set(ui.Point{X: left, Y: top})
-					l.st.Select(cell.offset, cell.offset)
 					editorEl.Focus()
 					insertOpen.Set(true)
 					return true
@@ -105,7 +104,7 @@ func (l *liveReader) tableMenuTargetAt(point ui.Point) (liveTableMenuTarget, boo
 		if !ok {
 			continue
 		}
-		top := l.lineY(row.line)
+		top := l.tableRowY(row)
 		if point.Y < top || point.Y >= top+row.height || point.X < left {
 			continue
 		}

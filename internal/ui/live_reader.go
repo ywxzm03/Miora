@@ -54,7 +54,9 @@ type liveReader struct {
 	emptyCodeDelete      liveEmptyCodeDelete
 	blockSelection       liveBlockSelection
 	blockSelectionGen    *ui.Signal[uint64]
+	blockDeleteLanding   liveBlockDeleteLanding
 	editingImage         liveEditingImage
+	autoEditMath         liveAutoEditMath
 	blockLine            int
 	replacements         []editor.Replacement
 	blocks               []editor.Block
@@ -74,6 +76,12 @@ type liveReader struct {
 type liveEditingImage struct {
 	active bool
 	line   int
+}
+
+type liveAutoEditMath struct {
+	active  bool
+	version uint64
+	start   int
 }
 
 func (l *liveReader) isEditingImageLine(line int) bool {
@@ -501,7 +509,9 @@ func (l *liveReader) detach() {
 	l.tableDelete = liveTableDeletePress{}
 	l.emptyCodeDelete = liveEmptyCodeDelete{}
 	l.blockSelection = liveBlockSelection{}
+	l.blockDeleteLanding = liveBlockDeleteLanding{}
 	l.editingImage = liveEditingImage{}
+	l.autoEditMath = liveAutoEditMath{}
 	l.drag = liveBlockDrag{}
 	l.dragSignal = nil
 	l.flushDeferred = nil
@@ -513,6 +523,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	changed := !l.ready || snap.Version() != l.version
 	if changed {
 		l.reconcileBlockSeparators(snap.String())
+		l.blockDeleteLanding.reconcile(snap)
 	}
 	textWidth := l.st.TextWidth()
 	widthChanged := !l.ready || textWidth < l.tableWidth-0.5 || textWidth > l.tableWidth+0.5
@@ -727,7 +738,8 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 			}
 		}
 		compactImageGap := compactImageGaps[blankLine]
-		if compactImageGap || blankLine == insertFirst || blankLine == insertLast {
+		deleteGap := l.blockDeleteLanding.gapAt(blankLine)
+		if compactImageGap || blankLine == insertFirst || blankLine == insertLast || deleteGap > 0 && blankLine != line {
 			styleIndex, ok := styleAt[blankLine]
 			if !ok {
 				styleIndex = len(styles)
@@ -739,6 +751,8 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 			style.LineHeight = 1 / l.st.Font.Size
 			if compactImageGap {
 				style.LineHeight = liveCollapsedLineHeight
+			} else if deleteGap > 0 {
+				style.LineHeight = deleteGap
 			}
 			l.blankSeparators = append(l.blankSeparators, blankLine)
 			continue
@@ -860,6 +874,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	}
 
 	blocks = l.addTableMargins(snap, blocks)
+	blocks = l.blockDeleteLanding.addSpace(blocks)
 	l.blocks = append(blocks, liveBottomPadding(snap.LineCount()-1))
 	l.replacements = replacements
 	l.setTableMotionStyles(styles)
@@ -1391,6 +1406,12 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	if l.tableScrollPointer(ev) {
 		return true
 	}
+	// 右键打开快捷插入菜单时保留原有光标位置，不把光标挪到鼠标点击处
+	if ev.Kind == editor.InputPointerDown && ev.Button == 1 && !l.st.ReadOnly {
+		if _, hit := l.insertMenuTargetAt(ui.Point{X: ev.X, Y: ev.Y}); hit {
+			return true
+		}
+	}
 	if l.blockInsertInput(ev) {
 		return true
 	}
@@ -1703,7 +1724,7 @@ func (l *liveReader) deleteEmptyCodeBlock() bool {
 	if !ok || !l.isEmptyFencedCode(snap, code) {
 		return false
 	}
-	l.deleteBlockLines(snap, code.lines.first, code.lines.last)
+	l.deleteBlockLines(snap, code.lines.first, code.lines.last+1, nil)
 	return true
 }
 
@@ -1754,10 +1775,7 @@ func (l *liveReader) navigateInactiveTableCell(ev editor.InputEvent) bool {
 		if !ok {
 			continue
 		}
-		top := l.lineY(header.line)
-		for i := headerIndex; i < index; i++ {
-			top += l.grid[i].height
-		}
+		top := l.tableRowY(row)
 		if header.maxScrollX() >= 1 {
 			clipLeft := left + header.scrollX
 			if ev.X < clipLeft || ev.X >= clipLeft+header.viewport {

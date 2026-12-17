@@ -315,6 +315,10 @@ func TestLiveBottomImageDeleteSelectsThenDeletes(t *testing.T) {
 			if got, want := st.Buffer.String(), before+"\n"; got != want {
 				t.Fatalf("second delete below image = %q, want %q", got, want)
 			}
+			tt.Advance(time.Second)
+			if st.Cursor() != len(before) || st.CursorShape == editor.CursorNone {
+				t.Fatalf("image deletion left caret at %d with shape %v, want visible caret at %d", st.Cursor(), st.CursorShape, len(before))
+			}
 		})
 	}
 }
@@ -1387,5 +1391,61 @@ func TestLiveImageDeleteAnimatesSmoothly(t *testing.T) {
 	}
 	if st.CursorShape == editor.CursorNone {
 		t.Error("caret was not restored after image delete animation finished")
+	}
+}
+
+func TestLiveImageDeleteCaretAtFormerTopLeft(t *testing.T) {
+	a, tt, _ := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	const before = "前文\n\n\n"
+	const src = "<img src=\"fixture.png\" alt=\"测试图片\">"
+	st.Buffer.Edit(editor.Edit{Start: 0, End: st.Buffer.Len(), Text: before + src})
+	tt.Frame()
+	picture, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("rendered HTML image is missing")
+	}
+	tt.ClickAt(picture.Center())
+	tt.Key(0, ui.KeyDelete)
+	tt.Advance(500 * time.Millisecond)
+
+	r, ok := st.Rect(st.Cursor())
+	field, fieldOK := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok || !fieldOK || !st.Focused() || st.CursorShape == editor.CursorNone || st.Buffer.String() != before {
+		t.Fatalf("delete did not leave an editable line in place: %q at %d", st.Buffer.String(), st.Cursor())
+	}
+	x := field.Bounds.X + r.X
+	y := field.Bounds.Y + float32(st.LineTop(st.CursorPos().Line)-st.ScrollY())
+	if abs(x-picture.X) > 1 || abs(y-picture.Y) > 1 {
+		t.Fatalf("editable line after delete begins at (%v, %v), picture began at (%v, %v)", x, y, picture.X, picture.Y)
+	}
+
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	previous, ok := st.Rect(st.Cursor())
+	if !ok || previous.Y >= r.Y || st.Cursor() != len("前文") || st.Buffer.String() != "前文" {
+		t.Fatalf("Backspace after image deletion = %q at %d, Y=%.1f from %.1f", st.Buffer.String(), st.Cursor(), previous.Y, r.Y)
+	}
+}
+
+func TestLiveImageDeleteThenBackspaceKeepsFollowingTable(t *testing.T) {
+	a, tt, src := openLiveImageFixture(t, false)
+	st := a.ActiveTab().Editor
+	const prose = "前文"
+	const table = "| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |"
+	st.Buffer.Edit(editor.Edit{Start: 0, End: st.Buffer.Len(), Text: prose + "\n\n\n" + src + "\n" + table})
+	tt.Frame()
+	picture, ok := tt.Find("测试图片")
+	if !ok {
+		t.Fatal("rendered image is missing")
+	}
+	tt.ClickAt(picture.Center())
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	if got, want := st.Buffer.String(), prose+"\n\n"+table; got != want || st.Cursor() != len(prose) {
+		t.Fatalf("Backspace after deleting image left %q at %d, want %q at %d", got, st.Cursor(), want, len(prose))
+	}
+	if cells := liveTableCells(tt); len(cells) != 4 {
+		t.Fatalf("following table has %d cells, want 4", len(cells))
 	}
 }

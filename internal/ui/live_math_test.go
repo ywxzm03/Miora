@@ -78,24 +78,57 @@ func TestLiveEmptyMathBlockIsVisibleAndEditable(t *testing.T) {
 	if !ok || placeholder.W <= 0 || placeholder.H <= 0 {
 		t.Fatalf("empty math block placeholder not visible: found=%v rect=%+v", ok, placeholder)
 	}
-	tt.ClickAt(placeholder.Center())
-	tt.Advance(200 * time.Millisecond)
-
 	srcField, ok := tt.AccessByRole(ui.RoleTextField, "公式源码")
-	if !ok || srcField.Value != "$$\n\n$$" {
-		t.Fatalf("empty math source field = %+v, want %q", srcField, "$$\n\n$$")
+	if !ok || !srcField.Focused || srcField.Value != "$$\n\n$$" {
+		t.Fatalf("quick-created math source field = %+v, want focused field with empty math fences", srcField)
 	}
-	if srcField.Focused {
-		t.Error("opening empty math source should not focus the text area before clicking")
-	}
-	tt.ClickAt(srcField.Bounds.Center())
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("$$\nx + y = z\n$$")
-	tt.Key(0, ui.KeyEscape)
+	tt.Type("x + y = z")
+	tt.Key(0, ui.KeyEnter)
 	tt.Advance(200 * time.Millisecond)
 
 	if got := st.Buffer.String(); !strings.Contains(got, "$$\nx + y = z\n$$") {
 		t.Fatalf("edited empty math block = %q", got)
+	}
+	tt.Type("续写")
+	if got := st.Buffer.String(); !strings.Contains(got, "$$\nx + y = z\n$$\n续写") {
+		t.Fatalf("typing after closing math source changed the formula or missed the next line: %q", got)
+	}
+}
+
+func TestLiveNewFormulaCloseRestoresProseFocus(t *testing.T) {
+	for _, dismiss := range []string{"Escape", "点击公式", "点击空白处"} {
+		t.Run(dismiss, func(t *testing.T) {
+			const before = "前文"
+			a, tt := openLiveReader(t, before)
+			st := a.ActiveTab().Editor
+			st.Select(len(before), len(before))
+			tt.Frame()
+			field, _ := tt.AccessByRole(ui.RoleTextField, "")
+			caret, _ := st.Rect(st.Cursor())
+			tt.RightClickAt(ui.Point{X: field.Bounds.X + caret.X + 30, Y: field.Bounds.Y + caret.Center().Y})
+			tt.Advance(250 * time.Millisecond)
+			if err := tt.Click("公式块"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(250 * time.Millisecond)
+			switch dismiss {
+			case "Escape":
+				tt.Key(0, ui.KeyEscape)
+			case "点击公式":
+				formula, ok := tt.AccessByRole(ui.RoleButton, "数学公式")
+				if !ok {
+					t.Fatal("math preview is missing")
+				}
+				tt.ClickAt(formula.Bounds.Center())
+			case "点击空白处":
+				tt.ClickAt(ui.Point{X: field.Bounds.X + 25, Y: field.Bounds.Y + field.Bounds.H - 25})
+			}
+			tt.Advance(250 * time.Millisecond)
+			tt.Type("续写")
+			if got, want := st.Buffer.String(), before+"\n\n$$\n\n$$\n续写"; got != want {
+				t.Fatalf("typing after %s = %q, want %q", dismiss, got, want)
+			}
+		})
 	}
 }
 
@@ -441,6 +474,13 @@ func TestLiveReaderBottomDeleteTwoStepForCodeMathMermaid(t *testing.T) {
 			source := before + tc.block + after
 			a, tt := openLiveReader(t, source)
 			st := a.ActiveTab().Editor
+			blockLine := 2
+			if tc.name == "code" {
+				blockLine++
+			}
+			blockTop := float32(st.LineTop(blockLine))
+			proseCaret, _ := st.Rect(0)
+			textInset := proseCaret.Y - float32(st.LineTop(0)-st.ScrollY())
 
 			// Place caret on the empty line directly below the block.
 			at := len(before) + len(tc.block) + 1
@@ -481,9 +521,48 @@ func TestLiveReaderBottomDeleteTwoStepForCodeMathMermaid(t *testing.T) {
 			if got := st.Buffer.String(); got != want {
 				t.Fatalf("second Backspace left %q, want %q", got, want)
 			}
-			if st.CursorShape == editor.CursorNone {
-				t.Fatal("caret remained hidden after deleting block")
+			if st.Cursor() != len("前文\n") || st.CursorShape == editor.CursorNone {
+				t.Fatalf("deleting %s left caret at %d with shape %v, want visible caret at the start of the blank line", tc.name, st.Cursor(), st.CursorShape)
+			}
+			if r, ok := st.Rect(st.Cursor()); !ok || abs(r.Y+float32(st.ScrollY())-textInset-blockTop) > 1 {
+				t.Fatalf("caret after deleting %s = %v, want an editable line starting at %.1f", tc.name, r, blockTop)
 			}
 		})
+	}
+}
+
+func TestLiveReaderDeletingFirstBlockKeepsCaretBeforeNextBlock(t *testing.T) {
+	const code = "```\nalpha\n```\n"
+	const math = "$$\nx + y\n$$\n"
+	a, tt := openLiveReader(t, code+"\n"+math)
+	st := a.ActiveTab().Editor
+	st.Select(len(code), len(code))
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	if st.Buffer.String() != "\n"+math || st.Cursor() != 0 || st.CursorShape == editor.CursorNone {
+		t.Fatalf("deleting first block left source %q and caret %d with shape %v", st.Buffer.String(), st.Cursor(), st.CursorShape)
+	}
+	tt.Type("New")
+	if got := st.Buffer.String(); got != "New\n"+math {
+		t.Fatalf("typing after deletion produced %q", got)
+	}
+}
+
+func TestLiveReaderDeletingLastBlockKeepsParagraphSeparation(t *testing.T) {
+	const before = "前文\n\n"
+	const math = "$$\nx + y\n$$\n"
+	a, tt := openLiveReader(t, before+math)
+	st := a.ActiveTab().Editor
+	st.Select(st.Buffer.Len(), st.Buffer.Len())
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	if st.Buffer.String() != before || st.Cursor() != len(before) || st.CursorShape == editor.CursorNone {
+		t.Fatalf("deleting last block left source %q and caret %d with shape %v", st.Buffer.String(), st.Cursor(), st.CursorShape)
+	}
+	tt.Type("New")
+	if got := st.Buffer.String(); got != before+"New" {
+		t.Fatalf("typing after deletion produced %q", got)
 	}
 }

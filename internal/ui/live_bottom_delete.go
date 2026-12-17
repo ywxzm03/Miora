@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/mdxeditor"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -25,6 +26,121 @@ type liveBlockSelection struct {
 	lastLine   int
 	row        int
 	caret      int
+}
+
+type liveBlockDeleteLanding struct {
+	line, at      int
+	firstGap      int
+	gaps          []float32
+	above         float32
+	prefix        string
+	removedLine   int
+	removedSource string
+}
+
+// rememberBlockDeleteLanding keeps the spacing that was visible above the
+// block, even when removing it changes how Markdown classifies the blank lines.
+func (l *liveReader) rememberBlockDeleteLanding(snap editor.Snapshot, caret, removedLine int, top float32) {
+	line := snap.LineOf(caret)
+	first := line
+	for first > 0 && strings.TrimSpace(snap.Line(first-1)) == "" {
+		first--
+	}
+	landing := liveBlockDeleteLanding{
+		line: line, at: caret, firstGap: first,
+		above:         max(0, top-l.lineY(line)),
+		prefix:        snap.Slice(snap.LineStart(max(0, first-1)), caret),
+		removedLine:   removedLine,
+		removedSource: snap.Line(removedLine),
+	}
+	for _, style := range l.st.LineStyles() {
+		if style.Line >= line {
+			break
+		}
+		if style.Line >= first && style.Navigation.Skip && style.LineHeight > 0 && style.LineHeight < l.st.LineHeight {
+			if landing.gaps == nil {
+				landing.gaps = make([]float32, line-first)
+			}
+			landing.gaps[style.Line-first] = style.LineHeight
+		}
+	}
+	l.blockDeleteLanding = landing
+}
+
+func (g *liveBlockDeleteLanding) reconcile(snap editor.Snapshot) {
+	if g.above == 0 && len(g.gaps) == 0 {
+		return
+	}
+	if g.line >= snap.LineCount() || snap.LineStart(g.line) != g.at ||
+		snap.Slice(snap.LineStart(max(0, g.firstGap-1)), g.at) != g.prefix ||
+		snap.Line(g.removedLine) == g.removedSource {
+		*g = liveBlockDeleteLanding{}
+	}
+}
+
+func (g liveBlockDeleteLanding) gapAt(line int) float32 {
+	i := line - g.firstGap
+	if i >= 0 && i < len(g.gaps) {
+		return g.gaps[i]
+	}
+	return 0
+}
+
+func (g liveBlockDeleteLanding) addSpace(blocks []editor.Block) []editor.Block {
+	if g.above <= 0 {
+		return blocks
+	}
+	return append(blocks, editor.Block{
+		Line: g.line, Above: true, Height: g.above,
+		Content: func(el ui.Element, _ editor.Block) { el.Style(s.Height(g.above)) },
+	})
+}
+
+// backspaceFromBlockLanding removes the collapsed separators as one visible line break.
+func (l *liveReader) backspaceFromBlockLanding(snap editor.Snapshot, at int, ev editor.InputEvent) bool {
+	g := &l.blockDeleteLanding
+	if len(g.gaps) == 0 || at != g.at || g.line == 0 || snap.Line(g.line) != "" ||
+		l.st.InputCommand(ev) != editor.Backspace {
+		return false
+	}
+
+	first := g.line
+	for g.gapAt(first-1) > 0 {
+		first--
+	}
+	target := max(0, first-1)
+	start := 0
+	if first > 0 {
+		start = snap.LineEnd(target)
+		rowStart := snap.LineStart(target)
+		_, image := l.imageBlockAt(snap, rowStart)
+		_, code := l.codeAtLine(target)
+		if image || code || l.tableEndsAt(target) || l.opaqueBlockAt(snap, rowStart) {
+			// 保留前一个块的分隔，后续删除仍走块下方的两段式交互
+			if first == g.line {
+				return false
+			}
+			target = g.line - 1
+			start = snap.LineEnd(target)
+		}
+	}
+	end := at
+	if first > 0 && start < at-1 && strings.TrimSpace(snap.Line(g.line+1)) != "" {
+		// 留一条空行隔开后文，尤其是紧邻的图片或表格
+		end--
+	}
+
+	remaining := max(0, target-g.firstGap)
+	if remaining == 0 {
+		*g = liveBlockDeleteLanding{}
+	} else {
+		g.gaps = g.gaps[:remaining]
+		g.line, g.at = target, snap.LineStart(target)
+		g.above = 0
+		g.prefix = snap.Slice(snap.LineStart(max(0, g.firstGap-1)), g.at)
+	}
+	l.st.Select(start, end)
+	return l.st.Run(editor.Backspace)
 }
 
 // bottomDeleteInput turns a delete below an image, table, code, math, or Mermaid
@@ -53,7 +169,7 @@ func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 			case liveSelectMarkdownTable:
 				l.deleteWholeTable(snap, selected.row)
 			case liveSelectBlock, liveSelectCode:
-				l.deleteBlockLines(snap, selected.firstLine, selected.lastLine)
+				l.deleteBlockLines(snap, selected.firstLine, selected.lastLine+1, nil)
 			}
 		}
 		// 选中块时光标已经锚定在它下方的空行
@@ -113,7 +229,7 @@ func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 		return true
 	}
 	l.clearBlockSelection()
-	return false
+	return l.backspaceFromBlockLanding(snap, sel.Head, ev)
 }
 
 func (b liveBlock) isMermaidBlock() bool {
@@ -128,32 +244,39 @@ func (b liveBlock) supportsBottomSelect() bool {
 	return b.isHTMLTable() || b.kind == parser.MathBlock || b.isMermaidBlock()
 }
 
-func (l *liveReader) deleteBlockLines(snap editor.Snapshot, firstLine, lastLine int) {
-	if firstLine < 0 || lastLine < firstLine || lastLine >= snap.LineCount() {
-		return
+func (l *liveReader) deleteBlockLines(snap editor.Snapshot, firstLine, nextLine int, animate func(int, int)) {
+	blankBefore := firstLine > 0 && snap.Line(firstLine-1) == ""
+	blankAfter := nextLine < snap.LineCount() && snap.Line(nextLine) == ""
+	followingLine := nextLine
+	if blankAfter {
+		followingLine++
 	}
-	nextLine := lastLine + 1
-	if nextLine < snap.LineCount()-1 && snap.Line(nextLine) == "" && (firstLine == 0 || snap.Line(firstLine-1) == "") {
+	followingBlock := followingLine < snap.LineCount() && (l.tableRowAt(followingLine) >= 0 ||
+		l.inCode(snap.LineStart(followingLine)) || l.imageStartsAt(snap, followingLine) || l.opaqueBlockAt(snap, snap.LineStart(followingLine)))
+	removeTrailingBlank := blankAfter && nextLine < snap.LineCount()-1 && (blankBefore || firstLine == 0 && !followingBlock)
+	if removeTrailingBlank {
 		nextLine++
 	}
 	start := snap.LineStart(firstLine)
-	end := snap.Len()
-	if nextLine < snap.LineCount() {
-		end = snap.LineStart(nextLine)
-		if nextLine == snap.LineCount()-1 && snap.Line(nextLine) == "" && firstLine > 0 && snap.Line(firstLine-1) == "" {
-			start = snap.LineStart(firstLine - 1)
-		}
-	} else if firstLine > 0 && snap.Line(firstLine-1) == "" {
-		start = snap.LineStart(firstLine - 1)
+	caret := start
+	var replacement string
+	if blankBefore && (removeTrailingBlank || followingBlock && !blankAfter) {
+		// 复用保留下来的分隔行，光标仍在原块位置的左侧
+		caret = snap.LineStart(firstLine - 1)
+	} else if followingBlock && !blankAfter {
+		replacement = "\n"
 	}
-	caret := 0
-	for line := firstLine - 1; line >= 0; line-- {
-		if strings.Trim(snap.Line(line), " \t") != "" {
-			caret = snap.LineEnd(line)
-			break
-		}
+	top := l.lineY(firstLine)
+	if row := l.tableRowAt(firstLine); row >= 0 && l.grid[row].header {
+		top = l.tableRowY(l.grid[row])
+	} else if code, ok := l.codeAtLine(firstLine); ok {
+		top = l.lineY(code.body.first)
 	}
-	l.st.Buffer.Edit(editor.Edit{Start: start, End: end})
+	l.rememberBlockDeleteLanding(snap, caret, firstLine, top)
+	if animate != nil {
+		animate(nextLine, snap.LineOf(caret))
+	}
+	l.st.Buffer.Edit(editor.Edit{Start: start, End: snap.LineStart(nextLine), Text: replacement})
 	l.st.Select(caret, caret)
 	l.st.Refresh()
 }

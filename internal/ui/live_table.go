@@ -365,8 +365,20 @@ func (l *liveReader) wideTableFrame(header *liveGridRow) (ui.Rect, bool) {
 	}
 	left, ok := l.tableLeft(*header)
 	last := l.grid[l.tableRowAt(header.line)+header.rowCount-1]
-	top := l.lineY(header.line)
-	return ui.Rect{X: left + header.scrollX, Y: top, W: header.viewport, H: l.lineY(last.line) + last.height - top}, ok
+	top := l.tableRowY(*header)
+	return ui.Rect{X: left + header.scrollX, Y: top, W: header.viewport, H: l.tableRowY(last) + last.height - top}, ok
+}
+
+func (l *liveReader) tableTopMargin(row liveGridRow) float32 {
+	if row.header && row.line > 0 && !(l.blockInsert.active && l.blockInsert.top && l.blockInsert.blockStart == row.start) {
+		return liveTableMargin
+	}
+	return 0
+}
+
+// tableRowY excludes the empty space above the header from the table frame.
+func (l *liveReader) tableRowY(row liveGridRow) float32 {
+	return l.lineY(row.line) + l.tableTopMargin(row)
 }
 
 // tableLeft returns the table's unscrolled left edge in editor coordinates.
@@ -812,8 +824,8 @@ func (l *liveReader) addTableMargins(snap editor.Snapshot, blocks []editor.Block
 	for i := 0; i < len(l.grid); {
 		header := l.grid[i]
 		last := l.grid[i+header.rowCount-1]
-		if header.line > 0 && !(l.blockInsert.active && l.blockInsert.top && l.blockInsert.blockStart == header.start) {
-			blocks = append(blocks, editor.Block{Line: header.line, Above: true, Height: liveTableMargin, Content: spacer})
+		if above := l.tableTopMargin(header); above > 0 {
+			blocks = append(blocks, editor.Block{Line: header.line, Above: true, Height: above, Content: spacer})
 		}
 		if last.line+1 < snap.LineCount() {
 			blocks = append(blocks, editor.Block{Line: last.line, Height: liveTableMargin, Content: spacer})
@@ -847,8 +859,8 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 			if !ok {
 				continue
 			}
-			top := l.lineY(header.line)
-			bottom := l.lineY(tail.line) + tail.height
+			top := l.tableRowY(header)
+			bottom := l.tableRowY(tail) + tail.height
 			box := ui.Rect{X: bounds.X + left, Y: bounds.Y + top, W: header.width, H: bottom - top}
 			frame := box
 			if header.maxScrollX() >= 1 {

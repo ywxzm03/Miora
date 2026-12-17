@@ -291,10 +291,36 @@ func (l *liveReader) isEmptyFencedCode(snap editor.Snapshot, code liveCode) bool
 	return true
 }
 
-// codeInput keeps editing commands inside the code body at its first and last offsets.
+// codeInput keeps editing commands inside the code body at its first and last offsets,
+// exits the code block on Enter, and inserts a newline inside on Shift+Enter.
 func (l *liveReader) codeInput(ev editor.InputEvent, previousDelete liveEmptyCodeDelete) bool {
 	if len(l.codes) == 0 || l.st.ReadOnly || ev.Kind != editor.InputKeyDown && ev.Kind != editor.InputCommand {
 		return false
+	}
+	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && (ev.Mods == 0 || ev.Mods == ui.Shift) {
+		if len(l.st.Selections()) != 1 {
+			return false
+		}
+		sel := l.st.Selection()
+		snap := l.st.Buffer.Snapshot()
+		line := snap.LineOf(sel.Head)
+		code, ok := l.codeAtLine(line)
+		if !ok || !code.body.contains(line) {
+			return false
+		}
+		if ev.Mods == 0 {
+			return l.exitCodeBlockBelow(snap, code)
+		}
+		first, last := snap.LineOf(min(sel.Anchor, sel.Head)), snap.LineOf(max(sel.Anchor, sel.Head))
+		if !code.body.contains(first) || !code.body.contains(last) {
+			return true
+		}
+		if prefix, body, quoted := nestedQuoteLineContent(snap.Line(first)); quoted {
+			indent := body[:len(body)-len(strings.TrimLeft(body, " \t"))]
+			l.st.Insert("\n" + prefix + indent)
+			return true
+		}
+		return l.st.Run(editor.Newline)
 	}
 	cmd := l.st.InputCommand(ev)
 	switch cmd {
@@ -333,4 +359,22 @@ func (l *liveReader) codeInput(ev editor.InputEvent, previousDelete liveEmptyCod
 		return code.closed && sel.Head >= snap.LineEnd(code.body.last)
 	}
 	return false
+}
+
+func (l *liveReader) exitCodeBlockBelow(snap editor.Snapshot, code liveCode) bool {
+	afterLine := code.lines.last + 1
+	switch {
+	case afterLine >= snap.LineCount():
+		end := snap.LineEnd(code.lines.last)
+		l.st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
+		l.st.Select(end+1, end+1)
+	case strings.TrimSpace(snap.Line(afterLine)) == "":
+		at := snap.LineStart(afterLine)
+		l.st.Select(at, at)
+	default:
+		at := snap.LineStart(afterLine)
+		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n"})
+		l.st.Select(at, at)
+	}
+	return true
 }

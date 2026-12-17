@@ -10,6 +10,28 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestLiveReaderTableHeaderFillsToTopBorder(t *testing.T) {
+	const source = "前文\n\n| | |\n| --- | --- |\n| | |\n"
+	a, tt := openLiveReader(t, source)
+	field, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatal("live editor is missing")
+	}
+	st := a.ActiveTab().Editor
+	top := int(field.Bounds.Y + float32(st.LineTop(2)-st.ScrollY()))
+	x := int(field.Bounds.X + st.TextX() + 40)
+	frame := tt.Image()
+	paper := frame.RGBAAt(x, top-1)
+	beforeHeader := frame.RGBAAt(x, top+2)
+	header := frame.RGBAAt(x, top+20)
+	if paper == header || beforeHeader != paper {
+		t.Fatalf("expected paper above table: paper=%v before header=%v header=%v", paper, beforeHeader, header)
+	}
+	if got := frame.RGBAAt(x, top+10); got != header {
+		t.Fatalf("fill immediately below table border = %v, want header gray %v", got, header)
+	}
+}
+
 func TestLiveReaderWideTableScrollsWithoutMovingProse(t *testing.T) {
 	var headings, divider, cells []string
 	for column := range 16 {

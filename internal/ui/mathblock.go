@@ -23,12 +23,12 @@ func displayMathView(mathRenderer *media.MathRenderer, th *markdown.Theme, tex s
 			Style(
 				s.Width(s.Fill),
 				s.Align(s.Center),
-				s.Padding(10, 14),
-				s.Radius(6),
-				s.Background(appPalette.CardBg),
+				s.Padding(14, 16),
+				s.Radius(8),
+				s.Background(th.CodeBlockBackground),
 				s.BorderWidth(1),
 				s.BorderStyle(s.Solid),
-				s.BorderColor(appPalette.BorderSubtle),
+				s.BorderColor(appPalette.ButtonBorder),
 			).
 			Children(func() {
 				emptyMathPlaceholderView(th)
@@ -78,19 +78,25 @@ func displayMathContent(mathRenderer *media.MathRenderer, th *markdown.Theme, te
 }
 
 func emptyMathPlaceholderView(th *markdown.Theme) {
-	ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-		ui.Text("f(x)").Style(
-			s.Font(th.CodeFont),
-			s.FontSize(12.5),
-			s.LineHeight(1.3),
-			s.Italic(true),
-			s.TextColor(appPalette.TextMuted),
-			s.LetterSpacing(0),
-		).Unselectable()
+	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Box().Style(
+			s.Padding(2, 7),
+			s.Radius(5),
+			s.Background(appPalette.PillBg),
+		).Children(func() {
+			ui.Text("f(x)").Style(
+				s.Font(th.CodeFont),
+				s.FontSize(12),
+				s.LineHeight(1.2),
+				s.Italic(true),
+				s.TextColor(appPalette.TextSecondary),
+				s.LetterSpacing(0),
+			).Unselectable()
+		})
 		ui.Text(l10n.T("点击输入数学公式")).Style(
-			s.FontSize(12.5),
+			s.FontSize(13),
 			s.LineHeight(1.3),
-			s.TextColor(appPalette.TextMuted),
+			s.TextColor(appPalette.TextSecondary),
 			s.LetterSpacing(0),
 		).Unselectable()
 	})

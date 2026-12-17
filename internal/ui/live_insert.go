@@ -39,29 +39,34 @@ func (l *liveReader) insertLiveBlock(text string, caretInText int, block bool) {
 			l.st.Select(caret, caret)
 			return
 		}
-		prefix, suffix := "", ""
-		if block && line > 0 && strings.TrimSpace(snap.Line(line-1)) != "" {
-			prefix = "\n"
-		}
+		suffix := ""
 		if block && line+1 < snap.LineCount() && strings.TrimSpace(snap.Line(line+1)) != "" {
 			suffix = "\n"
 		}
 		l.st.Select(lineStart, lineEnd)
-		l.st.Insert(prefix + text + suffix)
-		caret := lineStart + len(prefix) + caretInText
+		l.st.Insert(text + suffix)
+		caret := lineStart + caretInText
 		l.st.Select(caret, caret)
 		return
 	}
-	prefix := "\n"
-	suffix := ""
-	if block {
-		prefix = "\n\n"
-		if line+1 < snap.LineCount() && strings.TrimSpace(snap.Line(line+1)) != "" {
-			suffix = "\n"
+	prefix, suffix := "", ""
+	if head > lineStart {
+		prefix = "\n"
+		if block {
+			prefix += "\n"
 		}
+	} else if block && line > 0 && strings.TrimSpace(snap.Line(line-1)) != "" {
+		prefix = "\n"
 	}
-	l.st.Select(lineEnd, lineEnd)
+	if head < lineEnd {
+		suffix = "\n"
+		if block {
+			suffix += "\n"
+		}
+	} else if block && line+1 < snap.LineCount() && strings.TrimSpace(snap.Line(line+1)) != "" {
+		suffix = "\n"
+	}
 	l.st.Insert(prefix + text + suffix)
-	caret := lineEnd + len(prefix) + caretInText
+	caret := head + len(prefix) + caretInText
 	l.st.Select(caret, caret)
 }
