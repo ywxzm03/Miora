@@ -729,6 +729,12 @@ func (st *State) OpenFindReplace() {
 	st.ed.openFindReplace()
 }
 
+// ToggleFindReplace shows or hides the replacement row while the find bar is open.
+func (st *State) ToggleFindReplace() {
+	st.ensure()
+	st.ed.toggleFindReplace()
+}
+
 // ReplaceOne replaces the current match and advances to the next.
 func (st *State) ReplaceOne() {
 	st.ensure()

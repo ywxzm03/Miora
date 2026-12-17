@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mdx/internal/app"
@@ -307,6 +308,52 @@ func TestFindBarReplaceRowExpandsSmoothlyWithoutChangingWidth(t *testing.T) {
 	}
 	if expanded.X != bar.X || expanded.W != bar.W {
 		t.Fatalf("expanded bar width = %+v, want width %g at X %g", expanded, bar.W, bar.X)
+	}
+
+	tt.Key(ui.Cmd, ui.KeyR)
+	tt.Advance(300 * time.Millisecond)
+	if st.FindReplacing() || !st.FindOpen() {
+		t.Fatal("second Cmd+R must close only the replace row")
+	}
+	tt.Type("no match")
+	if st.FindQuery().Text != "no match" || !tt.HasExactText("0/0") {
+		t.Fatal("collapsing the replace row did not return focus to the query")
+	}
+}
+
+func TestFindBarShowsTextCursorOnlyInInputs(t *testing.T) {
+	_, tt := openLiveReader(t, "software\n")
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("missing")
+	tt.Key(ui.Cmd, ui.KeyR)
+	tt.Advance(300 * time.Millisecond)
+	bar, ok := tt.Find("Find")
+	if !ok {
+		t.Fatal("find bar is missing")
+	}
+	tt.MoveTo(ui.Point{X: bar.X + 3, Y: bar.Y + 3})
+	if got := tt.Cursor(); got != s.CursorDefault {
+		t.Errorf("find bar background cursor = %v, want arrow", got)
+	}
+	for _, target := range []struct {
+		label string
+		shape s.CursorShape
+	}{
+		{"查找", s.CursorText},
+		{"替换为", s.CursorText},
+		{"0/0", s.CursorDefault},
+		{"关闭查找", s.CursorDefault},
+		{"全部替换", s.CursorDefault},
+	} {
+		bounds, ok := tt.Find(target.label)
+		if !ok {
+			t.Errorf("%q is missing", target.label)
+			continue
+		}
+		tt.MoveTo(bounds.Center())
+		if got := tt.Cursor(); got != target.shape {
+			t.Errorf("cursor over %q = %v, want %v", target.label, got, target.shape)
+		}
 	}
 }
 

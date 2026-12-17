@@ -12,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
@@ -98,7 +99,7 @@ func (l *liveReader) imageInput(ev editor.InputEvent) bool {
 	snap := l.st.Buffer.Snapshot()
 	block, found := l.imageBlockAt(snap, sel.Head)
 	if !found {
-		return false
+		return l.keepHTMLImageSeparator(snap, sel.Head, ev.Key)
 	}
 	if ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete {
 		_, item, ok := imageItemAt(block.images, sel.Head)
@@ -124,6 +125,45 @@ func (l *liveReader) imageInput(ev editor.InputEvent) bool {
 		}
 	}
 	return false
+}
+
+// keepHTMLImageSeparator keeps a standalone HTML image out of the preceding paragraph.
+func (l *liveReader) keepHTMLImageSeparator(snap editor.Snapshot, at int, key ui.Key) bool {
+	line := snap.LineOf(at)
+	blank := func(line int) bool { return strings.TrimSpace(snap.Line(line)) == "" }
+	gap := line
+	switch key {
+	case ui.KeyBackspace:
+		if at != snap.LineStart(line) || !blank(line) {
+			return false
+		}
+	case ui.KeyDelete:
+		if at != snap.LineEnd(line) {
+			return false
+		}
+		if !blank(line) {
+			gap++
+		}
+	default:
+		return false
+	}
+	if gap == 0 || gap+1 >= snap.LineCount() || !blank(gap) || blank(gap-1) {
+		return false
+	}
+	imageStart := snap.LineStart(gap + 1)
+	block, ok := l.imageBlockAt(snap, imageStart)
+	if !ok || block.kind != parser.HTMLBlock {
+		return false
+	}
+	if key == ui.KeyBackspace {
+		end := snap.LineEnd(gap - 1)
+		l.st.Select(end, end)
+	} else if line == gap {
+		if _, item, ok := imageItemAt(block.images, imageStart); ok {
+			l.st.Select(item.End, item.End)
+		}
+	}
+	return true
 }
 
 func (l *liveReader) moveImageVertical(snap editor.Snapshot, block liveBlock, forward bool) {

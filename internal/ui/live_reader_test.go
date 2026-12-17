@@ -1777,6 +1777,50 @@ func TestLiveReaderListPrefixIsAtomic(t *testing.T) {
 	}
 }
 
+func TestLiveReaderCaretSkipsNestedListIndent(t *testing.T) {
+	for _, test := range []struct {
+		name, source string
+		line         int
+	}{
+		{"unordered", "- 一级\n\t- 二级\n\t\t- 三级\n", 2},
+		{"ordered", "1. 一级\n\t1. 二级\n\t\t1. 三级\n", 2},
+		{"empty unordered", "- 一级\n\t- 二级\n\t\t- 三级\n\t\t\t- \n", 3},
+		{"empty ordered", "1. 一级\n\t1. 二级\n\t\t1. 三级\n\t\t\t1. \n", 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, test.source)
+			st := a.ActiveTab().Editor
+			snap := st.Buffer.Snapshot()
+			start := snap.LineStart(test.line)
+			body := start + len(strings.TrimSuffix(snap.Line(test.line), "三级"))
+			field, ok := tt.AccessByRole(ui.RoleTextField, "")
+			prefix, placed := st.Rect(start)
+			if !ok || !placed {
+				t.Fatal("nested item is outside the editor")
+			}
+			tt.ClickAt(ui.Point{X: field.Bounds.X + prefix.X - 4, Y: field.Bounds.Y + prefix.Y + prefix.H/2})
+			if got := st.Cursor(); got != body {
+				t.Errorf("indent click landed at %d, want %d", got, body)
+			}
+			for _, key := range []ui.Key{ui.KeyHome, ui.KeyLeft} {
+				st.Select(body, body)
+				tt.Key(0, key)
+				if got := st.Cursor(); got != body {
+					t.Errorf("key %v landed at %d, want %d", key, got, body)
+				}
+			}
+			st.Select(snap.LineEnd(test.line-1), snap.LineEnd(test.line-1))
+			tt.Key(0, ui.KeyRight)
+			if got := st.Cursor(); got != body {
+				t.Errorf("right arrow from previous item landed at %d, want %d", got, body)
+			}
+			if got := st.Buffer.String(); got != test.source {
+				t.Errorf("navigation changed Markdown to %q", got)
+			}
+		})
+	}
+}
+
 func TestLiveReaderHeadingUsesPreviewTypography(t *testing.T) {
 	const source = "正文\n\n## 标题\n\n下一段\n"
 	a, _ := openLiveReader(t, source)
@@ -2967,6 +3011,183 @@ func TestLiveReaderListTabCyclesMarkersAndVisualIndent(t *testing.T) {
 		const want = "- 一级项\n\t- 二级项\n\t\t- 三级项\n\t\t\t- 四级项\n\t\t\t\t- 五级项\n\n1. 一级项\n\t1. 二级项\n\t\t1. 三级项\n\t\t\t1. 四级项\n"
 		if got := st.Buffer.String(); got != want {
 			t.Fatalf("rapid Tab + Down sequence =\n%q\nwant:\n%q", got, want)
+		}
+	})
+}
+
+func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
+	t.Run("unordered", func(t *testing.T) {
+		const source = "- 一\n\t- 二\n\t\t- 三\n\t\t- \n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		st.Select(len(source)-1, len(source)-1)
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		const want = "- 一\n\t- 二\n\t\t- 三\n\t\t\t- \n"
+		if got := st.Buffer.String(); got != want {
+			t.Fatalf("Tab on empty nested item = %q, want %q", got, want)
+		}
+		tt.Frame()
+
+		snap := st.Buffer.Snapshot()
+		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
+		live.projection.read(snap, markdownTheme())
+		var mark *liveMarker
+		for i := range live.projection.markers {
+			candidate := &live.projection.markers[i]
+			if candidate.unordered && snap.LineOf(candidate.Start) == 3 {
+				mark = candidate
+				break
+			}
+		}
+		if mark == nil {
+			t.Fatal("empty nested item has no list marker after Tab")
+		}
+		if mark.depth != 3 || !mark.synthetic {
+			t.Fatalf("empty nested marker = %+v, want synthetic depth 3", *mark)
+		}
+		if _, ok := tt.Find("无序列表空心方块点"); !ok {
+			t.Error("depth-3 unordered item does not render the hollow square bullet")
+		}
+		style3, ok := liveLineStyle(st, 3)
+		if !ok || style3.Navigation.Skip {
+			t.Fatalf("empty nested item style = %+v, ok=%v", style3, ok)
+		}
+		style2, _ := liveLineStyle(st, 2)
+		if style3.Inset <= style2.Inset {
+			t.Errorf("empty nested inset = %.1f, want deeper than %.1f", style3.Inset, style2.Inset)
+		}
+		if style2.LineHeight == markdownTheme().LineHeight {
+			t.Error("previous list item was misread as a Setext heading")
+		}
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("Backspace on empty nested item = %q, want %q", got, source)
+		}
+	})
+
+	t.Run("ordered", func(t *testing.T) {
+		const source = "1. 甲\n\t1. 乙\n\t\t1. 丙\n\t\t2. \n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		st.Select(len(source)-1, len(source)-1)
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		const want = "1. 甲\n\t1. 乙\n\t\t1. 丙\n\t\t\t1. \n"
+		if got := st.Buffer.String(); got != want {
+			t.Fatalf("Tab on empty ordered item = %q, want %q", got, want)
+		}
+		tt.Frame()
+
+		snap := st.Buffer.Snapshot()
+		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
+		live.projection.read(snap, markdownTheme())
+		var mark *liveMarker
+		for i := range live.projection.markers {
+			candidate := &live.projection.markers[i]
+			if candidate.ordered && snap.LineOf(candidate.Start) == 3 {
+				mark = candidate
+				break
+			}
+		}
+		if mark == nil {
+			t.Fatal("empty ordered item has no list marker after Tab")
+		}
+		if mark.depth != 3 || mark.displayLabel != "1." || !mark.synthetic {
+			t.Fatalf("empty ordered marker = %+v, want synthetic depth 3 label 1.", *mark)
+		}
+		if _, ok := tt.Find("拖动有序列表项 1."); !ok {
+			t.Error("depth-3 ordered item does not render the numeric label")
+		}
+		style3, ok := liveLineStyle(st, 3)
+		if !ok || style3.Navigation.Skip {
+			t.Fatalf("empty ordered item style = %+v, ok=%v", style3, ok)
+		}
+		style2, _ := liveLineStyle(st, 2)
+		if style3.Inset <= style2.Inset {
+			t.Errorf("empty ordered inset = %.1f, want deeper than %.1f", style3.Inset, style2.Inset)
+		}
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("Backspace on empty ordered item = %q, want %q", got, source)
+		}
+	})
+
+	t.Run("cycle_continues_at_next_depth", func(t *testing.T) {
+		const unordered = "- 一\n\t- 二\n\t\t- 三\n\t\t\t- 四\n\t\t\t- \n"
+		a, tt := openLiveReader(t, unordered)
+		st := a.ActiveTab().Editor
+		st.Select(len(unordered)-1, len(unordered)-1)
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		snap := st.Buffer.Snapshot()
+		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
+		live.projection.read(snap, markdownTheme())
+		found := false
+		for _, mark := range live.projection.markers {
+			if mark.unordered && snap.LineOf(mark.Start) == 4 {
+				found = true
+				if mark.depth != 4 {
+					t.Errorf("depth-4 unordered item depth = %d, want 4", mark.depth)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("empty unordered item lost its marker at depth 4")
+		}
+
+		const ordered = "1. 甲\n\t1. 乙\n\t\t1. 丙\n\t\t\t1. 丁\n\t\t\t1. \n"
+		a2, tt2 := openLiveReader(t, ordered)
+		st2 := a2.ActiveTab().Editor
+		st2.Select(len(ordered)-1, len(ordered)-1)
+		tt2.Frame()
+		tt2.Key(0, ui.KeyTab)
+		tt2.Frame()
+		snap2 := st2.Buffer.Snapshot()
+		live2 := newLiveReader(a2.ActiveTab(), newViewBridge(nil), nil, nil)
+		live2.projection.read(snap2, markdownTheme())
+		found = false
+		for _, mark := range live2.projection.markers {
+			if mark.ordered && snap2.LineOf(mark.Start) == 4 {
+				found = true
+				if mark.depth != 4 || mark.displayLabel != "a." {
+					t.Errorf("depth-4 ordered marker = %+v, want depth 4 label a.", mark)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("empty ordered item lost its marker at depth 4")
+		}
+	})
+
+	t.Run("synthetic_sibling_can_indent", func(t *testing.T) {
+		const source = "1. 甲\n\t1. 乙\n\t\t1. 丙\n\t\t\t1. \n\t\t\t1. \n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.LastIndex(source, "1. ") + 2
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		const want = "1. 甲\n\t1. 乙\n\t\t1. 丙\n\t\t\t1. \n\t\t\t\t1. \n"
+		if got := st.Buffer.String(); got != want {
+			t.Fatalf("Tab on synthetic sibling = %q, want %q", got, want)
+		}
+		tt.Frame()
+		snap := st.Buffer.Snapshot()
+		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
+		live.projection.read(snap, markdownTheme())
+		found := false
+		for _, mark := range live.projection.markers {
+			if mark.ordered && snap.LineOf(mark.Start) == 4 {
+				found = true
+				if mark.depth != 4 || mark.displayLabel != "a." {
+					t.Errorf("synthetic sibling marker = %+v, want depth 4 label a.", mark)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("indented synthetic sibling lost its marker")
 		}
 	})
 }

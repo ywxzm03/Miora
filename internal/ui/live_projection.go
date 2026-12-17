@@ -37,6 +37,10 @@ type liveMarker struct {
 	editor.Replacement
 	ordered      bool
 	unordered    bool
+	synthetic    bool
+	canIndent    bool
+	parentIndent int
+	unindentNum  int
 	definition   bool
 	task         parser.Task
 	taskOffset   int
@@ -48,6 +52,38 @@ type liveMarker struct {
 	formula      string
 	footnote     string
 	displayLabel string
+}
+
+type liveListLine struct {
+	contentStart  int
+	markerStart   int
+	tokenEnd      int
+	markerEnd     int
+	indentBytes   int
+	indentCols    int
+	contentIndent int
+	ordered       bool
+	marker        byte
+	depth         int
+	ordinal       int
+	empty         bool
+}
+
+type liveSyntheticList struct {
+	liveListLine
+	parentIndent int
+	canIndent    bool
+	unindentNum  int
+}
+
+type liveListStackEntry struct {
+	indentCols    int
+	contentIndent int
+	indentBytes   int
+	depth         int
+	ordinal       int
+	ordered       bool
+	marker        byte
 }
 
 type liveBlock struct {
@@ -137,6 +173,7 @@ func (p *liveProjection) read(snap editor.Snapshot, th *markdownview.Theme) {
 	d := p.doc
 	src := snap.String()
 	d.Set(src)
+	syntheticLists := p.findSyntheticLists(snap)
 	p.markers = p.markers[:0]
 	p.headings = p.headings[:0]
 	p.blocks = p.blocks[:0]
@@ -230,10 +267,12 @@ func (p *liveProjection) read(snap editor.Snapshot, th *markdownview.Theme) {
 				if underlineLine <= line || !isSetextUnderline(snap.Line(underlineLine)) {
 					continue
 				}
-				for ln := line; ln < underlineLine; ln++ {
-					p.headings = append(p.headings, liveHeading(th, ln, b.Level))
+				if _, synthetic := syntheticLists[underlineLine]; !synthetic {
+					for ln := line; ln < underlineLine; ln++ {
+						p.headings = append(p.headings, liveHeading(th, ln, b.Level))
+					}
+					p.hiddenLines = append(p.hiddenLines, underlineLine)
 				}
-				p.hiddenLines = append(p.hiddenLines, underlineLine)
 			}
 		case parser.Item:
 			if !listMarkerAtLineStart(snap, b.Start) {
@@ -272,8 +311,8 @@ func (p *liveProjection) read(snap editor.Snapshot, th *markdownview.Theme) {
 				if prefix, _, quoted := nestedQuoteLineContent(snap.Line(line)); quoted {
 					content += len(prefix)
 				}
-				if content < b.Start {
-					p.marker(content, b.Start, "")
+				if indent := p.marker(content, b.Start, ""); indent != nil {
+					indent.CaretAfter = true
 				}
 				p.listIndents = append(p.listIndents, liveListIndent{line: line, depth: depth})
 			}
@@ -389,6 +428,7 @@ func (p *liveProjection) read(snap editor.Snapshot, th *markdownview.Theme) {
 		}
 		p.inline(snap, d.Inlines(i), noteNumbers, 0)
 	}
+	p.addSyntheticLists(snap, syntheticLists)
 	p.finalizeQuotes(snap, quoteLineDepth)
 	p.collectLinkRefDefLines(snap, coveredLines)
 	sort.Ints(p.hiddenLines)
@@ -1016,6 +1056,279 @@ func quoteBlockDepth(d *parser.Document, block int) int {
 		}
 	}
 	return depth
+}
+
+func liveColumns(s string) int {
+	col := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\t' {
+			col += 4 - col%4
+		} else {
+			col++
+		}
+	}
+	return col
+}
+
+func liveLineIndentCols(text string, contentRel int) int {
+	rel := contentRel + leadingIndentLen(text[contentRel:])
+	return liveColumns(text[:rel]) - liveColumns(text[:contentRel])
+}
+
+// parseListMarkerLine reads a list marker at the line's content start,
+// including empty items the Markdown parser may absorb into a paragraph
+// or mistake for a Setext heading underline.
+func parseListMarkerLine(snap editor.Snapshot, line int) (liveListLine, bool) {
+	text := snap.Line(line)
+	lineStart := snap.LineStart(line)
+	prefix, _, _, quoted := quoteLinePrefix(text)
+	contentRel := 0
+	if quoted {
+		contentRel = len(prefix)
+	}
+	content := text[contentRel:]
+	indentBytes := leadingIndentLen(content)
+	rest := content[indentBytes:]
+	if len(rest) < 2 {
+		return liveListLine{}, false
+	}
+	markerRel := contentRel + indentBytes
+	markerStart := lineStart + markerRel
+	info := liveListLine{
+		contentStart: lineStart + contentRel,
+		markerStart:  markerStart,
+		indentBytes:  indentBytes,
+		indentCols:   liveColumns(text[:markerRel]) - liveColumns(text[:contentRel]),
+	}
+	switch {
+	case (rest[0] == '-' || rest[0] == '+' || rest[0] == '*') && (rest[1] == ' ' || rest[1] == '\t'):
+		info.marker = rest[0]
+		info.tokenEnd = markerStart + 1
+	case rest[0] >= '0' && rest[0] <= '9':
+		i := 0
+		for i < len(rest) && i < 9 && rest[i] >= '0' && rest[i] <= '9' {
+			i++
+		}
+		if i >= len(rest) || rest[i] != '.' && rest[i] != ')' ||
+			i+1 >= len(rest) || rest[i+1] != ' ' && rest[i+1] != '\t' {
+			return liveListLine{}, false
+		}
+		info.ordered = true
+		info.marker = rest[i]
+		info.tokenEnd = markerStart + i + 1
+	default:
+		return liveListLine{}, false
+	}
+	lineEnd := snap.LineEnd(line)
+	info.markerEnd = info.tokenEnd
+	for info.markerEnd < lineEnd && (snap.Slice(info.markerEnd, info.markerEnd+1) == " " || snap.Slice(info.markerEnd, info.markerEnd+1) == "\t") {
+		info.markerEnd++
+	}
+	info.contentIndent = liveColumns(text[:info.markerEnd-lineStart]) - liveColumns(text[:contentRel])
+	info.empty = strings.TrimSpace(snap.Slice(info.markerEnd, lineEnd)) == ""
+	return info, true
+}
+
+func recognizedListLines(d *parser.Document, snap editor.Snapshot) map[int]liveListLine {
+	lines := map[int]liveListLine{}
+	ordinals := map[int]int{}
+	for i := 1; i < d.Len(); i++ {
+		b := d.Block(i)
+		if b.Kind != parser.Item || !listMarkerAtLineStart(snap, b.Start) {
+			continue
+		}
+		line := snap.LineOf(b.Start)
+		info, ok := parseListMarkerLine(snap, line)
+		if !ok || info.markerStart != b.Start || info.tokenEnd >= b.End {
+			continue
+		}
+		listIdx := b.Parent
+		list := d.Block(listIdx)
+		if list.Kind != parser.List {
+			continue
+		}
+		info.ordered = list.Ordered
+		info.marker = list.Marker
+		info.depth = mdxmd.ListDepth(d, listIdx)
+		if list.Ordered {
+			info.ordinal = list.Number + ordinals[listIdx]
+			ordinals[listIdx]++
+		} else {
+			info.ordinal = 1
+		}
+		lines[line] = info
+	}
+	return lines
+}
+
+func updateListStack(stack *[]liveListStackEntry, info liveListLine) {
+	s := *stack
+	for len(s) > 0 {
+		top := s[len(s)-1]
+		if info.depth > top.depth {
+			break
+		}
+		if info.depth == top.depth && info.indentCols == top.indentCols {
+			break
+		}
+		s = s[:len(s)-1]
+	}
+	entry := liveListStackEntry{
+		indentCols:    info.indentCols,
+		contentIndent: info.contentIndent,
+		indentBytes:   info.indentBytes,
+		depth:         info.depth,
+		ordinal:       info.ordinal,
+		ordered:       info.ordered,
+		marker:        info.marker,
+	}
+	if len(s) > 0 && s[len(s)-1].depth == info.depth && s[len(s)-1].indentCols == info.indentCols {
+		s[len(s)-1] = entry
+	} else {
+		s = append(s, entry)
+	}
+	*stack = s
+}
+
+func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSyntheticList {
+	d := p.doc
+	lineCount := snap.LineCount()
+	recognized := recognizedListLines(d, snap)
+	skip := make([]bool, lineCount)
+	inItem := make([]bool, lineCount)
+	for i := 1; i < d.Len(); i++ {
+		b := d.Block(i)
+		first := snap.LineOf(b.Start)
+		last := snap.LineOf(max(b.Start, b.End-1))
+		switch b.Kind {
+		case parser.CodeBlock, parser.MathBlock, parser.HTMLBlock, parser.Frontmatter, parser.ThematicBreak:
+			for ln := first; ln <= last && ln < lineCount; ln++ {
+				skip[ln] = true
+			}
+		case parser.Item:
+			for ln := first; ln <= last && ln < lineCount; ln++ {
+				inItem[ln] = true
+			}
+		}
+	}
+	var stack []liveListStackEntry
+	quoteDepth := 0
+	out := map[int]liveSyntheticList{}
+	for line := 0; line < lineCount; line++ {
+		text := snap.Line(line)
+		prefix, qd, _, quoted := quoteLinePrefix(text)
+		if qd != quoteDepth {
+			stack = stack[:0]
+			quoteDepth = qd
+		}
+		contentRel := 0
+		if quoted {
+			contentRel = len(prefix)
+		}
+		if strings.TrimSpace(text[contentRel:]) == "" {
+			continue
+		}
+		if info, ok := recognized[line]; ok {
+			updateListStack(&stack, info)
+			continue
+		}
+		if skip[line] {
+			if len(stack) > 0 && !inItem[line] {
+				top := stack[len(stack)-1]
+				if liveLineIndentCols(text, contentRel) < top.contentIndent {
+					stack = stack[:0]
+				}
+			}
+			continue
+		}
+		if info, ok := parseListMarkerLine(snap, line); ok && info.empty && len(stack) > 0 {
+			top := stack[len(stack)-1]
+			if info.indentCols == top.indentCols {
+				info.depth = top.depth
+				if top.ordered == info.ordered && (!info.ordered || top.marker == info.marker) {
+					info.ordinal = top.ordinal + 1
+				} else {
+					info.ordinal = 1
+				}
+				parentIndent := 0
+				if top.depth > 0 {
+					for j := len(stack) - 2; j >= 0; j-- {
+						if stack[j].depth == top.depth-1 {
+							parentIndent = stack[j].indentBytes
+							break
+						}
+					}
+				}
+				out[line] = liveSyntheticList{liveListLine: info, parentIndent: parentIndent, canIndent: true}
+				top.ordinal = info.ordinal
+				top.ordered = info.ordered
+				top.marker = info.marker
+				top.contentIndent = info.contentIndent
+				top.indentBytes = info.indentBytes
+				stack[len(stack)-1] = top
+				continue
+			}
+			if info.indentCols >= top.contentIndent {
+				info.depth = top.depth + 1
+				info.ordinal = 1
+				unindentNum := 0
+				if info.ordered {
+					unindentNum = 1
+					if top.ordered && top.marker == info.marker {
+						unindentNum = top.ordinal + 1
+					}
+				}
+				out[line] = liveSyntheticList{liveListLine: info, parentIndent: top.indentBytes, unindentNum: unindentNum}
+				stack = append(stack, liveListStackEntry{
+					indentCols:    info.indentCols,
+					contentIndent: info.contentIndent,
+					indentBytes:   info.indentBytes,
+					depth:         info.depth,
+					ordinal:       info.ordinal,
+					ordered:       info.ordered,
+					marker:        info.marker,
+				})
+				continue
+			}
+		}
+		if len(stack) > 0 {
+			top := stack[len(stack)-1]
+			if !inItem[line] && liveLineIndentCols(text, contentRel) < top.contentIndent {
+				stack = stack[:0]
+			}
+		}
+	}
+	return out
+}
+
+func (p *liveProjection) addSyntheticLists(snap editor.Snapshot, lists map[int]liveSyntheticList) {
+	for line := 0; line < snap.LineCount(); line++ {
+		info, ok := lists[line]
+		if !ok {
+			continue
+		}
+		label := "• "
+		if info.ordered {
+			label = orderedListLabel(info.ordinal, info.depth, info.marker)
+		}
+		replacement := p.marker(info.markerStart, info.markerEnd, label)
+		replacement.CaretAfter = true
+		replacement.ordered = info.ordered
+		replacement.unordered = !info.ordered
+		replacement.depth = info.depth
+		replacement.dragLine = line
+		replacement.displayLabel = strings.TrimSpace(label)
+		replacement.synthetic = true
+		replacement.canIndent = info.canIndent
+		replacement.parentIndent = info.parentIndent
+		replacement.unindentNum = info.unindentNum
+		if info.depth > 0 {
+			if indent := p.marker(info.contentStart, info.markerStart, ""); indent != nil {
+				indent.CaretAfter = true
+			}
+			p.listIndents = append(p.listIndents, liveListIndent{line: line, depth: info.depth})
+		}
+	}
 }
 
 // listMarkerAtLineStart reports whether a list item's marker is the

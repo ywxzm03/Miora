@@ -144,7 +144,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		}))
 		ui.Shortcut(ui.Cmd, ui.KeyR, whenInteractive(func() {
 			if tab := a.ActiveTab(); tab != nil && tab.Editor != nil && tab.Editor.FindOpen() {
-				tab.Editor.OpenFindReplace()
+				tab.Editor.ToggleFindReplace()
 			}
 		}))
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeySemicolon, whenInteractive(func() {

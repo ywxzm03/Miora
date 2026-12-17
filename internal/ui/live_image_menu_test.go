@@ -314,6 +314,38 @@ func TestLiveBottomImageDeleteSelectsThenDeletes(t *testing.T) {
 	}
 }
 
+func TestLiveImageKeepsRequiredSeparatorBeforeHTMLImage(t *testing.T) {
+	const prose = "查找示例 software"
+	const image = `<img src="missing.png" alt="图">`
+	const wantSource = prose + "\n\n" + image + "\n"
+	for _, test := range []struct {
+		name, gap string
+		key       ui.Key
+		at, want  int
+	}{
+		{"backspace from blank", "\n\n", ui.KeyBackspace, len(prose) + 1, len(prose)},
+		{"delete from blank", "\n\n", ui.KeyDelete, len(prose) + 1, len(wantSource) - 1},
+		{"delete from prose end", "\n\n", ui.KeyDelete, len(prose), len(prose)},
+		{"backspace from extra blank", "\n\n\n", ui.KeyBackspace, len(prose) + 2, len(prose) + 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, prose+test.gap+image+"\n")
+			st := a.ActiveTab().Editor
+			waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
+			st.Select(test.at, test.at)
+			tt.Frame()
+			tt.Key(0, test.key)
+			if got := st.Buffer.String(); got != wantSource {
+				t.Fatalf("deletion produced %q, want %q", got, wantSource)
+			}
+			if got := st.Cursor(); got != test.want {
+				t.Errorf("caret = %d, want %d", got, test.want)
+			}
+			waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
+		})
+	}
+}
+
 func TestLiveImageDeleteAfterLeavingBlankLineAboveRemovesWholeSource(t *testing.T) {
 	a, tt, source := openLiveImageFixture(t, false)
 	st := a.ActiveTab().Editor

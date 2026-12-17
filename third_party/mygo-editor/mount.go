@@ -974,7 +974,9 @@ func (ed *editor) PointerCursor(x, y float32) style.CursorShape {
 		return 0
 	}
 	ed.followOptions()
-	if ed.regionAt(x, y) == regionText && ed.elemAt(x, y) {
+	point := ui.Point{X: ed.r.X + x, Y: ed.r.Y + y}
+	overFindBar := ed.find.open && ed.parts.findBar.Valid() && ed.parts.findBar.Bounds().Contains(point)
+	if overFindBar || ed.regionAt(x, y) == regionText && ed.elemAt(x, y) {
 		if ed.link[1] > ed.link[0] {
 			ed.link = [2]int{}
 			ed.update()

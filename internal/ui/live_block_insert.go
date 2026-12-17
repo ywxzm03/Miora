@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 const liveBlockInsertSeparator = "\n\n"
@@ -26,6 +27,24 @@ type liveBlockSeparator struct {
 	blockStart int
 	blockText  string
 	remove     int
+}
+
+func (separator liveBlockSeparator) compactImageGap() bool {
+	return !separator.top && separator.remove == 1
+}
+
+func (l *liveReader) compactImageGapLines(snap editor.Snapshot) map[int]bool {
+	var lines map[int]bool
+	for _, separator := range l.blockSeparators {
+		if separator.compactImageGap() {
+			if lines == nil {
+				lines = make(map[int]bool)
+			}
+			blockEnd := separator.blockStart + len(separator.blockText)
+			lines[snap.LineOf(blockEnd)+1] = true
+		}
+	}
+	return lines
 }
 
 // enterBlockInsert makes room for a paragraph before or after a leading/trailing block.
@@ -269,38 +288,60 @@ func liveBlockInsertLines(snap editor.Snapshot, state liveBlockInsert) (int, int
 	return first, first + 1
 }
 
-// keepBlockAfterBlankLine preserves Markdown separation when an existing blank becomes prose.
-func (l *liveReader) keepBlockAfterBlankLine(start, end int) {
+// keepBlocksAroundBlankLine preserves Markdown separation when an existing blank becomes prose.
+func (l *liveReader) keepBlocksAroundBlankLine(start, end int) (int, int) {
 	if l.st.ReadOnly || start != end || len(l.st.Selections()) != 1 {
-		return
+		return start, end
 	}
 	snap := l.st.Buffer.Snapshot()
 	if !l.ready || snap.Version() != l.version {
-		return
+		return start, end
 	}
 	line := snap.LineOf(start)
-	if line+1 >= snap.LineCount() || strings.TrimSpace(snap.Line(line)) != "" {
-		return
+	if strings.TrimSpace(snap.Line(line)) != "" {
+		return start, end
 	}
-	row := l.tableRowAt(line + 1)
-	if (row < 0 || !l.grid[row].header) && !l.imageStartsAt(snap, line+1) {
-		return
+	var edits []editor.Edit
+	var aboveImage liveBlockSeparator
+	shift := 0
+	if line > 0 {
+		imageEnd := snap.LineEnd(line - 1)
+		if block, ok := l.imageBlockAt(snap, imageEnd); ok && block.kind == parser.HTMLBlock && snap.LineOf(block.end) == line-1 {
+			// HTML 图片块需要空行，否则后面的正文会被当成 HTML
+			at := snap.LineStart(line)
+			edits = append(edits, editor.Edit{Start: at, End: at, Text: "\n"})
+			shift = 1
+			imageStart := snap.LineStart(snap.LineOf(block.start))
+			aboveImage = liveBlockSeparator{blockStart: imageStart, blockText: snap.Slice(imageStart, imageEnd), remove: shift}
+		}
 	}
-	at := snap.LineStart(line + 1)
-	l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n"})
+	blockStart := -1
+	if line+1 < snap.LineCount() {
+		row := l.tableRowAt(line + 1)
+		if (row >= 0 && l.grid[row].header) || l.imageStartsAt(snap, line+1) {
+			at := snap.LineStart(line + 1)
+			edits = append(edits, editor.Edit{Start: at, End: at, Text: "\n"})
+			blockStart = at + shift + 1
+		}
+	}
+	if len(edits) == 0 {
+		return start, end
+	}
+	l.st.Buffer.Edit(edits...)
 	current := l.st.Buffer.Snapshot()
-	blockStart := at + 1
-	blockText, ok := liveBlockTextAt(current, blockStart)
-	if !ok {
-		return
+	if shift != 0 {
+		l.rememberBlockSeparator(aboveImage, current.String())
 	}
-	l.rememberBlockSeparator(liveBlockSeparator{
-		top:        true,
-		blockStart: blockStart,
-		blockText:  blockText,
-		remove:     1,
-	}, current.String())
+	if blockText, ok := liveBlockTextAt(current, blockStart); ok {
+		l.rememberBlockSeparator(liveBlockSeparator{
+			top:        true,
+			blockStart: blockStart,
+			blockText:  blockText,
+			remove:     1,
+		}, current.String())
+	}
 	l.st.Refresh()
+	return start + shift, end + shift
 }
 
 func liveBlockTextAt(snap editor.Snapshot, start int) (string, bool) {
@@ -385,6 +426,9 @@ func (l *liveReader) reconcileBlockSeparators(source string) {
 			!strings.HasPrefix(source[separator.blockStart:], separator.blockText) {
 			continue
 		}
+		if separator.compactImageGap() && !strings.HasPrefix(source[separator.blockStart+len(separator.blockText):], liveBlockInsertSeparator) {
+			continue
+		}
 		separators = append(separators, separator)
 	}
 	l.blockSeparators = separators
@@ -426,8 +470,8 @@ func (l *liveReader) deleteTrackedBlockSeparator(ev editor.InputEvent) bool {
 		strings.TrimSpace(snap.Slice(lineStart, start)+snap.Slice(end, lineEnd)) != "" {
 		return false
 	}
-	match := -1
-	for index, separator := range l.blockSeparators {
+	var beforeText, afterText editor.Edit
+	for _, separator := range l.blockSeparators {
 		blockLine := snap.LineOf(separator.blockStart)
 		blockEnd := separator.blockStart + len(separator.blockText)
 		if snap.LineStart(blockLine) != separator.blockStart || blockEnd > snap.Len() ||
@@ -447,6 +491,7 @@ func (l *liveReader) deleteTrackedBlockSeparator(ev editor.InputEvent) bool {
 				snap.Slice(separatorStart, separator.blockStart) != strings.Repeat("\n", remove) {
 				continue
 			}
+			afterText = editor.Edit{Start: separatorStart, End: separator.blockStart}
 		} else {
 			lastBlockLine := snap.LineOf(blockEnd - 1)
 			if lastBlockLine+2 != line || strings.TrimSpace(snap.Line(line-1)) != "" ||
@@ -454,37 +499,25 @@ func (l *liveReader) deleteTrackedBlockSeparator(ev editor.InputEvent) bool {
 				snap.Slice(blockEnd, blockEnd+remove) != strings.Repeat("\n", remove) {
 				continue
 			}
+			beforeText = editor.Edit{Start: blockEnd, End: blockEnd + remove}
 		}
-		match = index
-		break
 	}
-	if match < 0 {
+	if beforeText.End == 0 && afterText.End == 0 {
 		return false
 	}
-	separator := l.blockSeparators[match]
 	if cmd == editor.Cut {
 		ui.Current().Clipboard().SetText(snap.Slice(start, end))
 	}
-	remove := separator.remove
-	if remove <= 0 {
-		remove = 1
+	edits := []editor.Edit{{Start: start, End: end}}
+	if beforeText.End > 0 {
+		edits = append(edits, beforeText)
 	}
-	caret := start
-	if separator.top {
-		separatorStart := separator.blockStart - remove
-		l.st.Buffer.Edit(
-			editor.Edit{Start: separatorStart, End: separator.blockStart},
-			editor.Edit{Start: start, End: end},
-		)
-	} else {
-		blockEnd := separator.blockStart + len(separator.blockText)
-		caret = blockEnd
-		l.st.Buffer.Edit(
-			editor.Edit{Start: start, End: end},
-			editor.Edit{Start: blockEnd, End: blockEnd + remove},
-		)
+	if afterText.End > 0 {
+		edits = append(edits, afterText)
 	}
-	l.st.Select(caret, caret)
+	l.st.Buffer.Edit(edits...)
+	at := start - (beforeText.End - beforeText.Start)
+	l.st.Select(at, at)
 	if l.focusEditor != nil {
 		l.focusEditor()
 	}

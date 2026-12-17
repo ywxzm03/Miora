@@ -187,14 +187,17 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 			continue
 		}
 		if indent {
-			if !listCanIndent(l.projection.doc, snap, mark.block) {
+			if mark.synthetic && !mark.canIndent {
+				return true
+			}
+			if !mark.synthetic && !listCanIndent(l.projection.doc, snap, mark.block) {
 				return true
 			}
 			edits := []editor.Edit{{Start: content, End: content, Text: "\t"}}
 			end := max(head, mark.End) + 1
 			// A new nested ordered list must start at 1, or its number
 			// cannot interrupt the item above it and stays text.
-			if mark.ordered && listStartsNewNested(l.projection.doc, snap, mark.block) {
+			if mark.ordered && (mark.synthetic || listStartsNewNested(l.projection.doc, snap, mark.block)) {
 				digitsEnd := mark.Start
 				for digitsEnd < mark.End && snap.Slice(digitsEnd, digitsEnd+1) != "." && snap.Slice(digitsEnd, digitsEnd+1) != ")" {
 					digitsEnd++
@@ -215,7 +218,11 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 			edits := []editor.Edit{{Start: content, End: content + removeLen}}
 			end := max(content, head-removeLen)
 			if mark.ordered {
-				if num := listUnindentNumber(l.projection.doc, mark.block); num > 0 {
+				num := mark.unindentNum
+				if !mark.synthetic {
+					num = listUnindentNumber(l.projection.doc, mark.block)
+				}
+				if num > 0 {
 					digitsEnd := mark.Start
 					for digitsEnd < mark.End && snap.Slice(digitsEnd, digitsEnd+1) != "." && snap.Slice(digitsEnd, digitsEnd+1) != ")" {
 						digitsEnd++
@@ -250,14 +257,18 @@ func listUnindentBytes(d *parser.Document, snap editor.Snapshot, mark liveMarker
 	}
 	// Space-indented nested list: remove the indentation added beyond the parent list item.
 	parentIndent := 0
-	if list := d.Block(d.Block(mark.block).Parent); list.Parent > 0 {
-		if parentItem := d.Block(list.Parent); parentItem.Kind == parser.Item {
-			pLine := snap.LineOf(parentItem.Start)
-			pContent := snap.LineStart(pLine)
-			if prefix, _, quoted := nestedQuoteLineContent(snap.Line(pLine)); quoted {
-				pContent += len(prefix)
+	if mark.synthetic {
+		parentIndent = mark.parentIndent
+	} else if mark.block > 0 {
+		if list := d.Block(d.Block(mark.block).Parent); list.Parent > 0 {
+			if parentItem := d.Block(list.Parent); parentItem.Kind == parser.Item {
+				pLine := snap.LineOf(parentItem.Start)
+				pContent := snap.LineStart(pLine)
+				if prefix, _, quoted := nestedQuoteLineContent(snap.Line(pLine)); quoted {
+					pContent += len(prefix)
+				}
+				parentIndent = max(0, parentItem.Start-pContent)
 			}
-			parentIndent = max(0, parentItem.Start-pContent)
 		}
 	}
 	avail := mark.Start - content
@@ -659,6 +670,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	}
 	blankLines := l.projection.blankLines
 	insertFirst, insertLast := liveBlockInsertLines(snap, l.blockInsert)
+	compactImageGaps := l.compactImageGapLines(snap)
 	previousStyles := l.st.LineStyles()
 	isEditableBlank := func(style editor.LineStyle) bool {
 		return style.LineHeight == l.st.LineHeight && !style.Navigation.Skip
@@ -701,7 +713,8 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 				blockGapHeight = height / float32(max(1, skipped))
 			}
 		}
-		if blankLine == insertFirst || blankLine == insertLast {
+		compactImageGap := compactImageGaps[blankLine]
+		if compactImageGap || blankLine == insertFirst || blankLine == insertLast {
 			styleIndex, ok := styleAt[blankLine]
 			if !ok {
 				styleIndex = len(styles)
@@ -711,6 +724,9 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 			style := &styles[styleIndex]
 			style.Navigation.Skip = true
 			style.LineHeight = 1 / l.st.Font.Size
+			if compactImageGap {
+				style.LineHeight = liveCollapsedLineHeight
+			}
 			l.blankSeparators = append(l.blankSeparators, blankLine)
 			continue
 		}
@@ -1395,7 +1411,7 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	if ev.Kind == editor.InputText && strings.TrimSpace(ev.Text) != "" ||
 		l.st.InputCommand(ev) == editor.Paste && strings.TrimSpace(ui.Current().Clipboard().Text()) != "" {
 		sel := l.st.Selection()
-		l.keepBlockAfterBlankLine(sel.Anchor, sel.Head)
+		l.keepBlocksAroundBlankLine(sel.Anchor, sel.Head)
 	}
 	if ev.Kind == editor.InputText || ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyBackspace && ev.Mods == 0 {
 		l.deferPlainEdit(ev)

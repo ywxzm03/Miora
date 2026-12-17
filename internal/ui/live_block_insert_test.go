@@ -478,6 +478,48 @@ func TestLiveBlockInsertBelowBottomImage(t *testing.T) {
 	}
 }
 
+func TestLiveBlockInsertTypingBelowHTMLImageKeepsImage(t *testing.T) {
+	const image = `<img src="missing.png" alt="图">`
+	for _, test := range []struct {
+		name, ending string
+		compose      bool
+	}{
+		{"typing", "\n", false},
+		{"composition", "\n", true},
+		{"existing separator", "\n\n", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := image + test.ending
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
+			st.Select(len(source), len(source))
+			tt.Frame()
+			beforeY := float32(st.LineTop(st.CursorPos().Line))
+			if test.compose {
+				tt.Compose("ni", 2)
+			}
+			tt.Type("你")
+			tt.Frame()
+			if got, want := st.Buffer.String(), image+"\n\n你"; got != want {
+				t.Errorf("typing below image = %q, want %q", got, want)
+			}
+			if !tt.HasText("图片加载失败 · 图") {
+				t.Error("image stopped rendering")
+			}
+			if afterY := float32(st.LineTop(st.CursorPos().Line)); abs(afterY-beforeY) > 1 {
+				t.Errorf("typing below the image moved the caret row from %.1f to %.1f", beforeY, afterY)
+			}
+			tt.Key(0, ui.KeyBackspace)
+			tt.Frame()
+			if got := st.Buffer.String(); got != source || st.Cursor() != len(source) {
+				t.Fatalf("deleting text below image left %q with caret %d, want %q at %d", got, st.Cursor(), source, len(source))
+			}
+			waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
+		})
+	}
+}
+
 func TestLiveBlockInsertBelowBottomImageShowsBlueBoundaryLine(t *testing.T) {
 	const image = "![图](missing.png)"
 	a, tt := openLiveReader(t, image)

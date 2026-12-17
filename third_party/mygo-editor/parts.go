@@ -247,7 +247,7 @@ func (ed *editor) barKey(k ui.KeyEvent) bool {
 		ed.update()
 		return true
 	case k.Key == ui.KeyR && k.Mods == ui.Cmd && ed.find.open && !ed.o.readOnly:
-		ed.openFindReplace()
+		ed.toggleFindReplace()
 		return true
 	case k.Key == ui.KeySemicolon && k.Mods == ui.Cmd|ui.Shift && ed.find.open && ed.find.replacing && !ed.o.readOnly:
 		ed.find.replaceOne(ed)
@@ -270,6 +270,20 @@ func (ed *editor) openFindReplace() {
 	ed.find.replacing = true
 	ed.find.focusQuery = false
 	ed.find.focusReplace = true
+	ed.update()
+}
+
+func (ed *editor) toggleFindReplace() {
+	if !ed.find.open || ed.o.readOnly {
+		return
+	}
+	if !ed.find.replacing {
+		ed.openFindReplace()
+		return
+	}
+	ed.find.replacing = false
+	ed.find.focusReplace = false
+	ed.find.focusQuery = true
 	ed.update()
 }
 
@@ -571,6 +585,9 @@ func (f *FindBar) SelectAll() { f.do(func() { f.ed.find.selectAll(f.ed) }) }
 func (f *FindBar) Replace()     { f.do(func() { f.ed.find.replaceOne(f.ed) }) }
 func (f *FindBar) ReplaceAll()  { f.do(func() { f.ed.find.replaceAll(f.ed) }) }
 func (f *FindBar) OpenReplace() { f.do(func() { f.ed.openFindReplace() }) }
+
+// ToggleReplace shows or hides the replacement row and focuses the active field.
+func (f *FindBar) ToggleReplace() { f.ed.toggleFindReplace() }
 
 // Close closes the bar, and gives the keyboard back to the text.
 func (f *FindBar) Close() { f.do(f.ed.closeFind) }

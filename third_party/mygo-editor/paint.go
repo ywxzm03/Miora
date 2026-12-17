@@ -244,7 +244,9 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 	now := p.Now()
 	moving := ed.cursorMove.moving(now) && !p.ReduceMotion()
 	for i, s := range ed.sels {
-		line := v.text.LineOf(s.head)
+		// Keep selection bytes intact while drawing the caret after the marker.
+		head := v.afterCaretReplacement(s.head)
+		line := v.text.LineOf(head)
 		color := ed.caretColor(line)
 		if i == primary && moving {
 			cr := ed.cursorMove.rect(now)
@@ -257,7 +259,7 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 			continue
 		}
 		if v.heights.isHidden(line) {
-			if rep, ok := ed.standIn(line); ok && s.head == rep.Start {
+			if rep, ok := ed.standIn(line); ok && head == rep.Start {
 				cr := ed.standInCaretRect(rep)
 				cr.X += r.X + ed.textX - ed.scrollX
 				cr.Y = r.Y + float32(float64(cr.Y)-ed.scrollY)
@@ -266,14 +268,14 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 			continue
 		}
 		l := v.line(line)
-		if cr, ok := ed.editableCaret(l, line, s.head); ok {
+		if cr, ok := ed.editableCaret(l, line, head); ok {
 			cr.X += r.X + ed.textX - ed.scrollX - 1
 			cr.Y += r.Y - float32(ed.scrollY)
 			ed.paintCaret(p, cr, color)
 			continue
 		}
-		d := l.toDisp(s.head-l.start, true)
-		ri := l.rowOf(d, s.head > s.anchor)
+		d := l.toDisp(head-l.start, true)
+		ri := l.rowOf(d, head > s.anchor)
 		row := &l.rows[ri]
 		ox := r.X + ed.textX - ed.scrollX
 		g := v.heights.geometry(line)
@@ -283,7 +285,7 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 		x := ox + v.xOf(l, row, d)
 		cr := ui.Rect{X: x - 1, Y: y, W: 2, H: height}
 		if ed.o.cursorShape == CursorBlock || ed.o.cursorShape == CursorUnderline {
-			cr.X, cr.W = x, ed.caretWidth(l, row, s.head, x-ox)
+			cr.X, cr.W = x, ed.caretWidth(l, row, head, x-ox)
 		}
 		ed.paintCaret(p, cr, color)
 	}

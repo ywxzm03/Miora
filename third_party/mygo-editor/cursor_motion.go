@@ -40,7 +40,7 @@ func (ed *editor) updateCursorMotion() {
 		*m = cursorMotion{}
 		return
 	}
-	head := ed.primary().head
+	head := ed.view.afterCaretReplacement(ed.primary().head)
 	target, ok := ed.caretRect(head)
 	if ok {
 		target.X--

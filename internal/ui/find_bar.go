@@ -81,13 +81,7 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 				l10n.T("切换替换"),
 				toggleReplaceTip,
 				func() bool { return true },
-				func() {
-					if r.Peek() {
-						r.Set(false)
-					} else {
-						f.OpenReplace()
-					}
-				},
+				f.ToggleReplace,
 				func() {
 					ui.Show(r, func() {
 						ui.Icon(iconChevronDown).Style(s.Width(14), s.Height(14))
@@ -105,13 +99,15 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 
 			ui.Row().Style(
 				s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Align(s.Center),
-			).IgnoreInput(true).Children(func() {
+				s.Cursor(s.CursorDefault),
+			).KeepFocus().OnPointer(func(ui.PointerEvent) {}).Children(func() {
 				ui.Icon(iconSearch).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.TextMuted))
 			})
 
 			ui.Row().Style(
 				s.Position(s.Absolute), s.Right(8), s.Top(0), s.Bottom(0), s.Align(s.Center),
-			).IgnoreInput(true).Children(func() {
+				s.Cursor(s.CursorDefault),
+			).KeepFocus().OnPointer(func(ui.PointerEvent) {}).Children(func() {
 				ui.Text(func() string {
 					count, current, hasQuery := matchInfo()
 					if !hasQuery {
@@ -121,14 +117,9 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 						return "0/0"
 					}
 					return fmt.Sprintf("%d/%d", current+1, count)
-				}).Role(ui.RoleStatus).Style(s.Dynamic(func() s.Attr {
-					count, _, hasQuery := matchInfo()
-					color := appPalette.TextMuted
-					if hasQuery && count == 0 {
-						color = appPalette.DangerText
-					}
-					return s.Of(s.FontSize(11.5), s.FontWeight(s.Weight(500)), s.TextColor(color), s.NoWrap(true))
-				}))
+				}).Role(ui.RoleStatus).Unselectable().Style(
+					s.FontSize(11.5), s.FontWeight(s.Weight(500)), s.TextColor(appPalette.TextMuted), s.NoWrap(true),
+				)
 			})
 		})
 
@@ -226,17 +217,16 @@ func findBarIconButton(label, tip string, enabled func() bool, onClick func(), i
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.NoShrink(true),
+			s.Cursor(s.CursorDefault),
 			s.Dynamic(func() s.Attr {
 				if !enabled() {
 					return s.Of(
 						s.TextColor(appPalette.TextMuted),
 						s.Opacity(0.38),
-						s.Cursor(s.CursorDefault),
 					)
 				}
 				return s.Of(
 					s.TextColor(appPalette.TextSecondary),
-					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary)),
 					s.Pressed(s.Background(appPalette.SelectionBg)),
 				)
@@ -263,6 +253,7 @@ func findBarActionButton(label, tip string, primary bool, enabled func() bool, o
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.NoShrink(true),
+			s.Cursor(s.CursorDefault),
 			s.Dynamic(func() s.Attr {
 				if !enabled() {
 					if primary {
@@ -270,7 +261,6 @@ func findBarActionButton(label, tip string, primary bool, enabled func() bool, o
 							s.Background(appPalette.BrandTileBg),
 							s.TextColor(appPalette.PrimaryText),
 							s.Opacity(0.35),
-							s.Cursor(s.CursorDefault),
 						)
 					}
 					return s.Of(
@@ -280,14 +270,12 @@ func findBarActionButton(label, tip string, primary bool, enabled func() bool, o
 						s.BorderColor(appPalette.BorderSubtle),
 						s.TextColor(appPalette.TextMuted),
 						s.Opacity(0.45),
-						s.Cursor(s.CursorDefault),
 					)
 				}
 				if primary {
 					return s.Of(
 						s.Background(appPalette.BrandTileBg),
 						s.TextColor(appPalette.PrimaryText),
-						s.Cursor(s.CursorPointer),
 						s.Hover(s.Background(appPalette.PrimaryButtonHover)),
 					)
 				}
@@ -297,7 +285,6 @@ func findBarActionButton(label, tip string, primary bool, enabled func() bool, o
 					s.BorderStyle(s.Solid),
 					s.BorderColor(appPalette.ButtonBorder),
 					s.TextColor(appPalette.TextPrimary),
-					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
 					s.Pressed(s.Background(appPalette.SelectionBg)),
 				)
@@ -309,6 +296,6 @@ func findBarActionButton(label, tip string, primary bool, enabled func() bool, o
 			}
 		}).
 		Children(func() {
-			ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Weight(500)), s.NoWrap(true))
+			ui.Text(label).Unselectable().Style(s.FontSize(12), s.FontWeight(s.Weight(500)), s.NoWrap(true))
 		})
 }
