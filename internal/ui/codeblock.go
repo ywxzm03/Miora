@@ -235,8 +235,73 @@ func codeLanguagePopover(
 			s.LetterSpacing(0),
 		)
 
+		initialHighlight := func(q string) int {
+			opts := mdxmd.FilterCodeLanguages(q)
+			if len(opts) == 0 {
+				return -1
+			}
+			if strings.TrimSpace(q) != "" {
+				return 0
+			}
+			return codeLanguageIndex(opts, canonicalPickerLangID(currentLang.Peek()))
+		}
+		highlighted := ui.NewSignal(initialHighlight(filter.Peek()))
+		ui.Watch(filter.Get, func(q, prev string) {
+			if q == prev {
+				return
+			}
+			highlighted.Set(initialHighlight(q))
+		})
+
+		commit := func(choice mdxmd.CodeLanguageOption) {
+			open.Set(false)
+			filter.Set("")
+			onSelect(choice.ID)
+		}
+
 		ui.TextInput(filter).
 			Placeholder(l10n.T("搜索语言…")).
+			OnTextKey(func(k ui.TextKey) bool {
+				if k.Mods != 0 {
+					return false
+				}
+				opts := mdxmd.FilterCodeLanguages(filter.Peek())
+				switch k.Key {
+				case ui.KeyDown:
+					if len(opts) > 0 {
+						cur := highlighted.Peek()
+						if cur < 0 {
+							cur = 0
+						} else if cur+1 < len(opts) {
+							cur++
+						}
+						highlighted.Set(cur)
+					}
+					return true
+				case ui.KeyUp:
+					if len(opts) > 0 {
+						cur := highlighted.Peek()
+						if cur > 0 {
+							cur--
+						} else if cur < 0 {
+							cur = 0
+						}
+						highlighted.Set(cur)
+					}
+					return true
+				case ui.KeyEnter:
+					if len(opts) == 0 {
+						return true
+					}
+					idx := highlighted.Peek()
+					if idx < 0 || idx >= len(opts) {
+						idx = 0
+					}
+					commit(opts[idx])
+					return true
+				}
+				return false
+			}).
 			Label(l10n.T("搜索代码语言")).
 			Style(
 				s.Width(s.Fill),
@@ -253,63 +318,85 @@ func codeLanguagePopover(
 		).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.Dynamic(func() {
-					q := filter.Get()
+					opts := mdxmd.FilterCodeLanguages(filter.Get())
 					activeID := canonicalPickerLangID(currentLang.Get())
-					matched := 0
-					for _, opt := range mdxmd.CodeLanguages() {
-						if !opt.MatchesFilter(q) {
-							continue
-						}
-						matched++
-						choice := opt
-						selected := choice.ID == activeID
-						rowStyle := s.Of(
-							s.Width(s.Fill),
-							s.Height(28),
-							s.Padding(0, 8),
-							s.Radius(6),
-							s.Align(s.Center),
-							s.Justify(s.SpaceBetween),
-							s.Cursor(s.CursorPointer),
-							s.Hover(s.Background(appPalette.HoverBg)),
-						)
-						textWeight := s.Weight(400)
-						textColor := appPalette.TextSecondary
-						if selected {
-							rowStyle = s.Of(rowStyle, s.Background(appPalette.PillBg))
-							textWeight = s.Weight(600)
-							textColor = appPalette.TextPrimary
-						}
-						choiceLabel := l10n.T(choice.Label)
-						ui.Row().
-							Role(ui.RoleOption).
-							Label(l10n.F("选择语言 %s", choiceLabel)).
-							Style(rowStyle).
-							OnClick(func() {
-								open.Set(false)
-								filter.Set("")
-								onSelect(choice.ID)
-							}).
-							Children(func() {
-								ui.Text(choiceLabel).Style(
-									s.FontSize(12.5),
-									s.FontWeight(textWeight),
-									s.TextColor(textColor),
-								).Unselectable()
-								if selected {
-									ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextPrimary))
-								}
-							})
-					}
-					if matched == 0 {
+					if len(opts) == 0 {
 						ui.Box().Style(s.Width(s.Fill), s.Padding(10, 8), s.Align(s.Center)).Children(func() {
 							ui.Text(l10n.T("无匹配语言")).Style(s.FontSize(12), s.TextColor(appPalette.TextMuted)).Unselectable()
+						})
+						return
+					}
+					for idx, opt := range opts {
+						rowIdx := idx
+						choice := opt
+						selected := choice.ID == activeID
+						choiceLabel := l10n.T(choice.Label)
+						row := ui.Row().
+							Role(ui.RoleOption).
+							Label(l10n.F("选择语言 %s", choiceLabel)).
+							Checked(func() bool { return highlighted.Get() == rowIdx }).
+							Style(s.Dynamic(func() s.Attr {
+								base := s.Of(
+									s.Width(s.Fill),
+									s.Height(28),
+									s.Padding(0, 8),
+									s.Radius(6),
+									s.Align(s.Center),
+									s.Justify(s.SpaceBetween),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(appPalette.HoverBg)),
+								)
+								if highlighted.Get() == rowIdx {
+									return s.Of(base, s.Background(appPalette.PillBg))
+								}
+								return base
+							})).
+							OnClick(func() {
+								commit(choice)
+							})
+						row.Children(func() {
+							ui.Text(choiceLabel).Style(s.Dynamic(func() s.Attr {
+								weight := s.Weight(400)
+								color := appPalette.TextSecondary
+								if selected {
+									weight = s.Weight(600)
+									color = appPalette.TextPrimary
+								} else if highlighted.Get() == rowIdx {
+									weight = s.Weight(500)
+									color = appPalette.TextPrimary
+								}
+								return s.Of(
+									s.FontSize(12.5),
+									s.FontWeight(weight),
+									s.TextColor(color),
+								)
+							})).Unselectable()
+							if selected {
+								ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextPrimary))
+							}
+						})
+						if rowIdx == highlighted.Peek() {
+							row.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+						}
+						ui.Watch(highlighted.Get, func(cur, _ int) {
+							if cur == rowIdx {
+								row.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+							}
 						})
 					}
 				})
 			})
 		})
 	}, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 4})
+}
+
+func codeLanguageIndex(opts []mdxmd.CodeLanguageOption, activeID string) int {
+	for i, opt := range opts {
+		if opt.ID == activeID {
+			return i
+		}
+	}
+	return 0
 }
 
 func canonicalPickerLangID(raw string) string {

@@ -67,6 +67,56 @@ func (opt CodeLanguageOption) MatchesFilter(query string) bool {
 		strings.Contains(opt.Aliases, q)
 }
 
+// FilterCodeLanguages returns language options matching query, ranking exact
+// matches before prefix matches before substring matches while keeping
+// curated order within each tier.
+func FilterCodeLanguages(query string) []CodeLanguageOption {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return codeLanguageOptions
+	}
+	var exact, prefix, contains []CodeLanguageOption
+	for _, opt := range codeLanguageOptions {
+		switch codeLanguageMatchRank(opt, q) {
+		case 0:
+			exact = append(exact, opt)
+		case 1:
+			prefix = append(prefix, opt)
+		case 2:
+			contains = append(contains, opt)
+		}
+	}
+	out := make([]CodeLanguageOption, 0, len(exact)+len(prefix)+len(contains))
+	out = append(out, exact...)
+	out = append(out, prefix...)
+	out = append(out, contains...)
+	return out
+}
+
+func codeLanguageMatchRank(opt CodeLanguageOption, q string) int {
+	id := strings.ToLower(opt.ID)
+	label := strings.ToLower(opt.Label)
+	if id == q || label == q {
+		return 0
+	}
+	aliasPrefix := false
+	for alias := range strings.FieldsSeq(opt.Aliases) {
+		if alias == q {
+			return 0
+		}
+		if strings.HasPrefix(alias, q) {
+			aliasPrefix = true
+		}
+	}
+	if strings.HasPrefix(id, q) || strings.HasPrefix(label, q) || aliasPrefix {
+		return 1
+	}
+	if strings.Contains(id, q) || strings.Contains(label, q) || strings.Contains(opt.Aliases, q) {
+		return 2
+	}
+	return -1
+}
+
 // NormalizeCodeLanguage 清理围栏语言标记，返回展示名与语法名。
 func NormalizeCodeLanguage(raw string) (display, syntaxName string) {
 	s := strings.TrimSpace(raw)

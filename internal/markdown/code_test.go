@@ -111,3 +111,34 @@ func TestReplaceCodeFenceLanguage(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterCodeLanguagesRanking(t *testing.T) {
+	cases := []struct {
+		query     string
+		wantFirst string
+		wantEmpty bool
+	}{
+		{"", "", false},
+		{"c", "c", false},
+		{"py", "python", false},
+		{"pyt", "python", false},
+		{"jav", "java", false},
+		{"ru", "rust", false},
+		{"ts", "typescript", false},
+		{"doc", "dockerfile", false},
+		{"纯", "", false},
+		{"nonexistent-lang", "", true},
+	}
+	for _, tc := range cases {
+		got := FilterCodeLanguages(tc.query)
+		if tc.wantEmpty {
+			if len(got) != 0 {
+				t.Errorf("FilterCodeLanguages(%q) = %v, want empty", tc.query, got)
+			}
+			continue
+		}
+		if len(got) == 0 || got[0].ID != tc.wantFirst {
+			t.Errorf("FilterCodeLanguages(%q) first = %+v, want ID %q", tc.query, got, tc.wantFirst)
+		}
+	}
+}
