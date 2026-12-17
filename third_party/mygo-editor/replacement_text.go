@@ -18,6 +18,9 @@ type ReplacementText struct {
 	Color          style.Color
 	// Spans paints styled text over Layout, as the rendered Markdown.
 	Spans []ui.Span
+	// ContentDrawsText leaves drawing to the hosted replacement while keeping
+	// caret and selection geometry in the editor.
+	ContentDrawsText bool
 	// SourceOffsets maps each Layout caret boundary to a source byte
 	// offset relative to the replacement's start.
 	SourceOffsets []int
@@ -28,7 +31,7 @@ func sameReplacementText(a, b *ReplacementText) bool {
 		return a == b
 	}
 	return a.Layout == b.Layout && a.InsetX == b.InsetX && a.InsetY == b.InsetY &&
-		a.Color == b.Color && sameReplacementSpans(a.Spans, b.Spans) &&
+		a.Color == b.Color && a.ContentDrawsText == b.ContentDrawsText && sameReplacementSpans(a.Spans, b.Spans) &&
 		slices.Equal(a.SourceOffsets, b.SourceOffsets)
 }
 
@@ -200,10 +203,12 @@ func (ed *editor) paintEditableReplacements(p *ui.Painter, f *frame, l *lineLayo
 					}
 				}
 			}
-			if len(editable.Spans) > 0 {
-				p.TextSpans(editable.Layout, editable.Spans, x, top, editable.Color)
-			} else {
-				p.Text(editable.Layout, x, top, editable.Color)
+			if !editable.ContentDrawsText {
+				if len(editable.Spans) > 0 {
+					p.TextSpans(editable.Layout, editable.Spans, x, top, editable.Color)
+				} else {
+					p.Text(editable.Layout, x, top, editable.Color)
+				}
 			}
 			for _, m := range ed.marked {
 				a, b := max(r.Start, m.Start), min(r.End, m.End)

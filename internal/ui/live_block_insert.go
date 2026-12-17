@@ -297,6 +297,27 @@ func (l *liveReader) keepBlocksAroundBlankLine(start, end int) (int, int) {
 	if !l.ready || snap.Version() != l.version {
 		return start, end
 	}
+	if imageEnd, selected := l.selectedImageEnd(snap); selected && start == imageEnd {
+		block, _ := l.imageBlockAt(snap, imageEnd)
+		next := snap.LineOf(block.end) + 1
+		at := snap.LineStart(next)
+		if next >= snap.LineCount() || strings.TrimSpace(snap.Line(next)) != "" {
+			separator := "\n"
+			if block.kind == parser.HTMLBlock {
+				separator = "\n\n"
+			}
+			l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: separator})
+			if next >= snap.LineCount() {
+				at += len(separator)
+			} else {
+				at += len(separator) - 1
+			}
+			l.st.Select(at, at)
+			return at, at
+		}
+		start, end = at, at
+		l.st.Select(at, at)
+	}
 	line := snap.LineOf(start)
 	if strings.TrimSpace(snap.Line(line)) != "" {
 		return start, end

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -134,6 +135,41 @@ func TestLiveReaderDeleteOnBlankLineAfterTableRemovesTable(t *testing.T) {
 		want := strings.Index(before, "前文") + len("前文")
 		if got := st.Cursor(); got != want {
 			t.Fatalf("caret after deleting table = %d, want %d at the end of preceding prose", got, want)
+		}
+	})
+
+	t.Run("enter restores editing below selected table", func(t *testing.T) {
+		const table = "| A | B |\n| --- | --- |\n| 1 | 2 |"
+		for _, tc := range []struct{ name, source string }{
+			{"trailing newline", table + "\n"}, {"before prose", table + "\n\n后续正文"}, {"after prose", "前文\n\n" + table + "\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				source := tc.source
+				a, tt := openLiveReader(t, source)
+				st := a.ActiveTab().Editor
+				at := len(source)
+				if tail := strings.Index(source, "\n后续正文"); tail >= 0 {
+					at = tail
+				}
+				st.Select(at, at)
+				tt.Frame()
+				tt.Key(0, ui.KeyBackspace)
+				tt.Frame()
+				if !tableHasBlueOutline(tt) {
+					t.Fatal("first delete did not select table")
+				}
+				if st.CursorShape != editor.CursorNone {
+					t.Fatal("caret is visible on selected table")
+				}
+				tt.Key(0, ui.KeyEnter)
+				if tableHasBlueOutline(tt) || st.CursorShape == editor.CursorNone || st.Cursor() != at || st.Buffer.String() != source {
+					t.Fatalf("Enter left source %q and caret %d, want unchanged source and a visible caret at %d", st.Buffer.String(), st.Cursor(), at)
+				}
+				tt.Type("新")
+				if got := st.Buffer.String(); !strings.HasPrefix(got, source[:at]) || !strings.Contains(got[at:], "新") {
+					t.Fatalf("Enter did not restore editing below selected table: %q", got)
+				}
+			})
 		}
 	})
 }

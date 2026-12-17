@@ -12,6 +12,7 @@ import (
 type elemKey struct {
 	block bool
 	id    int
+	clip  bool
 }
 
 // elemNode is an element of the app's the editor placed: made as it came
@@ -20,6 +21,7 @@ type elemKey struct {
 // row's does (#3046).
 type elemNode struct {
 	el    ui.Element
+	clip  ui.Element
 	owner *reactive.Owner
 	pass  int
 	rect  ui.Rect
@@ -42,7 +44,11 @@ func newElemNode(parent *reactive.Owner, mk func() ui.Element) *elemNode {
 
 // drop removes the element, and disposes what its content made.
 func (n *elemNode) drop() {
-	n.el.Remove()
+	if n.clip.Valid() {
+		n.clip.Remove()
+	} else {
+		n.el.Remove()
+	}
 	n.owner.Dispose()
 }
 
@@ -70,7 +76,7 @@ func (ed *editor) placeElements(h float32) {
 					continue
 				}
 				b := &v.blocks[p.blockIndex]
-				n := ed.elem(elemKey{true, b.id}, b.Label, b.Interactive, func(e ui.Element) {
+				n := ed.elem(elemKey{block: true, id: b.id}, b.Label, b.Interactive, func(e ui.Element) {
 					current := b.Block
 					current.owner, current.id = ed, b.id
 					b.Content(e, current)
@@ -91,16 +97,33 @@ func (ed *editor) placeElements(h float32) {
 			if !ok || r.Content == nil {
 				continue
 			}
-			n := ed.elem(elemKey{false, r.Start}, r.Label, r.Interactive, func(e ui.Element) { r.Content(e, r) })
+			line := v.text.LineOf(r.Start)
+			bounds := ui.Rect{W: ed.r.W, H: h}
+			clip := ed.lineClip(line, bounds)
+			rect := ui.Rect{X: ed.textX + p.rect.X - ed.scrollX, Y: float32(float64(p.rect.Y) - ed.scrollY), W: p.rect.W, H: p.rect.H}
+			clipped := clip != bounds
+			visible := rect
+			if clipped {
+				visible.X = max(rect.X, clip.X)
+				visible.W = min(rect.X+rect.W, clip.X+clip.W) - visible.X
+				if visible.W <= 0 {
+					continue
+				}
+			}
+			n := ed.elem(elemKey{id: r.Start, clip: clipped}, r.Label, r.Interactive, func(e ui.Element) { r.Content(e, r) })
 			if r.AccessWidth > 0 {
 				n.el.Access(func(node *platform.AccessNode) {
 					node.Bounds.X += float64(r.AccessLeft)
 					node.Bounds.W = float64(r.AccessWidth)
 				})
 			}
-			rect := ui.Rect{X: ed.textX + p.rect.X - ed.scrollX, Y: float32(float64(p.rect.Y) - ed.scrollY), W: p.rect.W, H: p.rect.H}
-			n.rect = rect
-			n.el.Place(rect.X, rect.Y, rect.W, rect.H)
+			n.rect = visible
+			if clipped {
+				n.clip.Place(visible.X, visible.Y, visible.W, visible.H)
+				n.el.Place(rect.X-visible.X, 0, rect.W, rect.H)
+			} else {
+				n.el.Place(rect.X, rect.Y, rect.W, rect.H)
+			}
 		}
 		if remeasure {
 			// The lines around the blocks measured move: placed again.
@@ -119,14 +142,24 @@ func (ed *editor) placeElements(h float32) {
 func (ed *editor) elem(k elemKey, label string, interactive bool, content func(e ui.Element)) *elemNode {
 	n := ed.elems[k]
 	if n == nil {
+		var clip ui.Element
 		n = newElemNode(ed.owner, func() (el ui.Element) {
 			ed.elemBox.Children(func() {
-				el = ui.Box()
-				ed.describeElement(el, label, interactive)
-				el.Children(func() { content(el) })
+				makeContent := func() {
+					el = ui.Box()
+					ed.describeElement(el, label, interactive)
+					el.Children(func() { content(el) })
+				}
+				if k.clip {
+					clip = ui.Box().Style(style.Overflow(style.Clip)).Placer(placedByEditor{})
+					clip.Children(makeContent)
+				} else {
+					makeContent()
+				}
 			})
 			return el
 		})
+		n.clip = clip
 		ed.elems[k] = n
 	}
 	n.pass = ed.elemPass

@@ -40,6 +40,7 @@ type richPiece struct {
 	sources []int
 	link    *richLink
 	obj     *markdown.InlineObject
+	image   *mdxmd.ImageItem
 }
 
 type richBuilder struct {
@@ -118,9 +119,22 @@ func renderRichPieces(pieces []richPiece, textStyle s.Attr, ctx *previewRenderCt
 				if pc.link != nil {
 					st = s.Of(st, s.Cursor(s.CursorPointer))
 				}
-				el := ui.Box().Style(st).Draw(func(p *ui.Painter, r ui.Rect) {
-					obj.Draw(p, r)
-				})
+				el := ui.Box().Style(st)
+				if pc.image != nil {
+					item := *pc.image
+					el.Style(s.Cursor(s.CursorDefault)).Children(func() {
+						loadImageItem(ctx.images, ctx.baseDir, item, ctx.onMediaLoad, func(result imageLoadResult, _ func()) {
+							if result.status == imgReady {
+								ui.Image(func() ui.ImageSource { return result.src }).Fit(ui.Contain).
+									Label(item.Alt).Style(s.Width(s.Fill), s.Height(s.Fill))
+							} else {
+								ui.Text(item.Alt).Style(s.FontSize(ctx.th.FontSize*0.75), s.TextColor(ctx.th.Muted), s.NoWrap(true))
+							}
+						})
+					})
+				} else {
+					el.Draw(func(p *ui.Painter, r ui.Rect) { obj.Draw(p, r) })
+				}
 				if pc.link != nil {
 					attachRichLink(el, *pc.link, ctx)
 				}
@@ -195,6 +209,51 @@ func flattenRichSources(pieces []richPiece) []int {
 	return sources
 }
 
+func inlineImageObjectSize(ctx *previewRenderCtx, src string, fontSize float32) markdown.InlineObject {
+	const (
+		maxWidth  float32 = 240
+		maxHeight float32 = 140
+	)
+	if ctx != nil && ctx.images != nil {
+		if cached, ok := ctx.images.Peek(ctx.baseDir, src); ok {
+			if w, h := imageNaturalSize(cached); w > 0 && h > 0 {
+				scale := min(float32(1), min(maxWidth/w, maxHeight/h))
+				dispW := max(fontSize, w*scale)
+				dispH := max(fontSize, h*scale)
+				var depth float32
+				if dispH <= fontSize*1.6 {
+					depth = fontSize * 0.2
+				}
+				return markdown.InlineObject{
+					Width:  dispW,
+					Height: dispH,
+					Depth:  depth,
+					Draw: func(p *ui.Painter, r ui.Rect) {
+						p.Image(cached, r, ui.Contain)
+					},
+				}
+			}
+		}
+	}
+	return markdown.InlineObject{Width: fontSize * 2.5, Height: fontSize, Depth: fontSize * 0.2}
+}
+
+func fitInlineImages(pieces []richPiece, maxWidth float32) {
+	if maxWidth <= 0 {
+		return
+	}
+	for i := range pieces {
+		pc := &pieces[i]
+		if pc.image == nil || pc.obj == nil || pc.obj.Width <= maxWidth {
+			continue
+		}
+		ratio := maxWidth / pc.obj.Width
+		pc.obj.Width = maxWidth
+		pc.obj.Height = max(1, pc.obj.Height*ratio)
+		pc.obj.Depth *= ratio
+	}
+}
+
 func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, activeLink *richLink) {
 	for k := from; k < to; k = in[k].Next {
 		n := &in[k]
@@ -239,6 +298,17 @@ func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, act
 			alt := parser.PlainText(in[k+1 : n.Next])
 			if alt == "" {
 				alt = "image"
+			}
+			if rb.ctx.images != nil && !n.Pending && n.Dest != "" {
+				size := max(cs.size, rb.th.FontSize)
+				obj := inlineImageObjectSize(rb.ctx, n.Dest, size)
+				rb.pieces = append(rb.pieces, richPiece{
+					link:    rb.effectiveLink(activeLink),
+					sources: []int{n.Start},
+					obj:     &obj,
+					image:   &mdxmd.ImageItem{Src: n.Dest, Alt: alt, Title: n.Title, Start: n.Start, End: n.End},
+				})
+				continue
 			}
 			rb.emitText("["+alt+"]", n.Start, n.End, cs, rb.effectiveLink(activeLink))
 		case parser.Math:

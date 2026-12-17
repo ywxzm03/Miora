@@ -305,12 +305,33 @@ func TestLiveBottomImageDeleteSelectsThenDeletes(t *testing.T) {
 			if !blueBorder {
 				t.Fatal("first delete did not select the image with a blue outline")
 			}
+			tt.Key(0, ui.KeyEnter)
+			if got, want := st.Buffer.String(), before+source+"\n"; got != want || st.Cursor() != len(want) || st.CursorShape == editor.CursorNone {
+				t.Fatalf("Enter left source %q and caret %d, want %q and a visible caret at %d", got, st.Cursor(), want, len(want))
+			}
+			tt.Key(0, key.code)
 			tt.Advance(time.Second)
 			tt.Key(0, key.code)
 			if got, want := st.Buffer.String(), before+"\n"; got != want {
 				t.Fatalf("second delete below image = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestLiveImageKeepsRequiredSeparatorAfterHTMLImage(t *testing.T) {
+	const image = `<img src="missing.png" alt="图">`
+	const prose = "后文"
+	for _, gap := range []string{"\n\n", "\n\n\n"} {
+		a, tt := openLiveReader(t, image+gap+prose)
+		st := a.ActiveTab().Editor
+		st.Select(len(image+gap), len(image+gap))
+		tt.Frame()
+		tt.Key(0, ui.KeyBackspace)
+		if got, want := st.Buffer.String(), image+"\n\n"+prose; got != want {
+			t.Fatalf("deletion across %q gave %q, want %q", gap, got, want)
+		}
+		waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
 	}
 }
 

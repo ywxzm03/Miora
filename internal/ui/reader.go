@@ -420,6 +420,9 @@ func readerTabView(
 					}
 				}).
 				OnScroll(func(ev ui.ScrollEvent) bool {
+					if live != nil && live.scrollTable(ev) {
+						return true
+					}
 					if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
 						stopOutlineScroll()
 						if urlCtrl != nil {

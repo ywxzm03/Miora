@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // LineStyle draws a line's text in another font, as a heading's in a
@@ -20,6 +21,9 @@ type LineStyle struct {
 	LineHeight float32
 	// Inset reserves space at the left of every display row, in DIPs.
 	Inset float32
+	// ClipLeft and ClipWidth clip text and hosted replacements to a window
+	// relative to TextX. A zero width leaves the line unclipped.
+	ClipLeft, ClipWidth float32
 	// NoWrap keeps this line in a single display row.
 	NoWrap bool
 	// NoCompositionUnderline hides the input method's underline on this line.
@@ -124,6 +128,14 @@ func (v *view) lineNavigation(line int, enabled bool) LineNavigation {
 		}
 	}
 	return LineNavigation{}
+}
+
+func (ed *editor) lineClip(line int, box ui.Rect) ui.Rect {
+	if s := ed.view.lineStyle(line); s != nil && s.ClipWidth > 0 {
+		box.X += ed.textX + s.ClipLeft
+		box.W = s.ClipWidth
+	}
+	return box
 }
 
 // styledView returns the view that lays out lines in style s: one of the

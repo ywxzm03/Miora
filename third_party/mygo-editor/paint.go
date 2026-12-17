@@ -139,6 +139,9 @@ func (ed *editor) paintRow(p *ui.Painter, box ui.Rect, line int) {
 		return
 	}
 	text := ui.Rect{X: box.X + ed.gutterW, Y: box.Y, W: box.W - ed.gutterW, H: box.H}
+	if clip := ed.lineClip(line, box); clip != box {
+		text = clip
+	}
 	p.Clip(text, 0, func() {
 		if line == 0 && ed.view.text.Len() == 0 && ed.o.placeholder != "" {
 			y := box.Y + float32(g.rows-g.top)
@@ -252,7 +255,7 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 			cr := ed.cursorMove.rect(now)
 			cr.X += r.X + ed.textX - ed.scrollX
 			cr.Y += r.Y - float32(ed.scrollY)
-			ed.paintCaret(p, cr, color)
+			ed.paintLineCaret(p, r, line, cr, color)
 			continue
 		}
 		if line < ed.shown[0] || line > ed.shown[1] {
@@ -271,7 +274,7 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 		if cr, ok := ed.editableCaret(l, line, head); ok {
 			cr.X += r.X + ed.textX - ed.scrollX - 1
 			cr.Y += r.Y - float32(ed.scrollY)
-			ed.paintCaret(p, cr, color)
+			ed.paintLineCaret(p, r, line, cr, color)
 			continue
 		}
 		d := l.toDisp(head-l.start, true)
@@ -287,8 +290,17 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 		if ed.o.cursorShape == CursorBlock || ed.o.cursorShape == CursorUnderline {
 			cr.X, cr.W = x, ed.caretWidth(l, row, head, x-ox)
 		}
-		ed.paintCaret(p, cr, color)
+		ed.paintLineCaret(p, r, line, cr, color)
 	}
+}
+
+func (ed *editor) paintLineCaret(p *ui.Painter, bounds ui.Rect, line int, caret ui.Rect, color style.Color) {
+	clip := ed.lineClip(line, bounds)
+	if clip != bounds {
+		p.Clip(clip, 0, func() { ed.paintCaret(p, caret, color) })
+		return
+	}
+	ed.paintCaret(p, caret, color)
 }
 
 func (ed *editor) caretColor(line int) style.Color {

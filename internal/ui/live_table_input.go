@@ -537,12 +537,12 @@ func (l *liveReader) tableVertical(snap editor.Snapshot, head, line, row, col, d
 			if l.tableGoal.head == head && l.tableGoal.version == snap.Version() {
 				x = l.tableGoal.x
 			}
-			if first, ok := l.st.Rect(current.cells[0].start); ok {
+			if first, ok := l.tableLeft(current); ok {
 				left := float32(0)
 				for i := 0; i < col; i++ {
 					left += current.cells[i].width
 				}
-				if at, ok := l.caretAtLineX(snap, next, first.X+left+current.padX+x); ok {
+				if at, ok := l.caretAtLineX(snap, next, first+left+current.padX+x); ok {
 					l.tableGoal = liveTableGoal{}
 					return at, true
 				}
@@ -571,11 +571,11 @@ func (l *liveReader) tableCaretFromProse(snap editor.Snapshot, head, row, direct
 	if !ok || len(l.grid[row].cells) == 0 {
 		return 0, false
 	}
-	first, ok := l.st.Rect(l.grid[row].cells[0].start)
+	first, ok := l.tableLeft(l.grid[row])
 	if !ok {
 		return 0, false
 	}
-	at := prose.X - first.X
+	at := prose.X - first
 	column, left := l.grid[row].cellAtX(at)
 	cell := l.grid[row].cells[column]
 	x := min(max(0, cell.width-2*l.grid[row].padX), max(0, at-left-l.grid[row].padX))

@@ -141,9 +141,10 @@ type liveProjection struct {
 
 type liveTableCell struct {
 	liveRange
-	inlines []parser.Inline
-	align   parser.Align
-	empty   bool
+	displayEnd int
+	inlines    []parser.Inline
+	align      parser.Align
+	empty      bool
 }
 
 func (c liveTableCell) caretEnd() int {
@@ -1528,7 +1529,14 @@ func (p *liveProjection) table(snap editor.Snapshot, table int) {
 			inlines := d.Inlines(c)
 			p.collectFormats(inlines, 0)
 			p.collectInlineSyntax(source, inlines, 0)
-			view.cells = append(view.cells, liveTableCell{liveRange: liveRange{start, end}, inlines: inlines, align: align, empty: b.Start == b.End})
+			displayEnd := end
+			if start == end && end < view.end && source[end] == '|' {
+				// 相邻竖线之间没有源字符，借分隔符排出这个空单元格
+				displayEnd++
+			}
+			view.cells = append(view.cells, liveTableCell{
+				liveRange: liveRange{start, end}, displayEnd: displayEnd, inlines: inlines, align: align, empty: b.Start == b.End,
+			})
 			column++
 		}
 		rows = append(rows, view)

@@ -101,14 +101,24 @@ func (l *liveReader) tableMenuTargetAt(point ui.Point) (liveTableMenuTarget, boo
 	start := sort.Search(len(l.grid), func(index int) bool { return l.grid[index].line >= first })
 	for index := start; index < len(l.grid) && l.grid[index].line <= last; index++ {
 		row := l.grid[index]
-		caret, ok := l.st.Rect(row.lineStart)
-		top := caret.Y - (row.height-caret.H)/2
-		if !ok || point.Y < top || point.Y >= top+row.height || point.X < caret.X {
+		left, ok := l.tableLeft(row)
+		if !ok {
 			continue
 		}
-		x := caret.X
-		for column, cell := range row.cells {
-			x += cell.width
+		top := l.lineY(row.line)
+		if point.Y < top || point.Y >= top+row.height || point.X < left {
+			continue
+		}
+		header := l.grid[index-row.index]
+		if header.maxScrollX() >= 1 {
+			visibleLeft := left + header.scrollX
+			if point.X < visibleLeft || point.X >= visibleLeft+header.viewport {
+				continue
+			}
+		}
+		x := left
+		for column, w := range header.columnWidths {
+			x += w
 			if point.X < x {
 				return liveTableMenuTarget{version: version, row: index, column: column}, true
 			}
@@ -140,9 +150,11 @@ func (l *liveReader) buildTableMenu(m *ui.Menu, target liveTableMenuTarget, edit
 	m.Item(l10n.T("向右增加一列")).OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column+1, true) }))
 	m.Separator()
 	m.Submenu(l10n.T("列对齐方式"), func(sub *ui.Menu) {
-		align := row.cells[column].align
-		if align == parser.AlignNone {
-			align = parser.AlignLeft
+		align := parser.AlignLeft
+		if column < len(row.cells) && row.cells[column].align != parser.AlignNone {
+			align = row.cells[column].align
+		} else if header := l.grid[target.row-row.index]; column < len(header.cells) && header.cells[column].align != parser.AlignNone {
+			align = header.cells[column].align
 		}
 		for _, option := range []struct {
 			label string

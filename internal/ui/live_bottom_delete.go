@@ -12,6 +12,7 @@ type liveTableSelection struct {
 	version     uint64
 	headerStart int
 	row         int
+	htmlEnd     int
 	caret       int
 }
 
@@ -21,7 +22,9 @@ func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 	if ev.Kind == editor.InputPointerMove || ev.Kind == editor.InputScroll {
 		return false
 	}
-	if !bottomDeleteEvent(l.st, ev) {
+	deleting := bottomDeleteEvent(l.st, ev)
+	entering := ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0
+	if !deleting && !entering {
 		l.clearTableSelection()
 		return false
 	}
@@ -33,9 +36,20 @@ func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 		return false
 	}
 	if selected, ok := l.activeTableSelection(snap); ok {
-		l.tableSelection = liveTableSelection{}
-		l.deleteWholeTable(snap, selected.row)
+		l.setTableSelection(liveTableSelection{})
+		if deleting {
+			if selected.row >= 0 {
+				l.deleteWholeTable(snap, selected.row)
+			} else {
+				l.deleteTableLines(snap, snap.LineOf(selected.headerStart), snap.LineOf(selected.htmlEnd)+1, nil)
+			}
+		}
+		// 选中表格时光标已经锚定在它下方的空行
 		return true
+	}
+	if !deleting {
+		l.clearTableSelection()
+		return false
 	}
 	line := snap.LineOf(sel.Head)
 	if sel.Head != snap.LineStart(line) || strings.TrimSpace(snap.Line(line)) != "" {
@@ -44,15 +58,22 @@ func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 	}
 	if row, ok := l.tableEndRowAt(line - 1); ok {
 		header := l.grid[row-l.grid[row].index]
-		l.tableSelection = liveTableSelection{
+		l.setTableSelection(liveTableSelection{
 			active:      true,
 			version:     snap.Version(),
 			headerStart: header.start,
 			row:         row,
 			caret:       sel.Head,
-		}
-		l.st.Refresh()
+		})
 		return true
+	}
+	for _, block := range l.projection.blocks {
+		if snap.LineOf(block.end)+1 == line && block.isHTMLTable() {
+			l.setTableSelection(liveTableSelection{
+				active: true, version: snap.Version(), headerStart: block.start, htmlEnd: block.end, row: -1, caret: sel.Head,
+			})
+			return true
+		}
 	}
 	if end, ok := l.bottomImageEnd(snap, line); ok {
 		l.clearTableSelection()
@@ -89,7 +110,10 @@ func (l *liveReader) activeTableSelection(snap editor.Snapshot) (liveTableSelect
 	if len(l.st.Selections()) != 1 || sel.Anchor != selected.caret || sel.Head != selected.caret {
 		return liveTableSelection{}, false
 	}
-	if selected.row < 0 || selected.row >= len(l.grid) {
+	if selected.row < 0 {
+		return selected, true
+	}
+	if selected.row >= len(l.grid) {
 		return liveTableSelection{}, false
 	}
 	header := l.grid[selected.row-l.grid[selected.row].index]
@@ -100,11 +124,38 @@ func (l *liveReader) activeTableSelection(snap editor.Snapshot) (liveTableSelect
 }
 
 func (l *liveReader) clearTableSelection() {
-	if !l.tableSelection.active {
+	l.setTableSelection(liveTableSelection{})
+}
+
+func (l *liveReader) setTableSelection(next liveTableSelection) {
+	if l.tableSelection == next {
 		return
 	}
-	l.tableSelection = liveTableSelection{}
+	l.tableSelection = next
+	if l.tableSelectionGen != nil {
+		l.tableSelectionGen.Update(func(gen uint64) uint64 { return gen + 1 })
+	}
 	l.st.Refresh()
+}
+
+func (l *liveReader) selectedImageEnd(snap editor.Snapshot) (int, bool) {
+	if !l.ready || l.st.ReadOnly || snap.Version() != l.version || len(l.st.Selections()) != 1 {
+		return 0, false
+	}
+	sel := l.st.Selection()
+	if sel.Anchor != sel.Head {
+		return 0, false
+	}
+	block, ok := l.imageBlockAt(snap, sel.Head)
+	if !ok || !block.imageOnly {
+		return 0, false
+	}
+	for _, item := range block.images.Items {
+		if item.End > item.Start && item.End == sel.Head {
+			return item.End, true
+		}
+	}
+	return 0, false
 }
 
 func (l *liveReader) bottomImageEnd(snap editor.Snapshot, line int) (int, bool) {

@@ -87,19 +87,25 @@ func (l *liveReader) imageInput(ev editor.InputEvent) bool {
 		!l.ready || l.st.Buffer.Version() != l.version {
 		return false
 	}
-	switch ev.Key {
-	case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyBackspace, ui.KeyDelete:
-	default:
-		return false
-	}
 	sel := l.st.Selection()
 	if sel.Anchor != sel.Head || len(l.st.Selections()) != 1 {
 		return false
 	}
 	snap := l.st.Buffer.Snapshot()
+	if ev.Key == ui.KeyEnter {
+		if end, ok := l.selectedImageEnd(snap); ok {
+			return l.enterBelowSelectedImage(snap, end)
+		}
+		return false
+	}
+	switch ev.Key {
+	case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyBackspace, ui.KeyDelete:
+	default:
+		return false
+	}
 	block, found := l.imageBlockAt(snap, sel.Head)
 	if !found {
-		return l.keepHTMLImageSeparator(snap, sel.Head, ev.Key)
+		return l.keepHTMLBlockSeparator(snap, sel.Head, ev.Key)
 	}
 	if ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete {
 		_, item, ok := imageItemAt(block.images, sel.Head)
@@ -107,7 +113,7 @@ func (l *liveReader) imageInput(ev editor.InputEvent) bool {
 			return false
 		}
 		if ev.Key == ui.KeyBackspace && sel.Head == item.Start {
-			return false
+			return l.keepHTMLBlockSeparator(snap, sel.Head, ev.Key)
 		}
 		return l.removeImage(item, block.images, snap.Version())
 	}
@@ -127,43 +133,127 @@ func (l *liveReader) imageInput(ev editor.InputEvent) bool {
 	return false
 }
 
-// keepHTMLImageSeparator keeps a standalone HTML image out of the preceding paragraph.
-func (l *liveReader) keepHTMLImageSeparator(snap editor.Snapshot, at int, key ui.Key) bool {
-	line := snap.LineOf(at)
-	blank := func(line int) bool { return strings.TrimSpace(snap.Line(line)) == "" }
-	gap := line
-	switch key {
-	case ui.KeyBackspace:
-		if at != snap.LineStart(line) || !blank(line) {
-			return false
-		}
-	case ui.KeyDelete:
-		if at != snap.LineEnd(line) {
-			return false
-		}
-		if !blank(line) {
-			gap++
-		}
-	default:
+func (l *liveReader) enterBelowSelectedImage(snap editor.Snapshot, end int) bool {
+	block, ok := l.imageBlockAt(snap, end)
+	if !ok || !block.imageOnly {
 		return false
 	}
-	if gap == 0 || gap+1 >= snap.LineCount() || !blank(gap) || blank(gap-1) {
-		return false
+	line := snap.LineOf(block.end) + 1
+	at := snap.LineStart(line)
+	switch {
+	case line == snap.LineCount():
+		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n"})
+		at++
+	case strings.TrimSpace(snap.Line(line)) != "":
+		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n"})
 	}
-	imageStart := snap.LineStart(gap + 1)
-	block, ok := l.imageBlockAt(snap, imageStart)
-	if !ok || block.kind != parser.HTMLBlock {
-		return false
-	}
-	if key == ui.KeyBackspace {
-		end := snap.LineEnd(gap - 1)
-		l.st.Select(end, end)
-	} else if line == gap {
-		if _, item, ok := imageItemAt(block.images, imageStart); ok {
-			l.st.Select(item.End, item.End)
-		}
+	l.st.Select(at, at)
+	if l.focusEditor != nil {
+		l.focusEditor()
 	}
 	return true
+}
+
+// keepHTMLBlockSeparator preserves the blank line separating an HTML block from prose.
+func (l *liveReader) keepHTMLBlockSeparator(snap editor.Snapshot, at int, key ui.Key) bool {
+	if l.st.ReadOnly {
+		return false
+	}
+	line := snap.LineOf(at)
+	blank := func(line int) bool {
+		return line >= 0 && line < snap.LineCount() && strings.TrimSpace(snap.Line(line)) == ""
+	}
+	imageEnd := func(line int) bool {
+		if line < 0 || line >= snap.LineCount() {
+			return false
+		}
+		block, ok := l.imageBlockAt(snap, snap.LineEnd(line))
+		return ok && block.kind == parser.HTMLBlock && snap.LineOf(block.end) == line
+	}
+	imageStart := func(line int) bool {
+		if line < 0 || line >= snap.LineCount() {
+			return false
+		}
+		block, ok := l.imageBlockAt(snap, snap.LineStart(line))
+		return ok && block.kind == parser.HTMLBlock && snap.LineOf(block.start) == line
+	}
+	tableAt := func(line int) (liveBlock, bool) {
+		if line < 0 || line >= snap.LineCount() {
+			return liveBlock{}, false
+		}
+		start := snap.LineStart(line)
+		for _, block := range l.projection.blocks {
+			if block.isHTMLTable() && block.start <= start && start <= block.end {
+				return block, true
+			}
+		}
+		return liveBlock{}, false
+	}
+	tableEnd := func(line int) bool {
+		block, ok := tableAt(line)
+		return ok && snap.LineOf(block.end) == line
+	}
+	tableStart := func(line int) bool {
+		block, ok := tableAt(line)
+		return ok && snap.LineOf(block.start) == line
+	}
+	blockEnd := func(line int) bool { return imageEnd(line) || tableEnd(line) }
+	blockStart := func(line int) bool { return imageStart(line) || tableStart(line) }
+	switch key {
+	case ui.KeyBackspace:
+		if at != snap.LineStart(line) || line == 0 {
+			return false
+		}
+		if blank(line-1) && blank(line) {
+			return false
+		}
+		// 合并 line-1 与 line 前先检查块前后的最后一个空行
+		if blockEnd(line - 1) {
+			return !blank(line) || line+1 < snap.LineCount() && !blank(line+1)
+		}
+		if blank(line-1) && !blank(line) {
+			if blockStart(line) && line-2 >= 0 && !blank(line-2) {
+				end := snap.LineEnd(line - 1)
+				l.st.Select(end, end)
+				return true
+			}
+			return line-2 >= 0 && blockEnd(line-2)
+		}
+		if blank(line) && !blank(line-1) && line+1 < snap.LineCount() && blockStart(line+1) {
+			end := snap.LineEnd(line - 1)
+			l.st.Select(end, end)
+			return true
+		}
+	case ui.KeyDelete:
+		if at != snap.LineEnd(line) || line+1 >= snap.LineCount() {
+			return false
+		}
+		if blank(line) && blank(line+1) {
+			return false
+		}
+		// 合并 line 与 line+1 前先检查块前后的最后一个空行
+		if blockEnd(line) {
+			return !blank(line+1) || line+2 < snap.LineCount() && !blank(line+2)
+		}
+		if blank(line) && !blank(line+1) {
+			if blockEnd(line - 1) {
+				return true
+			}
+			if blockStart(line+1) && line-1 >= 0 && !blank(line-1) {
+				if block, ok := l.imageBlockAt(snap, snap.LineStart(line+1)); ok {
+					if _, item, ok := imageItemAt(block.images, snap.LineStart(line+1)); ok {
+						l.st.Select(item.End, item.End)
+						return true
+					}
+				}
+				return true
+			}
+		}
+		if !blank(line) && blank(line+1) {
+			return line+2 < snap.LineCount() && blockStart(line+2)
+		}
+	}
+	return false
 }
 
 func (l *liveReader) moveImageVertical(snap editor.Snapshot, block liveBlock, forward bool) {

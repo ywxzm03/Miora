@@ -52,9 +52,19 @@ type liveGridRow struct {
 	padX      float32
 	padY      float32
 	columns   int
+	viewport  float32
+	width     float32
+	scrollX   float32
 	// 表头记录整张表的列宽和各列内容所需宽度
 	columnWidths  []float32
 	naturalWidths []float32
+}
+
+type liveTableScrollDrag struct {
+	line    int
+	version uint64
+	grabX   float32
+	active  bool
 }
 
 func (l *liveReader) createTableOnEnter() bool {
@@ -160,9 +170,11 @@ func (l *liveReader) deleteTableRow(snap editor.Snapshot, i, column int) bool {
 	start, end := row.lineStart, snap.LineStart(row.line+1)
 	var at int
 	if row.index+1 < row.rowCount {
-		at = l.grid[i+1].cells[column].start - (end - start)
+		next := l.grid[i+1]
+		at = next.cells[min(column, len(next.cells)-1)].start - (end - start)
 	} else {
-		at = l.grid[i-1].cells[column].start
+		prev := l.grid[i-1]
+		at = prev.cells[min(column, len(prev.cells)-1)].start
 		if row.line+1 == snap.LineCount() {
 			start-- // The final row has no newline after it.
 		}
@@ -200,6 +212,13 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 		availWidth := width
 		if quote, quoted := l.projection.quoteAt(snap.LineOf(rows[0].start)); quoted {
 			availWidth = max(float32(liveTableMinColumn), width-liveQuoteInset(th)*float32(quote.depth))
+		}
+		firstLine := snap.LineOf(rows[0].start)
+		for _, indent := range l.projection.listIndents {
+			if indent.line == firstLine {
+				availWidth = max(float32(liveTableMinColumn), availWidth-th.FontSize*th.ListIndent*float32(indent.depth))
+				break
+			}
 		}
 
 		// 1.每格只构建一次富文本，供宽度、行高和绘制复用
@@ -253,12 +272,20 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 		// 2.内容放得下时沿用列宽，避免输入时挤压相邻单元格
 		var colWidth []float32
 		if reuseWidths {
-			colWidth = l.reuseTableColumnWidths(gridRows[0], natural)
+			colWidth = l.reuseTableColumnWidths(gridRows[0], natural, availWidth)
 		}
 		if colWidth == nil {
 			colWidth = liveTableColumnWidths(natural, least, availWidth)
 		}
-		gridRows[0].columnWidths, gridRows[0].naturalWidths = colWidth, natural
+		header := &gridRows[0]
+		header.columnWidths, header.naturalWidths = colWidth, natural
+		header.viewport = availWidth
+		for _, w := range colWidth {
+			header.width += w
+		}
+		if old := l.tableRowAt(header.line); old >= 0 && l.grid[old].header {
+			header.scrollX = min(l.grid[old].scrollX, header.maxScrollX())
+		}
 		for rowIndex := range gridRows {
 			for column := range gridRows[rowIndex].cells {
 				gridRows[rowIndex].cells[column].width = colWidth[column]
@@ -280,6 +307,7 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 			for column := range row.cells {
 				cell := &row.cells[column]
 				innerWidth := max(float32(1), colWidth[cell.column]-2*tablePadX)
+				fitInlineImages(cell.pieces, innerWidth)
 				_, contentHeight := measureRichPieces(c, cell.pieces, th, weight, innerWidth)
 				rowHeights[rowIndex] = max(rowHeights[rowIndex], float32(math.Ceil(float64(contentHeight+2*padY))))
 				cell.layoutSource(c, snap.Slice(cell.start, cell.end), th, row.header, tablePadX, padY, innerWidth)
@@ -304,13 +332,151 @@ func (l *liveReader) layoutTables(c *ui.Context, snap editor.Snapshot, width flo
 	return grid
 }
 
-func (l *liveReader) reuseTableColumnWidths(header liveGridRow, natural []float32) []float32 {
+func (row liveGridRow) maxScrollX() float32 {
+	return max(0, row.width-row.viewport)
+}
+
+// scrollTable keeps wide-table scrolling local to the grid under the pointer.
+func (l *liveReader) scrollTable(ev ui.ScrollEvent) bool {
+	dx := ev.DX
+	if dx == 0 && ev.Mods&ui.Shift != 0 {
+		dx = ev.DY
+	}
+	if dx == 0 || ev.Mods&ui.Shift == 0 && math.Abs(float64(dx)) < math.Abs(float64(ev.DY)) {
+		return false
+	}
+	for index := 0; index < len(l.grid); {
+		header := &l.grid[index]
+		index += header.rowCount
+		frame, ok := l.wideTableFrame(header)
+		frame.H += liveTableMargin
+		if !ok || !frame.Contains(ui.Point{X: ev.X, Y: ev.Y}) {
+			continue
+		}
+		l.setTableScroll(header, header.scrollX+dx)
+		return true
+	}
+	return false
+}
+
+func (l *liveReader) wideTableFrame(header *liveGridRow) (ui.Rect, bool) {
+	if header.maxScrollX() < 1 {
+		return ui.Rect{}, false
+	}
+	left, ok := l.tableLeft(*header)
+	last := l.grid[l.tableRowAt(header.line)+header.rowCount-1]
+	top := l.lineY(header.line)
+	return ui.Rect{X: left + header.scrollX, Y: top, W: header.viewport, H: l.lineY(last.line) + last.height - top}, ok
+}
+
+// tableLeft returns the table's unscrolled left edge in editor coordinates.
+// When the first cell is active its editable caret includes cell padding and
+// alignment, which must be removed to keep hit testing and borders aligned.
+func (l *liveReader) tableLeft(row liveGridRow) (float32, bool) {
+	if len(row.cells) == 0 {
+		return 0, false
+	}
+	caret, ok := l.st.Rect(row.cells[0].start)
+	if !ok {
+		return 0, false
+	}
+	first := row.cells[0]
+	if l.cell == first.liveRange && first.sourceBox != nil {
+		x, _, _ := first.sourceBox.Layout.CaretAt(ui.TextCaretPosition{Index: 0})
+		caret.X -= row.padX + x
+	}
+	return caret.X, true
+}
+
+func (l *liveReader) tableScrollPointer(ev editor.InputEvent) bool {
+	if ev.Kind == editor.InputPointerDown && ev.Button == 0 && ev.Mods == 0 {
+		for index := 0; index < len(l.grid); {
+			header := &l.grid[index]
+			index += header.rowCount
+			frame, ok := l.wideTableFrame(header)
+			track := ui.Rect{X: frame.X, Y: frame.Y + frame.H, W: frame.W, H: liveTableMargin}
+			if !ok || !track.Contains(ui.Point{X: ev.X, Y: ev.Y}) {
+				continue
+			}
+			thumb := liveTableScrollThumb(frame, *header)
+			grabX := thumb.W / 2
+			if ev.X >= thumb.X && ev.X < thumb.X+thumb.W {
+				grabX = ev.X - thumb.X
+			}
+			l.tableScrollDrag = liveTableScrollDrag{line: header.line, version: l.version, grabX: grabX, active: true}
+			l.setTableScroll(header, (ev.X-frame.X-grabX)/(frame.W-thumb.W)*header.maxScrollX())
+			return true
+		}
+	}
+	drag := l.tableScrollDrag
+	if !drag.active {
+		return false
+	}
+	if ev.Kind == editor.InputPointerUp {
+		l.tableScrollDrag = liveTableScrollDrag{}
+		return true
+	}
+	if ev.Kind != editor.InputPointerMove || l.st.Buffer.Version() != drag.version {
+		l.tableScrollDrag = liveTableScrollDrag{}
+		return false
+	}
+	if index := l.tableRowAt(drag.line); index >= 0 {
+		header := &l.grid[index]
+		if frame, ok := l.wideTableFrame(header); ok {
+			thumb := liveTableScrollThumb(frame, *header)
+			l.setTableScroll(header, (ev.X-frame.X-drag.grabX)/(frame.W-thumb.W)*header.maxScrollX())
+		}
+	}
+	return true
+}
+
+func (l *liveReader) setTableScroll(header *liveGridRow, offset float32) {
+	offset = min(header.maxScrollX(), max(0, offset))
+	if header.scrollX == offset {
+		return
+	}
+	l.finishTableMotion()
+	header.scrollX = offset
+	styles := l.st.LineStyles()
+	first := l.tableRowAt(header.line)
+	tail := l.grid[first+header.rowCount-1].line
+	for i := range styles {
+		if styles[i].ClipWidth > 0 && styles[i].Line >= header.line && styles[i].Line <= tail {
+			styles[i].Inset = styles[i].ClipLeft - offset
+		}
+	}
+	l.setTableMotionStyles(styles)
+}
+
+func (l *liveReader) revealTableCaret(line, at int) {
+	index := l.tableRowAt(line)
+	if index < 0 {
+		return
+	}
+	header := &l.grid[index-l.grid[index].index]
+	if header.maxScrollX() < 1 {
+		return
+	}
+	caret, ok := l.st.Rect(at)
+	first, firstOK := l.st.Rect(header.lineStart)
+	if !ok || !firstOK {
+		return
+	}
+	left := first.X + header.scrollX
+	if caret.X < left+2 {
+		l.setTableScroll(header, header.scrollX+caret.X-left-2)
+	} else if right := left + header.viewport - 2; caret.X > right {
+		l.setTableScroll(header, header.scrollX+caret.X-right)
+	}
+}
+
+func (l *liveReader) reuseTableColumnWidths(header liveGridRow, natural []float32, available float32) []float32 {
 	index := l.tableRowAt(header.line)
 	if index < 0 {
 		return nil
 	}
 	old := l.grid[index]
-	if !old.header || old.lineStart != header.lineStart || old.rowCount != header.rowCount || old.columns != header.columns {
+	if !old.header || old.lineStart != header.lineStart || old.rowCount != header.rowCount || old.columns != header.columns || old.viewport != available {
 		return nil
 	}
 	for column, width := range natural {
@@ -334,50 +500,8 @@ func liveTableColumnWidths(natural, least []float32, width float32) []float32 {
 
 	switch {
 	case atLeast >= width:
-		// 宽表优先保留短列的自然宽度，避免 2-4 字符列被挤成逐字换行
-		minSum := float32(0)
-		for i := range natural {
-			minSum += min(natural[i], liveTableMinColumn)
-		}
-		if minSum >= width {
-			scaleColumnWidths(out, least, width)
-		} else {
-			low, high := float32(liveTableMinColumn), float32(liveTableMinColumn)
-			for i := range natural {
-				high = max(high, natural[i])
-			}
-			for range 24 {
-				mid := (low + high) / 2
-				sum := float32(0)
-				for i := range natural {
-					sum += min(natural[i], mid)
-				}
-				if sum > width {
-					high = mid
-				} else {
-					low = mid
-				}
-			}
-			sum := float32(0)
-			for i := range out {
-				out[i] = min(natural[i], low)
-				sum += out[i]
-			}
-			if rest := width - sum; rest > 0 {
-				var grow []int
-				for i := range out {
-					if natural[i] > out[i] {
-						grow = append(grow, i)
-					}
-				}
-				if len(grow) > 0 {
-					extra := rest / float32(len(grow))
-					for _, i := range grow {
-						out[i] += extra
-					}
-				}
-			}
-		}
+		// 列宽保留可读下限，超出阅读宽度时在表格内滚动
+		copy(out, least)
 	case wanted <= width:
 		extra := (width - wanted) / float32(n)
 		for i := range out {
@@ -427,20 +551,6 @@ func liveTableColumnWidths(natural, least []float32, width float32) []float32 {
 	return out
 }
 
-func scaleColumnWidths(out, source []float32, width float32) {
-	total := float32(0)
-	for _, value := range source {
-		total += value
-	}
-	before := float32(0)
-	accumulated := float32(0)
-	for i, value := range source {
-		accumulated += value * width / total
-		to := float32(math.Round(float64(accumulated)))
-		out[i], before = to-before, to
-	}
-}
-
 func liveTableTextAlign(align parser.Align) s.Alignment {
 	switch align {
 	case parser.AlignCenter:
@@ -465,6 +575,10 @@ func liveTableTextStyle(th *markdown.Theme, header bool) s.Attr {
 func (cell *liveGridCell) layoutSource(c *ui.Context, source string, th *markdown.Theme, header bool, padX, padY, width float32) {
 	spans := flattenRichPieces(cell.pieces, th)
 	sources := flattenRichSources(cell.pieces)
+	contentDrawsText := false
+	for _, piece := range cell.pieces {
+		contentDrawsText = contentDrawsText || piece.obj != nil
+	}
 	if !cell.empty {
 		contentEnd := len(strings.TrimRight(source, " \t"))
 		if contentEnd < len(source) {
@@ -490,13 +604,20 @@ func (cell *liveGridCell) layoutSource(c *ui.Context, source string, th *markdow
 		Width: width, Align: liveTableTextAlign(cell.align),
 	})
 	offsets := liveTableRichSourceOffsets(cell.start, source, spans, sources)
+	if len(cell.pieces) > 0 {
+		last := cell.pieces[len(cell.pieces)-1]
+		if last.image != nil && len(source) == len(strings.TrimRight(source, " \t")) {
+			offsets[len(offsets)-1] = last.image.End - cell.start
+		}
+	}
 	cell.sourceBox = &editor.ReplacementText{
-		Layout:        layout,
-		Spans:         spans,
-		SourceOffsets: offsets,
-		InsetX:        padX,
-		InsetY:        padY,
-		Color:         th.Text,
+		Layout:           layout,
+		Spans:            spans,
+		SourceOffsets:    offsets,
+		InsetX:           padX,
+		InsetY:           padY,
+		Color:            th.Text,
+		ContentDrawsText: contentDrawsText,
 	}
 	cell.sourceCarets = liveTableCaretsFromLayout(cell.sourceBox)
 }
@@ -584,7 +705,7 @@ func (l *liveReader) tableReplacements(existing []editor.Replacement, active liv
 		cursor := row.lineStart
 
 		for _, cell := range row.cells {
-			isActive := active.start == cell.start && active.end == cell.end && active.start != active.end
+			isActive := active == cell.liveRange && active != (liveRange{})
 			background := liveTableCellBackground(row, cell, l.ctx.th)
 
 			if isActive {
@@ -592,7 +713,7 @@ func (l *liveReader) tableReplacements(existing []editor.Replacement, active liv
 					replacements = append(replacements, editor.Replacement{Start: cursor, End: cell.start})
 				}
 				replacements = append(replacements, l.liveTableEditableCellReplacement(row, cell, background))
-				cursor = cell.end
+				cursor = cell.displayEnd
 				continue
 			}
 
@@ -600,7 +721,7 @@ func (l *liveReader) tableReplacements(existing []editor.Replacement, active liv
 				replacements = append(replacements, editor.Replacement{Start: cursor, End: cell.start})
 			}
 			replacements = append(replacements, l.liveTableCellReplacement(row, cell, background))
-			cursor = cell.end
+			cursor = cell.displayEnd
 		}
 		if cursor < row.lineEnd {
 			replacements = append(replacements, editor.Replacement{Start: cursor, End: row.lineEnd})
@@ -610,13 +731,19 @@ func (l *liveReader) tableReplacements(existing []editor.Replacement, active liv
 }
 
 func (l *liveReader) liveTableEditableCellReplacement(row liveGridRow, cell liveGridCell, background func(*ui.Painter, ui.Rect, editor.Replacement)) editor.Replacement {
+	if cell.sourceBox.ContentDrawsText {
+		rep := l.liveTableCellReplacement(row, cell, background)
+		rep.Editable = cell.sourceBox
+		rep.MatchLayout = nil
+		return rep
+	}
 	role := ui.RoleCell
 	if row.header {
 		role = ui.RoleColumnHeader
 	}
 	return editor.Replacement{
 		Start:       cell.start,
-		End:         cell.end,
+		End:         cell.displayEnd,
 		Width:       cell.width,
 		Label:       l10n.T("编辑表格单元格"),
 		AccessWidth: cell.width,
@@ -635,7 +762,7 @@ func (l *liveReader) liveTableCellReplacement(row liveGridRow, cell liveGridCell
 	}
 	return editor.Replacement{
 		Start:       cell.start,
-		End:         cell.end,
+		End:         cell.displayEnd,
 		Width:       cell.width,
 		Label:       l10n.T("编辑表格单元格"),
 		AccessWidth: cell.width,
@@ -715,33 +842,35 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 			if header.line == animatedLine {
 				continue
 			}
-			firstCaret, firstOK := l.st.Rect(header.lineStart)
 			tail := rows[len(rows)-1]
-			lastCaret, lastOK := l.st.Rect(tail.lineStart)
-			if !firstOK || !lastOK {
+			left, ok := l.tableLeft(header)
+			if !ok {
 				continue
 			}
-			top := firstCaret.Y - (header.height-firstCaret.H)/2
-			bottom := lastCaret.Y + (tail.height+lastCaret.H)/2
-			box := ui.Rect{X: bounds.X + firstCaret.X, Y: bounds.Y + top, H: bottom - top}
-			for _, cell := range header.cells {
-				box.W += cell.width
+			top := l.lineY(header.line)
+			bottom := l.lineY(tail.line) + tail.height
+			box := ui.Rect{X: bounds.X + left, Y: bounds.Y + top, W: header.width, H: bottom - top}
+			frame := box
+			if header.maxScrollX() >= 1 {
+				frame.X += header.scrollX
+				frame.W = header.viewport
+				p.Fill(liveTableScrollThumb(frame, header), border, 1.5)
 			}
-			p.Border(box, border, 1, liveTableRadius)
+			p.Border(frame, border, 1, liveTableRadius)
 			if hasSelection && selected.headerStart == header.start {
-				p.Border(box, l.ctx.th.Link, 2, liveTableRadius)
+				p.Border(frame, l.ctx.th.Link, 2, liveTableRadius)
 			}
 			if l.blockInsert.active && l.blockInsert.blockStart == header.start {
 				if l.blockInsert.top {
-					drawLiveBlockInsertLine(p, ui.Rect{X: box.X, Y: box.Y - 1, W: box.W, H: 3}, l.ctx.th.Link)
+					drawLiveBlockInsertLine(p, ui.Rect{X: frame.X, Y: frame.Y - 1, W: frame.W, H: 3}, l.ctx.th.Link)
 				} else {
-					drawLiveBlockInsertLine(p, ui.Rect{X: box.X, Y: box.Y + box.H - 2, W: box.W, H: 3}, l.ctx.th.Link)
+					drawLiveBlockInsertLine(p, ui.Rect{X: frame.X, Y: frame.Y + frame.H - 2, W: frame.W, H: 3}, l.ctx.th.Link)
 				}
 			}
-			p.Clip(box, liveTableRadius, func() {
+			p.Clip(frame, liveTableRadius, func() {
 				x := box.X
-				for _, cell := range header.cells[:len(header.cells)-1] {
-					x += cell.width
+				for _, w := range header.columnWidths[:len(header.columnWidths)-1] {
+					x += w
 					p.Fill(ui.Rect{X: x, Y: box.Y, W: 1, H: box.H}, border, 0)
 				}
 				firstVisible := sort.Search(len(rows), func(j int) bool { return rows[j].line >= first })
@@ -755,4 +884,10 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 			})
 		}
 	})
+}
+
+func liveTableScrollThumb(frame ui.Rect, header liveGridRow) ui.Rect {
+	width := max(float32(16), frame.W*frame.W/header.width)
+	left := frame.X + (frame.W-width)*header.scrollX/header.maxScrollX()
+	return ui.Rect{X: left, Y: frame.Y + frame.H + 2, W: width, H: 3}
 }

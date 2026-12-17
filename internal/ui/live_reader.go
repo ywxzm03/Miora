@@ -41,6 +41,7 @@ type liveReader struct {
 	grid                 []liveGridRow
 	codes                []liveCode
 	tableWidth           float32
+	tableScrollDrag      liveTableScrollDrag
 	tableGoal            liveTableGoal
 	tableMotion          *liveTableMotion
 	imageMotion          *liveImageMotion
@@ -51,6 +52,7 @@ type liveReader struct {
 	tableDelete          liveTableDeletePress
 	emptyCodeDelete      liveEmptyCodeDelete
 	tableSelection       liveTableSelection
+	tableSelectionGen    *ui.Signal[uint64]
 	editingImage         liveEditingImage
 	blockLine            int
 	replacements         []editor.Replacement
@@ -490,6 +492,7 @@ func (l *liveReader) detach() {
 	l.preserveBlank = false
 	l.codes = nil
 	l.tableWidth = 0
+	l.tableScrollDrag = liveTableScrollDrag{}
 	l.tableGoal = liveTableGoal{}
 	l.blockInsert = liveBlockInsert{}
 	l.blockSeparators = nil
@@ -668,6 +671,14 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		}
 		styles[styleIndex].Inset += listIndent * float32(item.depth)
 	}
+	for index, row := range l.grid {
+		header := l.grid[index-row.index]
+		if header.maxScrollX() >= 1 {
+			style := &styles[styleAt[row.line]]
+			style.ClipLeft, style.ClipWidth = style.Inset, header.viewport
+			style.Inset -= header.scrollX
+		}
+	}
 	blankLines := l.projection.blankLines
 	insertFirst, insertLast := liveBlockInsertLines(snap, l.blockInsert)
 	compactImageGaps := l.compactImageGapLines(snap)
@@ -819,6 +830,15 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 			if quote, quoted := l.projection.quoteAt(startLine); quoted {
 				el.Style(s.PaddingLeft(quoteInset * float32(quote.depth)))
 			}
+			if block.isHTMLTable() && l.tableSelectionGen != nil {
+				gen := l.tableSelectionGen
+				ui.Watch(gen.Get, func(_, _ uint64) { el.Repaint() })
+				el.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
+					if selected, ok := l.activeTableSelection(l.st.Buffer.Snapshot()); ok && selected.row < 0 && selected.headerStart == block.start {
+						p.Border(bounds, l.ctx.th.Link, 2, liveTableRadius)
+					}
+				})
+			}
 			el.Children(func() {
 				l.renderBlock(block)
 			})
@@ -836,6 +856,10 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		l.setTableMotionBlocks()
 	}
 	l.blockLine = blockLine
+}
+
+func (b liveBlock) isHTMLTable() bool {
+	return b.kind == parser.HTMLBlock && strings.HasPrefix(strings.ToLower(strings.TrimSpace(b.text)), "<table")
 }
 
 func (l *liveReader) codeBackgrounds() []editor.TextBackground {
@@ -1350,6 +1374,9 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	if ev.Kind == editor.InputPointerDown {
 		l.tableGoal = liveTableGoal{}
 	}
+	if l.tableScrollPointer(ev) {
+		return true
+	}
 	if l.blockInsertInput(ev) {
 		return true
 	}
@@ -1733,17 +1760,22 @@ func (l *liveReader) navigateInactiveTableCell(ev editor.InputEvent) bool {
 			continue
 		}
 		header := l.grid[headerIndex]
-		caret, ok := l.st.Rect(header.cells[0].start)
+		left, ok := l.tableLeft(header)
 		if !ok {
 			continue
 		}
-		top := caret.Y - (header.height-caret.H)/2
+		top := l.lineY(header.line)
 		for i := headerIndex; i < index; i++ {
 			top += l.grid[i].height
 		}
-		left := caret.X
-		for _, cell := range row.cells {
-			if l.cell.start == cell.start && l.cell.end == cell.end && cell.start != cell.end {
+		if header.maxScrollX() >= 1 {
+			clipLeft := left + header.scrollX
+			if ev.X < clipLeft || ev.X >= clipLeft+header.viewport {
+				continue
+			}
+		}
+		for col, cell := range row.cells {
+			if l.cell == cell.liveRange && l.cell != (liveRange{}) && cell.displayEnd > cell.start {
 				left += cell.width
 				continue
 			}
@@ -1751,9 +1783,86 @@ func (l *liveReader) navigateInactiveTableCell(ev editor.InputEvent) bool {
 				left += cell.width
 				continue
 			}
+			if cell.empty && cell.displayEnd == cell.start {
+				if l.materializeMissingTableCell(row, col) {
+					return true
+				}
+				return false
+			}
 			at := cell.caretAt(ev.X-left-row.padX, ev.Y-top-row.padY)
 			l.st.Select(at, at)
 			return true
+		}
+		if len(row.cells) < len(header.columnWidths) && ev.Y >= top && ev.Y < top+row.height && ev.X >= left {
+			for col := len(row.cells); col < len(header.columnWidths); col++ {
+				w := header.columnWidths[col]
+				if ev.X < left+w || col == len(header.columnWidths)-1 {
+					if l.materializeMissingTableCell(row, col) {
+						return true
+					}
+					break
+				}
+				left += w
+			}
+		}
+	}
+	return false
+}
+
+func (l *liveReader) materializeMissingTableCell(row liveGridRow, col int) bool {
+	if l.st.ReadOnly || col < 0 || col >= row.columns {
+		return false
+	}
+	backed := 0
+	for _, cell := range row.cells {
+		if cell.displayEnd > cell.start {
+			backed++
+		}
+	}
+	if col < backed {
+		return false
+	}
+	snap := l.st.Buffer.Snapshot()
+	if row.line < 0 || row.line >= snap.LineCount() {
+		return false
+	}
+	line := snap.Line(row.line)
+	trimmed := strings.TrimRight(line, " \t")
+	missing := col - backed + 1
+	insertAt := snap.LineStart(row.line) + len(trimmed)
+	var text string
+	var caret int
+	if hasUnescapedTrailingPipe(trimmed) {
+		text = strings.Repeat(" |", missing)
+		caret = insertAt + 2*(missing-1)
+	} else {
+		text = " |" + strings.Repeat(" |", missing)
+		caret = insertAt + 2*missing
+	}
+	l.st.Buffer.Edit(editor.Edit{Start: insertAt, End: snap.LineEnd(row.line), Text: text})
+	l.st.Select(caret, caret)
+	return true
+}
+
+func hasUnescapedTrailingPipe(line string) bool {
+	if len(line) == 0 || line[len(line)-1] != '|' {
+		return false
+	}
+	slashes := 0
+	for i := len(line) - 2; i >= 0 && line[i] == '\\'; i-- {
+		slashes++
+	}
+	return slashes%2 == 0
+}
+
+func (l *liveReader) hasTableImage() bool {
+	for _, row := range l.grid {
+		for _, cell := range row.cells {
+			for _, pc := range cell.pieces {
+				if pc.image != nil {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -2167,6 +2276,13 @@ func (l *liveReader) formatActive(kind liveFormatKind, start, end int) bool {
 
 func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func() float32, immersive *ui.Animated, scroll *ui.Signal[float32]) {
 	l.focusEditor = func() { editorEl.Focus(ui.FocusOptions{PreventScroll: true}) }
+	l.ctx.onMediaLoad = func() {
+		if l.hasTableImage() {
+			l.ready = false
+			l.update(c, l.st.Buffer.Snapshot(), l.st.Selection().Head)
+		}
+		l.st.Refresh()
+	}
 	l.mountTableMotion(editorEl)
 	l.mountImageMotion(editorEl)
 	size := editorEl.Size()
@@ -2192,10 +2308,13 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		version uint64
 		focused bool
 		editor.Selection
-		blockInsertGen uint64
+		blockInsertGen    uint64
+		tableSelectionGen uint64
 	}
 	blockInsertGen := ui.NewSignal(uint64(0))
 	l.blockInsertGen = blockInsertGen
+	tableSelectionGen := ui.NewSignal(uint64(0))
+	l.tableSelectionGen = tableSelectionGen
 	selection := ui.NewSignal(editor.Selection{})
 	ready := ui.NewSignal(false)
 	drag := ui.NewSignal(uint64(0))
@@ -2212,7 +2331,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		l.update(c, l.st.Buffer.Snapshot(), l.st.Selection().Head)
 	}
 	ui.Watch(func() selectionState {
-		return selectionState{l.st.Version(), l.st.Focused(), l.st.Selection(), blockInsertGen.Get()}
+		return selectionState{l.st.Version(), l.st.Focused(), l.st.Selection(), blockInsertGen.Get(), tableSelectionGen.Get()}
 	}, func(now, prev selectionState) {
 		snap := l.st.Buffer.Snapshot()
 		l.settleBlockInsert(snap, now.Head)
@@ -2228,8 +2347,12 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		} else {
 			l.update(c, snap, now.Head)
 		}
+		if now.Head != prev.Head {
+			l.revealTableCaret(snap.LineOf(now.Head), now.Head)
+		}
 		selectingImage := false
-		onOpaqueBlock := false
+		_, selectedTable := l.activeTableSelection(snap)
+		onOpaqueBlock := selectedTable
 		if l.version == snap.Version() && now.Anchor == now.Head && !l.blockInsert.active && len(l.projection.blocks) > 0 {
 			if at, image := l.imageSelectionOffset(snap, now.Head); image && len(l.st.Selections()) == 1 {
 				selectingImage = true
@@ -2271,6 +2394,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 	})
 	ui.OnCleanup(func() {
 		l.focusEditor = nil
+		l.ctx.onMediaLoad = l.st.Refresh
 		l.dragSignal = nil
 		if refresh != nil {
 			refresh()
@@ -2283,6 +2407,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 			l.st.CursorShape = textCursor
 		}
 		l.blockInsertGen = nil
+		l.tableSelectionGen = nil
 		l.detach()
 	})
 	ui.Show(func() bool { return ready.Get() }, func() {

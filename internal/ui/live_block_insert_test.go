@@ -496,6 +496,7 @@ func TestLiveBlockInsertTypingBelowHTMLImageKeepsImage(t *testing.T) {
 			st.Select(len(source), len(source))
 			tt.Frame()
 			beforeY := float32(st.LineTop(st.CursorPos().Line))
+			beforeCaret, beforeOK := st.Rect(st.Cursor())
 			if test.compose {
 				tt.Compose("ni", 2)
 			}
@@ -510,13 +511,38 @@ func TestLiveBlockInsertTypingBelowHTMLImageKeepsImage(t *testing.T) {
 			if afterY := float32(st.LineTop(st.CursorPos().Line)); abs(afterY-beforeY) > 1 {
 				t.Errorf("typing below the image moved the caret row from %.1f to %.1f", beforeY, afterY)
 			}
+			if after, ok := st.Rect(st.Cursor()); !beforeOK || !ok || abs(after.H-beforeCaret.H) > 1 {
+				t.Errorf("typing changed the caret height from %.1f to %.1f", beforeCaret.H, after.H)
+			}
 			tt.Key(0, ui.KeyBackspace)
 			tt.Frame()
 			if got := st.Buffer.String(); got != source || st.Cursor() != len(source) {
 				t.Fatalf("deleting text below image left %q with caret %d, want %q at %d", got, st.Cursor(), source, len(source))
 			}
+			if after, ok := st.Rect(st.Cursor()); !ok || abs(after.Y-beforeCaret.Y) > 1 || abs(after.H-beforeCaret.H) > 1 {
+				t.Errorf("deleting did not restore the original caret row and height: before %+v, after %+v", beforeCaret, after)
+			}
 			waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
 		})
+	}
+}
+
+func TestLiveBlockInsertTypingWithHTMLImageSelectedKeepsItsSource(t *testing.T) {
+	const image = `<img src="missing.png" alt="图">`
+	for _, ending := range []string{"", "\n", "\n\n后文"} {
+		a, tt := openLiveReader(t, image+ending)
+		st := a.ActiveTab().Editor
+		waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
+		picture, _ := tt.Find("图片加载失败 · 图")
+		tt.ClickAt(picture.Center())
+		tt.Type("你")
+		want := image + "\n\n你"
+		if strings.HasSuffix(ending, "后文") {
+			want += "\n后文"
+		}
+		if got := st.Buffer.String(); got != want || st.Cursor() != len(image+"\n\n你") {
+			t.Fatalf("typing with the image selected gave %q at %d, want %q", got, st.Cursor(), want)
+		}
 	}
 }
 
