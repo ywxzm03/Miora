@@ -416,8 +416,9 @@ func (l *liveReader) navigateTable(snap editor.Snapshot, sel editor.Selection, r
 	if !tab && !word && !extend {
 		header := l.grid[row-current.index]
 		tail := l.grid[row-current.index+header.rowCount-1]
+		source := liveRange{header.start, tail.lineEnd}
 		if cmd == editor.MoveLeft && current.index == 0 && col == 0 && head == cell.start {
-			if liveBlockAtTop(snap, header.start) && l.enterBlockInsert(snap, true, header.lineStart, cell.start, header.start) {
+			if liveBlockAtTop(snap, header.start) && l.enterBlockInsert(snap, true, header.lineStart, cell.start, source) {
 				return true
 			}
 			if header.line > 0 && strings.TrimSpace(snap.Line(header.line-1)) == "" {
@@ -428,7 +429,7 @@ func (l *liveReader) navigateTable(snap editor.Snapshot, sel editor.Selection, r
 		}
 		if cmd == editor.MoveRight && current.index+1 == current.rowCount && col == len(current.cells)-1 && head == cell.caretEnd() &&
 			liveBlockAtBottom(snap, header.start, tail.lineEnd) {
-			if l.enterBlockInsert(snap, false, tail.lineEnd, cell.caretEnd(), header.start) {
+			if l.enterBlockInsert(snap, false, tail.lineEnd, cell.caretEnd(), source) {
 				return true
 			}
 		}

@@ -9,6 +9,29 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestReplacementContentStaysMountedWhenEditedAbove(t *testing.T) {
+	st, tt := inputFrameEditor(t, CursorNone)
+	st.Buffer.Set("prose\ncell")
+	st.Select(len("prose"), len("prose"))
+	mounts := 0
+	st.SetReplacements([]Replacement{{
+		Start: len("prose\n"), End: len("prose\ncell"),
+		KeepContentOnMove: true,
+		Content:           func(_ ui.Element, _ Replacement) { mounts++ },
+	}})
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	if mounts != 1 {
+		t.Fatalf("editing above the cell mounted it %d times, want 1", mounts)
+	}
+	st.Buffer.Edit(Edit{Start: len("pro\n"), End: len("pro\nc"), Text: "C"})
+	tt.Frame()
+	if mounts != 2 {
+		t.Fatalf("editing the replaced range mounted it %d times, want 2", mounts)
+	}
+}
+
 func TestEditMenuCommandPaintsOnNextFrame(t *testing.T) {
 	for _, command := range []string{"undo", "redo", "selectAll"} {
 		t.Run(command, func(t *testing.T) {

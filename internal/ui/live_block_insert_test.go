@@ -625,6 +625,59 @@ func TestLiveBlockInsertAboveTopTable(t *testing.T) {
 	}
 }
 
+func TestLiveBlockInsertRapidBackspaceAboveTableKeepsTableRendered(t *testing.T) {
+	const table = "| 左栏 | 右栏 |\n| --- | ---: |\n| **甲** | 乙 |"
+	for _, prefix := range []string{"", "\n", "\n\n", "前文\n\n"} {
+		t.Run(prefix, func(t *testing.T) {
+			a, tt := openLiveReader(t, prefix+table)
+			st := a.ActiveTab().Editor
+			if prefix == "" {
+				st.Select(len("| "), len("| "))
+				tt.Frame()
+				tt.Key(0, ui.KeyLeft)
+			} else {
+				st.Select(len(prefix)-1, len(prefix)-1)
+				tt.Frame()
+			}
+			const typed = "abcdef"
+			tt.Type(typed)
+			layout := func() *editor.ReplacementText {
+				t.Helper()
+				for _, replacement := range st.Replacements() {
+					if replacement.MatchLayout != nil {
+						return replacement.MatchLayout
+					}
+				}
+				t.Fatal("table cell layout is missing")
+				return nil
+			}
+			read := func() ui.Rect {
+				t.Helper()
+				cells := liveTableCells(tt)
+				if len(cells) != 4 {
+					t.Fatalf("table disappeared at source %q, found %d cells", st.Buffer.String(), len(cells))
+				}
+				return cells[0].Bounds
+			}
+			before := read()
+			initialLayout := layout()
+			for left := len(typed) - 1; left >= 0; left-- {
+				tt.KeyRepeat(0, ui.KeyBackspace)
+				have := read()
+				if left > 0 && abs(have.Y-before.Y) > 1 {
+					t.Fatalf("table shifted from %.1f to %.1f with %d characters left", before.Y, have.Y, left)
+				}
+				if left > 0 && layout() != initialLayout {
+					t.Fatalf("table rebuilt during Backspace with %d characters left", left)
+				}
+			}
+			if got := st.Buffer.String(); got != prefix+table {
+				t.Fatalf("rapid Backspace left %q, want %q", got, prefix+table)
+			}
+		})
+	}
+}
+
 func TestLiveBlockInsertDeletingLastCharacterRestoresBlockPosition(t *testing.T) {
 	for _, block := range []struct {
 		name, source string
@@ -892,6 +945,44 @@ func TestLiveBlockInsertOnlyAtOuterTableCells(t *testing.T) {
 	tt.Frame()
 	if got := st.Buffer.String(); got != source {
 		t.Fatalf("Right in an inner last-column cell = %q, want %q", got, source)
+	}
+}
+
+func TestLiveBlockInsertAtCodeEdges(t *testing.T) {
+	const code = "```go\na\n\nb\n```"
+	for _, edge := range []struct {
+		name           string
+		at             int
+		enter, cancel  ui.Key
+		pending, typed string
+	}{
+		{"above", len("```go\n"), ui.KeyLeft, ui.KeyRight, "\n\n" + code, "前文\n\n" + code},
+		{"below", len("```go\na\n\nb"), ui.KeyRight, ui.KeyLeft, code + "\n\n", code + "\n\n前文"},
+	} {
+		t.Run(edge.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, code)
+			st := a.ActiveTab().Editor
+			st.Select(edge.at, edge.at)
+			tt.Frame()
+			tt.Key(0, edge.enter)
+			if got := st.Buffer.String(); got != edge.pending || st.CursorShape != editor.CursorNone {
+				t.Fatalf("entry left %q with cursor %v, want pending insertion %q", got, st.CursorShape, edge.pending)
+			}
+			tt.Key(0, edge.cancel)
+			if got := st.Buffer.String(); got != code || st.Cursor() != edge.at {
+				t.Fatalf("cancel left %q at %d, want original code at %d", got, st.Cursor(), edge.at)
+			}
+			tt.Key(0, edge.enter)
+			tt.Type("前文")
+			if got := st.Buffer.String(); got != edge.typed {
+				t.Fatalf("typing left %q, want %q", got, edge.typed)
+			}
+			tt.Key(0, ui.KeyBackspace)
+			tt.Key(0, ui.KeyBackspace)
+			if got := st.Buffer.String(); got != code {
+				t.Fatalf("deleting the inserted paragraph left %q, want original code", got)
+			}
+		})
 	}
 }
 

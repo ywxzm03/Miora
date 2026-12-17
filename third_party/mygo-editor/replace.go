@@ -28,6 +28,10 @@ type Replacement struct {
 	// edits since it was set moved it. A press on it goes to the text, as
 	// on the range's nearer end, unless Interactive.
 	Content func(e ui.Element, r Replacement)
+	// KeepContentOnMove reuses Content's element when an edit moves the range
+	// intact. Enable it when Content does not capture absolute source offsets.
+	KeepContentOnMove bool
+	contentID         int
 	// Background draws under the line's text but above the editor's
 	// background, box being where the replacement lays out.
 	Background func(p *ui.Painter, box ui.Rect, r Replacement)
@@ -99,6 +103,11 @@ func (ed *editor) setReplacements(rs []Replacement) {
 	for _, r := range in {
 		if k := len(out); k > 0 && r.Start < out[k-1].End {
 			continue
+		}
+		r.contentID = 0
+		if r.Content != nil && r.KeepContentOnMove {
+			v.nextReplacementContent++
+			r.contentID = v.nextReplacementContent
 		}
 		out = append(out, r)
 	}
@@ -201,6 +210,9 @@ func (v *view) moveRepls(cs []change) {
 			c++
 		}
 		touched := c < len(cs) && cs[c].oldStart < r.End
+		if touched {
+			r.contentID = 0
+		}
 		r.Start, r.End = mapOffset(r.Start, cs, biasRight), mapOffset(r.End, cs, biasLeft)
 		if r.End > r.Start {
 			v.replCross[len(out)] = v.replCross[i] || touched

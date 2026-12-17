@@ -48,25 +48,25 @@ func (l *liveReader) compactImageGapLines(snap editor.Snapshot) map[int]bool {
 }
 
 // enterBlockInsert makes room for a paragraph before or after a leading/trailing block.
-func (l *liveReader) enterBlockInsert(snap editor.Snapshot, top bool, at, entry, blockStart int) bool {
+func (l *liveReader) enterBlockInsert(snap editor.Snapshot, top bool, at, entry int, block liveRange) bool {
 	if l.st.ReadOnly || !l.ready || snap.Version() != l.version {
 		return false
 	}
+	blockText := snap.Slice(block.start, block.end)
 	l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: liveBlockInsertSeparator})
 	caret := at
 	if top {
-		blockStart += len(liveBlockInsertSeparator)
+		block.start += len(liveBlockInsertSeparator)
 	} else {
 		caret += len(liveBlockInsertSeparator)
 	}
-	blockText, _ := liveBlockTextAt(l.st.Buffer.Snapshot(), blockStart)
 	l.setBlockInsert(liveBlockInsert{
 		active:     true,
 		top:        top,
 		at:         at,
 		caret:      caret,
 		entry:      entry,
-		blockStart: blockStart,
+		blockStart: block.start,
 		blockText:  blockText,
 		version:    l.st.Buffer.Version(),
 	})
@@ -339,7 +339,9 @@ func (l *liveReader) keepBlocksAroundBlankLine(start, end int) (int, int) {
 	blockStart := -1
 	if line+1 < snap.LineCount() {
 		row := l.tableRowAt(line + 1)
-		if (row >= 0 && l.grid[row].header) || l.imageStartsAt(snap, line+1) {
+		code, isCode := l.codeAtLine(line + 1)
+		beforeIndentedCode := isCode && code.lines.first == line+1 && code.lines.first == code.body.first
+		if (row >= 0 && l.grid[row].header) || l.imageStartsAt(snap, line+1) || beforeIndentedCode {
 			at := snap.LineStart(line + 1)
 			edits = append(edits, editor.Edit{Start: at, End: at, Text: "\n"})
 			blockStart = at + shift + 1
@@ -383,17 +385,10 @@ func liveBlockTextAt(snap editor.Snapshot, start int) (string, bool) {
 
 func (l *liveReader) trackBlockInsertText(snap editor.Snapshot) {
 	state := l.blockInsert
-	if state.blockStart < 0 || state.blockStart > snap.Len() {
-		return
-	}
-	blockText, ok := liveBlockTextAt(snap, state.blockStart)
-	if !ok {
-		return
-	}
 	l.rememberBlockSeparator(liveBlockSeparator{
 		top:        state.top,
 		blockStart: state.blockStart,
-		blockText:  blockText,
+		blockText:  state.blockText,
 		remove:     len(liveBlockInsertSeparator),
 	}, snap.String())
 }
@@ -544,6 +539,16 @@ func (l *liveReader) deleteTrackedBlockSeparator(ev editor.InputEvent) bool {
 	}
 	l.st.Refresh()
 	return true
+}
+
+func (l *liveReader) drawBlockInsertEdge(p *ui.Painter, frame ui.Rect, blockStart int) {
+	if l.blockInsert.active && l.blockInsert.blockStart == blockStart {
+		y := frame.Y - 1
+		if !l.blockInsert.top {
+			y = frame.Y + frame.H - 2
+		}
+		drawLiveBlockInsertLine(p, ui.Rect{X: frame.X, Y: y, W: frame.W, H: 3}, l.ctx.th.Link)
+	}
 }
 
 func drawLiveBlockInsertLine(p *ui.Painter, bounds ui.Rect, color s.Color) {

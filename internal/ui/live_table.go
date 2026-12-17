@@ -773,13 +773,14 @@ func (l *liveReader) liveTableCellReplacement(row liveGridRow, cell liveGridCell
 		role = ui.RoleColumnHeader
 	}
 	return editor.Replacement{
-		Start:       cell.start,
-		End:         cell.displayEnd,
-		Width:       cell.width,
-		Label:       l10n.T("编辑表格单元格"),
-		AccessWidth: cell.width,
-		MatchLayout: cell.sourceBox,
-		Background:  background,
+		Start:             cell.start,
+		End:               cell.displayEnd,
+		Width:             cell.width,
+		Label:             l10n.T("编辑表格单元格"),
+		AccessWidth:       cell.width,
+		MatchLayout:       cell.sourceBox,
+		Background:        background,
+		KeepContentOnMove: true,
 		Content: func(el ui.Element, _ editor.Replacement) {
 			el.Role(role).Label(l10n.T("编辑表格单元格")).Style(
 				s.Width(s.Fill),
@@ -872,13 +873,7 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 			if hasSelection && selected.kind == liveSelectMarkdownTable && selected.blockStart == header.start {
 				p.Border(frame, l.ctx.th.Link, 2, liveTableRadius)
 			}
-			if l.blockInsert.active && l.blockInsert.blockStart == header.start {
-				if l.blockInsert.top {
-					drawLiveBlockInsertLine(p, ui.Rect{X: frame.X, Y: frame.Y - 1, W: frame.W, H: 3}, l.ctx.th.Link)
-				} else {
-					drawLiveBlockInsertLine(p, ui.Rect{X: frame.X, Y: frame.Y + frame.H - 2, W: frame.W, H: 3}, l.ctx.th.Link)
-				}
-			}
+			l.drawBlockInsertEdge(p, frame, header.start)
 			p.Clip(frame, liveTableRadius, func() {
 				x := box.X
 				for _, w := range header.columnWidths[:len(header.columnWidths)-1] {

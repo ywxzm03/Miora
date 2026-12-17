@@ -122,6 +122,15 @@ func (l *liveReader) codeAtLine(line int) (liveCode, bool) {
 	return liveCode{}, false
 }
 
+func (code liveCode) bodyPrefix(text string) (prefix, indent int) {
+	if quote, _, _, quoted := quoteLinePrefixLimit(text, code.quoteDepth); quoted && code.prefix > 0 {
+		prefix = len(quote)
+	}
+	body := text[prefix:]
+	indent = min(code.stripIndent, len(body)-len(strings.TrimLeft(body, " \t")))
+	return prefix, indent
+}
+
 func (l *liveReader) layoutCodeBlock(snap editor.Snapshot, code liveCode, styles []editor.LineStyle, replacements []editor.Replacement, blocks []editor.Block) ([]editor.LineStyle, []editor.Replacement, []editor.Block) {
 	th := l.ctx.th
 	quoteOffset := liveQuoteInset(th) * float32(code.quoteDepth)
@@ -146,24 +155,11 @@ func (l *liveReader) layoutCodeBlock(snap editor.Snapshot, code liveCode, styles
 	for line := code.body.first; line <= code.body.last; line++ {
 		nav := editor.LineNavigation{Group: liveCodeNavigationGroup}
 		inset := quoteOffset + th.FontSize*th.CodeBlockPadding
-		lineText := snap.Line(line)
-		prefixLen := 0
-		if prefix, _, _, quoted := quoteLinePrefixLimit(lineText, code.quoteDepth); quoted && code.prefix > 0 {
-			prefixLen = len(prefix)
-			nav.TextStart = prefixLen
-		}
-		if code.stripIndent > 0 {
-			rest := lineText[prefixLen:]
-			strip := min(code.stripIndent, len(rest))
-			actual := 0
-			for actual < strip && (rest[actual] == ' ' || rest[actual] == '\t') {
-				actual++
-			}
-			if actual > 0 {
-				from := snap.LineStart(line) + prefixLen
-				replacements = append(replacements, editor.Replacement{Start: from, End: from + actual})
-				nav.TextStart = prefixLen + actual
-			}
+		prefix, indent := code.bodyPrefix(snap.Line(line))
+		nav.TextStart = prefix + indent
+		if indent > 0 {
+			from := snap.LineStart(line) + prefix
+			replacements = append(replacements, editor.Replacement{Start: from, End: from + indent})
 		}
 		setStyle(editor.LineStyle{
 			Line: line, Font: editor.Font{Family: th.CodeFont, Size: th.FontSize * th.CodeSize},
@@ -244,7 +240,8 @@ func (l *liveReader) drawCodeFrames(p *ui.Painter, bounds ui.Rect) {
 	if textW <= 0 {
 		return
 	}
-	selected, hasSelection := l.activeBlockSelection(l.st.Buffer.Snapshot())
+	snap := l.st.Buffer.Snapshot()
+	selected, hasSelection := l.activeBlockSelection(snap)
 	p.Clip(bounds, 0, func() {
 		for _, code := range l.codes[start:] {
 			if code.body.first > last {
@@ -271,6 +268,7 @@ func (l *liveReader) drawCodeFrames(p *ui.Painter, bounds ui.Rect) {
 			} else {
 				p.Border(box, border, 1, radius)
 			}
+			l.drawBlockInsertEdge(p, box, snap.LineStart(code.lines.first))
 		}
 	})
 }
@@ -296,6 +294,9 @@ func (l *liveReader) isEmptyFencedCode(snap editor.Snapshot, code liveCode) bool
 func (l *liveReader) codeInput(ev editor.InputEvent, previousDelete liveEmptyCodeDelete) bool {
 	if len(l.codes) == 0 || l.st.ReadOnly || ev.Kind != editor.InputKeyDown && ev.Kind != editor.InputCommand {
 		return false
+	}
+	if ev.Kind == editor.InputKeyDown && ev.Mods == 0 && (ev.Key == ui.KeyLeft || ev.Key == ui.KeyRight) {
+		return l.navigateCodeEdge(ev.Key)
 	}
 	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && (ev.Mods == 0 || ev.Mods == ui.Shift) {
 		if len(l.st.Selections()) != 1 {
@@ -357,6 +358,50 @@ func (l *liveReader) codeInput(ev editor.InputEvent, previousDelete liveEmptyCod
 		return code.lines.first < code.body.first && sel.Head <= snap.LineStart(code.body.first)+code.prefix+code.stripIndent
 	case editor.Delete, editor.DeleteWordRight, editor.DeleteSubwordRight, editor.DeleteToLineEnd:
 		return code.closed && sel.Head >= snap.LineEnd(code.body.last)
+	}
+	return false
+}
+
+// navigateCodeEdge makes room at the document edges without entering the hidden fences.
+func (l *liveReader) navigateCodeEdge(key ui.Key) bool {
+	sel := l.st.Selection()
+	if sel.Anchor != sel.Head || len(l.st.Selections()) != 1 {
+		return false
+	}
+	snap := l.st.Buffer.Snapshot()
+	line := snap.LineOf(sel.Head)
+	code, ok := l.codeAtLine(line)
+	if !ok {
+		return false
+	}
+	block := liveRange{snap.LineStart(code.lines.first), snap.LineEnd(code.lines.last)}
+	if key == ui.KeyLeft && line == code.body.first {
+		prefix, indent := code.bodyPrefix(snap.Line(line))
+		if sel.Head != snap.LineStart(line)+prefix+indent {
+			return false
+		}
+		if code.lines.first == 0 {
+			return l.enterBlockInsert(snap, true, block.start, sel.Head, block)
+		}
+		if previous := code.lines.first - 1; strings.TrimSpace(snap.Line(previous)) == "" {
+			at := snap.LineEnd(previous)
+			l.st.Select(at, at)
+			return true
+		}
+	}
+	if key == ui.KeyRight && line == code.body.last && sel.Head == snap.LineEnd(line) {
+		// 未闭合的围栏会把文末新增的段落继续解析为代码
+		if code.lines.first != code.body.first && !code.closed {
+			return false
+		}
+		if liveBlockAtBottom(snap, block.start, block.end) {
+			return l.enterBlockInsert(snap, false, block.end, sel.Head, block)
+		}
+		if code.closed {
+			at := snap.LineStart(code.lines.last + 1)
+			l.st.Select(at, at)
+			return true
+		}
 	}
 	return false
 }

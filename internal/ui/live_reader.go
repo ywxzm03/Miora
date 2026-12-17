@@ -1385,7 +1385,8 @@ func (l *liveReader) drawQuoteRails(p *ui.Painter, bounds ui.Rect) {
 }
 
 func (l *liveReader) input(ev editor.InputEvent) bool {
-	if l.deferVersion != 0 && ev.Kind != editor.InputText &&
+	deferEdit := l.canDeferPlainEdit(ev)
+	if l.deferVersion != 0 && !deferEdit &&
 		ev.Kind != editor.InputPointerMove && ev.Kind != editor.InputScroll && l.flushDeferred != nil {
 		l.flushDeferred()
 	}
@@ -1475,8 +1476,8 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		sel := l.st.Selection()
 		l.keepBlocksAroundBlankLine(sel.Anchor, sel.Head)
 	}
-	if ev.Kind == editor.InputText || ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyBackspace && ev.Mods == 0 {
-		l.deferPlainEdit(ev)
+	if deferEdit {
+		l.deferVersion = l.st.Buffer.Version() + 1
 	}
 	if ev.Kind == editor.InputKeyDown && ev.Mods&^ui.Shift == 0 && (ev.Key == ui.KeyUp || ev.Key == ui.KeyDown) {
 		return l.moveThroughBlock(ev)
@@ -1883,43 +1884,46 @@ func (l *liveReader) imageStartsAt(snap editor.Snapshot, line int) bool {
 	return index < len(blocks) && len(blocks[index].images.Items) > 0 && snap.LineOf(blocks[index].start) == line
 }
 
-// deferPlainEdit leaves the editor's mapped decorations in place while prose is typed.
-func (l *liveReader) deferPlainEdit(ev editor.InputEvent) {
+// canDeferPlainEdit keeps the mapped decorations during consecutive prose edits.
+func (l *liveReader) canDeferPlainEdit(ev editor.InputEvent) bool {
+	if ev.Kind != editor.InputText && !(ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyBackspace && ev.Mods == 0) {
+		return false
+	}
 	if !l.ready || l.cell.end != 0 || l.blockLine >= 0 || len(l.projection.strikes) > 0 {
-		return
+		return false
 	}
 	sel := l.st.Selection()
 	if sel.Anchor != sel.Head {
-		return
+		return false
 	}
 	snap := l.st.Buffer.Snapshot()
 	line := snap.LineOf(sel.Head)
 	trimmed := strings.TrimSpace(snap.Line(line))
 	if line != l.line || trimmed == "" || strings.HasPrefix(trimmed, "#") {
-		return
+		return false
 	}
 	text := ev.Text
 	if ev.Kind == editor.InputKeyDown {
 		start := snap.LineStart(line)
 		if sel.Head <= start {
-			return
+			return false
 		}
 		at := max(start, sel.Head-utf8.UTFMax)
 		r, size := utf8.DecodeLastRuneInString(snap.Slice(at, sel.Head))
 		if sel.Head-size == start && sel.Head == snap.LineEnd(line) {
-			return
+			return false
 		}
 		text = string(r)
 	}
 	if text == "" {
-		return
+		return false
 	}
 	for _, r := range text {
 		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
-			return
+			return false
 		}
 	}
-	l.deferVersion = snap.Version() + 1
+	return true
 }
 
 // moveThroughBlock reaches source rows hidden behind a rendered block.

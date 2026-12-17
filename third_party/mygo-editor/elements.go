@@ -8,11 +8,12 @@ import (
 )
 
 // elemKey names an element of the app's in the text: a block by its id,
-// or a replacement by where it starts.
+// or a replacement by where it starts or by its persistent content id.
 type elemKey struct {
-	block bool
-	id    int
-	clip  bool
+	block   bool
+	content bool
+	id      int
+	clip    bool
 }
 
 // elemNode is an element of the app's the editor placed: made as it came
@@ -110,7 +111,11 @@ func (ed *editor) placeElements(h float32) {
 					continue
 				}
 			}
-			n := ed.elem(elemKey{id: r.Start, clip: clipped}, r.Label, r.Interactive, func(e ui.Element) { r.Content(e, r) })
+			key := elemKey{id: r.Start, clip: clipped}
+			if r.contentID != 0 {
+				key.id, key.content = r.contentID, true
+			}
+			n := ed.elem(key, r.Label, r.Interactive, func(e ui.Element) { r.Content(e, r) })
 			if r.AccessWidth > 0 {
 				n.el.Access(func(node *platform.AccessNode) {
 					node.Bounds.X += float64(r.AccessLeft)

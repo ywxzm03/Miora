@@ -61,7 +61,8 @@ type view struct {
 	// and apart (State.SetReplacements), and replScratch the slice the
 	// next are kept in. replHidden are the lines they hide, while
 	// replHiddenOK, and contents counts those that build elements.
-	repls, replScratch []Replacement
+	repls, replScratch     []Replacement
+	nextReplacementContent int
 	// replCross tells, by replacement, whether it may cross lines: true
 	// until replacedLines looks, and again once a change reaches inside
 	// it, so that an edit looks up the lines of those alone.

@@ -289,16 +289,17 @@ func (l *liveReader) moveFromImage(snap editor.Snapshot, block liveBlock, index 
 			return
 		}
 	}
+	source := liveRange{block.start, snap.LineEnd(snap.LineOf(block.end))}
 	if !forward {
 		if liveBlockAtTop(snap, block.start) {
 			at := snap.LineStart(snap.LineOf(block.start))
-			if l.enterBlockInsert(snap, true, at, items[index].End, block.start) {
+			if l.enterBlockInsert(snap, true, at, items[index].End, source) {
 				return
 			}
 		}
 	} else if liveBlockAtBottom(snap, block.start, block.end) {
 		at := snap.LineEnd(snap.LineOf(block.end))
-		if l.enterBlockInsert(snap, false, at, items[index].End, block.start) {
+		if l.enterBlockInsert(snap, false, at, items[index].End, source) {
 			return
 		}
 	}
