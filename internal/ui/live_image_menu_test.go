@@ -1207,12 +1207,16 @@ func TestLiveImageMarkdownSourceIsEditableInPopover(t *testing.T) {
 	if !ok || field.ReadOnly || field.Value != source {
 		t.Fatalf("source popover field = %+v, want editable %q", field, source)
 	}
+	if field.Focused || a.ActiveTab().Editor.Focused() {
+		t.Errorf("opening image source should not blink a caret: fieldFocused=%v editorFocused=%v", field.Focused, a.ActiveTab().Editor.Focused())
+	}
 	for _, label := range []string{"确认", "取消"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, label); ok {
 			t.Errorf("source popover has a %q button", label)
 		}
 	}
 	updated := strings.Replace(source, "测试图片", "更新图片", 1)
+	tt.ClickAt(field.Bounds.Center())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(updated)
 	tt.ClickAt(ui.Point{X: 1040, Y: 620})
@@ -1227,12 +1231,20 @@ func TestLiveImageSourceEnterSavesAndShiftEnterBreaksLine(t *testing.T) {
 	if err := tt.Click("查看源码"); err != nil {
 		t.Fatal(err)
 	}
+	field, ok := tt.AccessByRole(ui.RoleTextField, "图片源码")
+	if !ok {
+		t.Fatal("image source field is missing")
+	}
+	if field.Focused {
+		t.Error("opening image source should not focus the text area before clicking")
+	}
 	updated := strings.Replace(source, "测试图片", "更新图片", 1)
+	tt.ClickAt(field.Bounds.Center())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(updated)
 	tt.Key(ui.Shift, ui.KeyEnter)
 	tt.Type("第二行")
-	field, ok := tt.AccessByRole(ui.RoleTextField, "图片源码")
+	field, ok = tt.AccessByRole(ui.RoleTextField, "图片源码")
 	if !ok || !strings.Contains(field.Value, "\n第二行") {
 		t.Fatalf("Shift+Enter did not insert a newline: %+v", field)
 	}
@@ -1264,6 +1276,7 @@ func TestLiveImageSourceShowsFullLinkedMarkup(t *testing.T) {
 		t.Errorf("long source field too short: %+v", field.Bounds)
 	}
 	updated := strings.Replace(source, "链接标题", "更新链接", 1)
+	tt.ClickAt(field.Bounds.Center())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(updated)
 	tt.Key(0, ui.KeyEscape)
@@ -1334,4 +1347,45 @@ func assertLiveImageWidth(t *testing.T, tt *ui.Tester, want float32) {
 		picture, ok := tt.Find("测试图片")
 		return ok && abs(picture.W-want) <= 1
 	})
+}
+
+func TestLiveImageDeleteAnimatesSmoothly(t *testing.T) {
+	a, tt, _ := openLiveImageFixtureSize(t, false, 320, 180)
+	st := a.ActiveTab().Editor
+	afterY := func() float32 {
+		t.Helper()
+		off := strings.Index(st.Buffer.String(), "后续正文")
+		if off < 0 {
+			t.Fatal("following paragraph is missing")
+		}
+		r, ok := st.Rect(off)
+		if !ok {
+			t.Fatal("following paragraph has no layout")
+		}
+		return r.Y
+	}
+	beforeY := afterY()
+	openLiveImageMenu(t, tt)
+	if err := tt.Click("删除图片"); err != nil {
+		t.Fatal(err)
+	}
+	// Right after click (1 frame = ~16ms), motion has only eased a small fraction from beforeY.
+	firstFrameY := afterY()
+	if firstFrameY > beforeY+1 || beforeY-firstFrameY > 15 {
+		t.Errorf("following text jumped on initial delete frame: before=%.1f firstFrame=%.1f", beforeY, firstFrameY)
+	}
+	if st.CursorShape != editor.CursorNone {
+		t.Errorf("caret should stay hidden during image delete animation, got %v", st.CursorShape)
+	}
+
+	tt.Advance(70 * time.Millisecond)
+	midY := afterY()
+	tt.Advance(500 * time.Millisecond)
+	finalY := afterY()
+	if !(firstFrameY > midY && midY > finalY) {
+		t.Errorf("image delete did not collapse smoothly: before=%.1f firstFrame=%.1f mid=%.1f final=%.1f", beforeY, firstFrameY, midY, finalY)
+	}
+	if st.CursorShape == editor.CursorNone {
+		t.Error("caret was not restored after image delete animation finished")
+	}
 }

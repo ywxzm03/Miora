@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
@@ -10,6 +11,13 @@ import (
 	"mdx/internal/l10n"
 	mdxmd "mdx/internal/markdown"
 )
+
+type liveSourcePopoverSpec struct {
+	title       string
+	fieldLabel  string
+	place       ui.Placement
+	matchAnchor bool
+}
 
 var (
 	liveMathHoverBg = s.LightDark(s.RGBA(0, 0, 0, 0.024), s.RGBA(255, 255, 255, 0.032))
@@ -90,7 +98,12 @@ func (l *liveReader) renderLiveMathBlock(block liveBlock) {
 	})
 
 	if hasSource && !l.st.ReadOnly {
-		l.attachLiveBlockSourcePopover(c, wrapper, sourceOpen, sourceText, l10n.T("公式源码"))
+		l.attachLiveSourcePopover(c, wrapper, sourceOpen, sourceText, liveSourcePopoverSpec{
+			title:       "LaTeX",
+			fieldLabel:  l10n.T("公式源码"),
+			place:       ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 8},
+			matchAnchor: true,
+		})
 	}
 }
 
@@ -152,7 +165,12 @@ func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string) {
 	})
 
 	if hasSource && !l.st.ReadOnly {
-		l.attachLiveBlockSourcePopover(c, wrapper, sourceOpen, sourceText, l10n.T("Mermaid 源码"))
+		l.attachLiveSourcePopover(c, wrapper, sourceOpen, sourceText, liveSourcePopoverSpec{
+			title:       "Mermaid",
+			fieldLabel:  l10n.T("Mermaid 源码"),
+			place:       ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 8},
+			matchAnchor: true,
+		})
 	}
 }
 
@@ -167,34 +185,139 @@ func (l *liveReader) watchLiveBlockSourceEdit(snap editor.Snapshot, sourceRange 
 	})
 }
 
-func (l *liveReader) attachLiveBlockSourcePopover(c *ui.Context, anchor ui.Element, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string], label string) {
-	place := ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 8}
+func (l *liveReader) attachLiveSourcePopover(c *ui.Context, anchor ui.Element, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string], spec liveSourcePopoverSpec) {
 	ui.PopoverBase(anchor, sourceOpen, func(panel ui.Element) {
-		liveImagePanelStyle(panel, 560)
+		editingFocused := ui.NewSignal(false)
+		copied := ui.NewSignal(false)
+		var cancelCopy func()
+		ui.OnCleanup(func() {
+			if cancelCopy != nil {
+				cancelCopy()
+			}
+		})
+
 		window := c.Size()
-		panel.Style(
-			s.Width(func() float32 {
+		panel.Focusable().FocusRing(false).Style(
+			s.Direction(s.Vertical),
+			s.Padding(0),
+			s.Gap(0),
+			s.Radius(12),
+			s.Overflow(s.Clip),
+			s.Background(appPalette.SurfaceElevated),
+			s.BorderWidth(1),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(func() s.Color {
+				if editingFocused.Get() {
+					return appPalette.ButtonBorderHover
+				}
+				return appPalette.PopoverBorder
+			}),
+			s.Shadow(
+				s.BoxShadow{Y: 2, Blur: 8, Color: appPalette.PopoverShadow1},
+				s.BoxShadow{Y: 12, Blur: 32, Color: appPalette.PopoverShadow2},
+			),
+			s.Cursor(s.CursorDefault),
+			ui.Animate(&ui.Transition{
+				Animation:    ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut},
+				ExitDuration: 110 * time.Millisecond, ExitEase: ui.EaseOut,
+			}),
+			s.Enter(s.Translate(0, -4), s.Opacity(0)),
+			s.Exit(s.Translate(0, -3), s.Opacity(0)),
+			s.MaxWidth(func() float32 { return window.Get().Width - 24 }),
+		).Focus()
+		if spec.matchAnchor {
+			panel.Style(s.Width(func() float32 {
 				w := anchor.LayoutBounds().W
 				if w <= 0 {
-					return 560
+					return 540
 				}
 				return min(max(320, w), window.Get().Width-24)
-			}),
-			s.MaxWidth(func() float32 { return window.Get().Width - 24 }),
-		)
-		ui.TextArea(sourceText).Lines(2, 16).OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEnter || k.Mods != 0 {
-				return false
-			}
-			sourceOpen.Set(false)
-			return true
-		}).Label(label).
-			Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
+			}))
+		} else {
+			panel.Style(s.Width(540))
+		}
+
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Height(32),
+			s.Align(s.Center),
+			s.Padding(0, 8, 0, 14),
+			s.Background(appPalette.CodeBlockHeaderBg),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(appPalette.BorderSubtle),
+			s.Cursor(s.CursorDefault),
+		).Children(func() {
+			ui.Text(spec.title).Style(
+				s.FontSize(11.5),
+				s.FontWeight(s.Weight(500)),
+				s.LetterSpacing(0.3),
+				s.TextColor(appPalette.TextMuted),
+			).Unselectable()
+			ui.Spacer()
+			ui.Box().
+				Role(ui.RoleButton).
+				Label(l10n.T("复制代码")).
+				Tooltip(func() string {
+					if copied.Get() {
+						return l10n.T("已复制")
+					}
+					return l10n.T("复制")
+				}).
+				Focusable().
+				FocusRing(false).
+				Style(
+					s.Width(24),
+					s.Height(24),
+					s.Radius(6),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Cursor(s.CursorDefault),
+					s.TextColor(appPalette.TextMuted),
+					s.Hover(s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary)),
+				).
+				OnClick(func() {
+					c.WriteClipboard(sourceText.Peek())
+					copied.Set(true)
+					if cancelCopy != nil {
+						cancelCopy()
+					}
+					cancelCopy = c.After(1600*time.Millisecond, func() { copied.Set(false) })
+				}).
+				Children(func() {
+					ui.Show(copied, func() {
+						ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.SuccessIcon))
+					}, func() {
+						ui.Icon(iconCopy).Style(s.Width(13), s.Height(13))
+					})
+				})
+		})
+
+		ui.TextAreaBase(sourceText).Lines(2, 16).
+			OnTextKey(func(k ui.TextKey) bool {
+				if k.Key != ui.KeyEnter || k.Mods != 0 {
+					return false
+				}
+				sourceOpen.Set(false)
+				return true
+			}).Label(spec.fieldLabel).
+			FocusRing(false).
+			OnFocus(editingFocused.Set).
+			Style(
+				s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
 				s.MaxHeight(func() float32 { return window.Get().Height * 0.55 }),
-				s.Padding(8, 10), s.Radius(6), s.Background(appPalette.HoverBg),
-				s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary),
-				s.FontSize(12.5), s.Font(l.ctx.th.CodeFont), liveImagePopoverContentMotion()).Focus()
-	}, place)
+				s.Padding(12, 14),
+				s.Background(s.Transparent),
+				s.BorderWidth(0),
+				s.TextColor(appPalette.TextPrimary),
+				s.CaretColor(appPalette.TextPrimary),
+				s.FontSize(13),
+				s.LineHeight(1.6),
+				s.Font(l.ctx.th.CodeFont),
+				s.Cursor(s.CursorText),
+				liveImagePopoverContentMotion(),
+			)
+	}, spec.place)
 }
 
 func extractMermaidBlockSource(raw string) (string, bool) {

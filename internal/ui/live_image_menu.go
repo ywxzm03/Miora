@@ -323,6 +323,7 @@ func (l *liveReader) removeImage(item mdxmd.ImageItem, block mdxmd.ImageBlock, v
 	if !ok {
 		return false
 	}
+	l.planImageDeleteMotion(snap, item)
 	l.st.Buffer.Edit(editor.Edit{Start: start, End: end})
 	l.st.Select(start, start)
 	if l.focusEditor != nil {
@@ -565,22 +566,15 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 	})
 
 	place := ui.Placement{Side: ui.SideBottom, Offset: 8}
-	ui.PopoverBase(wrapper, sourceOpen, func(panel ui.Element) {
-		liveImagePanelStyle(panel, 560)
-		window := c.Size()
-		panel.Style(s.MaxWidth(func() float32 { return window.Get().Width - 24 }))
-		ui.TextArea(sourceText).Lines(2, 16).OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEnter || k.Mods != 0 {
-				return false
-			}
-			sourceOpen.Set(false)
-			return true
-		}).Label(l10n.T("图片源码")).
-			Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
-				s.MaxHeight(func() float32 { return window.Get().Height * 0.55 }),
-				s.Padding(8, 10), s.Radius(6), s.Background(appPalette.HoverBg),
-				s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary), s.FontSize(12.5), s.Font(l.ctx.th.CodeFont), liveImagePopoverContentMotion()).Focus()
-	}, place)
+	imageSourceTitle := "Markdown"
+	if strings.HasPrefix(strings.TrimSpace(source), "<") {
+		imageSourceTitle = "HTML"
+	}
+	l.attachLiveSourcePopover(c, wrapper, sourceOpen, sourceText, liveSourcePopoverSpec{
+		title:      imageSourceTitle,
+		fieldLabel: l10n.T("图片源码"),
+		place:      place,
+	})
 	ui.PopoverBase(wrapper, zoomOpen, func(panel ui.Element) {
 		liveImagePanelStyle(panel, 150)
 		invalid := ui.NewSignal(false)

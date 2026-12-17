@@ -833,6 +833,89 @@ func TestLiveReaderListMarkersWaitForSpace(t *testing.T) {
 			t.Fatalf("caret after ordered marker = %d, want %d", got, len("1. "))
 		}
 	})
+
+	t.Run("unordered_after_paragraph", func(t *testing.T) {
+		const prefix = "第一行正文\n"
+		a, tt := openLiveReader(t, prefix)
+		st := a.ActiveTab().Editor
+		st.Select(len(prefix), len(prefix))
+		tt.Frame()
+		tt.Type("- ")
+		tt.Frame()
+		if got := st.Buffer.String(); got != prefix+"- " {
+			t.Fatalf("buffer = %q", got)
+		}
+		if style0, ok := liveLineStyle(st, 0); ok && style0.Font.Size > markdownTheme().FontSize {
+			t.Fatalf("preceding paragraph was misparsed as a Setext heading: %+v", style0)
+		}
+		rep, ok := liveReplacementAt(st, len(prefix))
+		if !ok || rep.Content == nil {
+			t.Fatalf("unordered marker after paragraph did not render immediately: rep=%+v ok=%v", rep, ok)
+		}
+		if _, ok := tt.Find("无序列表圆点"); !ok {
+			t.Fatal("unordered bullet did not render after typing '- ' below a paragraph")
+		}
+	})
+
+	t.Run("ordered_after_paragraph", func(t *testing.T) {
+		const prefix = "第一行正文\n"
+		a, tt := openLiveReader(t, prefix)
+		st := a.ActiveTab().Editor
+		st.Select(len(prefix), len(prefix))
+		tt.Frame()
+		tt.Type("1. ")
+		tt.Frame()
+		if got := st.Buffer.String(); got != prefix+"1. " {
+			t.Fatalf("buffer = %q", got)
+		}
+		rep, ok := liveReplacementAt(st, len(prefix))
+		if !ok || rep.Content == nil {
+			t.Fatalf("ordered marker after paragraph did not render immediately: rep=%+v ok=%v", rep, ok)
+		}
+		if _, ok := tt.Find("拖动有序列表项 1."); !ok {
+			t.Fatal("ordered marker did not render after typing '1. ' below a paragraph")
+		}
+	})
+
+	t.Run("inside_blockquote_after_paragraph", func(t *testing.T) {
+		const prefix = "> 引用段落\n> "
+		for _, tc := range []struct {
+			name, typed, find string
+		}{
+			{"unordered", "- ", "无序列表圆点"},
+			{"ordered", "1. ", "拖动有序列表项 1."},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				a, tt := openLiveReader(t, prefix)
+				st := a.ActiveTab().Editor
+				st.Select(len(prefix), len(prefix))
+				tt.Frame()
+				tt.Type(tc.typed)
+				tt.Frame()
+				if _, ok := tt.Find(tc.find); !ok {
+					t.Fatalf("quoted %s marker %q did not render immediately", tc.name, tc.typed)
+				}
+				lineStart := st.Buffer.Snapshot().LineStart(1)
+				if rep, ok := liveReplacementAt(st, lineStart); !ok || rep.Text != "" {
+					t.Fatalf("quote prefix on line 1 was not hidden for %s: rep=%+v ok=%v", tc.name, rep, ok)
+				}
+			})
+		}
+	})
+
+	t.Run("dedented_after_nested_list", func(t *testing.T) {
+		const prefix = "- 一\n\t- 二\n"
+		a, tt := openLiveReader(t, prefix)
+		st := a.ActiveTab().Editor
+		st.Select(len(prefix), len(prefix))
+		tt.Frame()
+		tt.Type("- ")
+		tt.Frame()
+		rep, ok := liveReplacementAt(st, len(prefix))
+		if !ok || rep.Content == nil {
+			t.Fatalf("dedented unordered marker did not render immediately: rep=%+v ok=%v", rep, ok)
+		}
+	})
 }
 
 func TestLiveReaderOrderedListDragSwapsLine(t *testing.T) {

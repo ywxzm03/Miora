@@ -28,10 +28,14 @@ func TestLiveMathBlockClickOpensEditableSourcePopover(t *testing.T) {
 	if !ok || field.ReadOnly || field.Value != mathSrc {
 		t.Fatalf("math source popover field = %+v, want editable %q", field, mathSrc)
 	}
+	if field.Focused || st.Focused() {
+		t.Errorf("opening math source should not show a blinking caret: fieldFocused=%v editorFocused=%v", field.Focused, st.Focused())
+	}
 	if field.Bounds.Y < block.Bounds.Y+block.Bounds.H {
 		t.Errorf("math source popover did not expand below math block: block=%+v field=%+v", block.Bounds, field.Bounds)
 	}
 
+	tt.ClickAt(field.Bounds.Center())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("$$")
 	tt.Key(ui.Shift, ui.KeyEnter)
@@ -81,6 +85,10 @@ func TestLiveEmptyMathBlockIsVisibleAndEditable(t *testing.T) {
 	if !ok || srcField.Value != "$$\n\n$$" {
 		t.Fatalf("empty math source field = %+v, want %q", srcField, "$$\n\n$$")
 	}
+	if srcField.Focused {
+		t.Error("opening empty math source should not focus the text area before clicking")
+	}
+	tt.ClickAt(srcField.Bounds.Center())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("$$\nx + y = z\n$$")
 	tt.Key(0, ui.KeyEscape)
@@ -232,10 +240,14 @@ func TestLiveMermaidBlockClickOpensEditableSourcePopover(t *testing.T) {
 	if !ok || field.ReadOnly || field.Value != mermaidSrc {
 		t.Fatalf("mermaid source popover field = %+v, want editable %q", field, mermaidSrc)
 	}
+	if field.Focused {
+		t.Error("opening Mermaid source should not focus the text area before clicking")
+	}
 	if field.Bounds.Y < block.Bounds.Y+block.Bounds.H {
 		t.Errorf("mermaid source popover did not expand below diagram: block=%+v field=%+v", block.Bounds, field.Bounds)
 	}
 
+	tt.ClickAt(field.Bounds.Center())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("```mermaid")
 	tt.Key(ui.Shift, ui.KeyEnter)

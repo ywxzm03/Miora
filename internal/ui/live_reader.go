@@ -45,6 +45,7 @@ type liveReader struct {
 	tableGoal            liveTableGoal
 	tableMotion          *liveTableMotion
 	imageMotion          *liveImageMotion
+	imageDeleteGen       *ui.Signal[uint64]
 	blockInsert          liveBlockInsert
 	blockInsertGen       *ui.Signal[uint64]
 	blockSeparators      []liveBlockSeparator
@@ -539,6 +540,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		l.tableWidth = textWidth
 		l.grid = l.layoutTables(c, snap, l.tableWidth, !widthChanged)
 		l.prepareTableMotion(c, snap)
+		l.prepareImageDeleteMotion(c, snap)
 	}
 	if sel := l.st.Selection(); sel.Anchor == sel.Head && len(l.st.Selections()) == 1 {
 		if at, ok := l.clampTableCaret(snap, head); ok && at != head {
@@ -1363,6 +1365,7 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	}
 	if editorInputMayMoveViewport(ev.Kind) {
 		l.finishTableMotion()
+		l.finishImageDeleteMotion()
 	}
 	l.deferVersion = 0
 	previousDelete := l.tableDelete
@@ -2310,11 +2313,14 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		editor.Selection
 		blockInsertGen    uint64
 		tableSelectionGen uint64
+		imageDeleteGen    uint64
 	}
 	blockInsertGen := ui.NewSignal(uint64(0))
 	l.blockInsertGen = blockInsertGen
 	tableSelectionGen := ui.NewSignal(uint64(0))
 	l.tableSelectionGen = tableSelectionGen
+	imageDeleteGen := ui.NewSignal(uint64(0))
+	l.imageDeleteGen = imageDeleteGen
 	selection := ui.NewSignal(editor.Selection{})
 	ready := ui.NewSignal(false)
 	drag := ui.NewSignal(uint64(0))
@@ -2331,7 +2337,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		l.update(c, l.st.Buffer.Snapshot(), l.st.Selection().Head)
 	}
 	ui.Watch(func() selectionState {
-		return selectionState{l.st.Version(), l.st.Focused(), l.st.Selection(), blockInsertGen.Get(), tableSelectionGen.Get()}
+		return selectionState{l.st.Version(), l.st.Focused(), l.st.Selection(), blockInsertGen.Get(), tableSelectionGen.Get(), imageDeleteGen.Get()}
 	}, func(now, prev selectionState) {
 		snap := l.st.Buffer.Snapshot()
 		l.settleBlockInsert(snap, now.Head)
@@ -2366,7 +2372,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 				onOpaqueBlock = true
 			}
 		}
-		hideCursor := selectingImage || onOpaqueBlock || l.blockInsert.active
+		hideCursor := selectingImage || onOpaqueBlock || l.blockInsert.active || l.imageDeleteActive()
 		if hideCursor != cursorHidden {
 			cursorHidden = hideCursor
 			if cursorHidden {
@@ -2408,6 +2414,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		}
 		l.blockInsertGen = nil
 		l.tableSelectionGen = nil
+		l.imageDeleteGen = nil
 		l.detach()
 	})
 	ui.Show(func() bool { return ready.Get() }, func() {

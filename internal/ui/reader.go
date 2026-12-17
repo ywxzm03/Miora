@@ -362,6 +362,7 @@ func readerTabView(
 	viewport.OnScroll(func(ev ui.ScrollEvent) bool {
 		if live != nil {
 			live.finishTableMotion()
+			live.finishImageDeleteMotion()
 		}
 		if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
 			stopOutlineScroll()
@@ -488,6 +489,7 @@ func readerTabView(
 			vb.editOutline = func(line int) {
 				if live != nil {
 					live.finishTableMotion()
+					live.finishImageDeleteMotion()
 				}
 				stopOutlineScroll()
 				ed := tab.Editor

@@ -174,6 +174,8 @@ func (l *liveReader) setTableMotionStyles(styles []editor.LineStyle) {
 		motion.motionStyles = slices.Clone(styles)
 		motion.applyHeights(motion.progress.Peek(), l.ctx.th.FontSize)
 		styles = motion.motionStyles
+	} else {
+		styles = l.applyImageDeleteStyles(styles)
 	}
 	l.st.SetLineStyles(styles)
 }
@@ -205,6 +207,7 @@ func (l *liveReader) setTableMotionBlocks() {
 			Content: func(el ui.Element, _ editor.Block) { el.Style(style.Height(height)).PassThrough(true) },
 		})
 	}
+	blocks = l.appendImageDeleteBlock(blocks)
 	l.st.SetBlocks(blocks)
 }
 
