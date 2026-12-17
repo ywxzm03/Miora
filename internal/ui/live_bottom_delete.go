@@ -5,19 +5,30 @@ import (
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-type liveTableSelection struct {
-	active      bool
-	version     uint64
-	headerStart int
-	row         int
-	htmlEnd     int
-	caret       int
+type liveBlockSelectionKind uint8
+
+const (
+	liveSelectNone liveBlockSelectionKind = iota
+	liveSelectMarkdownTable
+	liveSelectBlock
+	liveSelectCode
+)
+
+type liveBlockSelection struct {
+	kind       liveBlockSelectionKind
+	version    uint64
+	blockStart int
+	firstLine  int
+	lastLine   int
+	row        int
+	caret      int
 }
 
-// bottomDeleteInput turns a delete below an image or table into a selection
-// before the next delete removes the block.
+// bottomDeleteInput turns a delete below an image, table, code, math, or Mermaid
+// block into a blue selection before the next delete removes the block.
 func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 	if ev.Kind == editor.InputPointerMove || ev.Kind == editor.InputScroll {
 		return false
@@ -25,58 +36,74 @@ func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 	deleting := bottomDeleteEvent(l.st, ev)
 	entering := ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0
 	if !deleting && !entering {
-		l.clearTableSelection()
+		l.clearBlockSelection()
 		return false
 	}
 	snap := l.st.Buffer.Snapshot()
 	sel := l.st.Selection()
 	if l.st.ReadOnly || !l.ready || snap.Version() != l.version || ev.Mods != 0 ||
 		len(l.st.Selections()) != 1 || sel.Anchor != sel.Head {
-		l.clearTableSelection()
+		l.clearBlockSelection()
 		return false
 	}
-	if selected, ok := l.activeTableSelection(snap); ok {
-		l.setTableSelection(liveTableSelection{})
+	if selected, ok := l.activeBlockSelection(snap); ok {
+		l.clearBlockSelection()
 		if deleting {
-			if selected.row >= 0 {
+			switch selected.kind {
+			case liveSelectMarkdownTable:
 				l.deleteWholeTable(snap, selected.row)
-			} else {
-				l.deleteTableLines(snap, snap.LineOf(selected.headerStart), snap.LineOf(selected.htmlEnd)+1, nil)
+			case liveSelectBlock, liveSelectCode:
+				l.deleteBlockLines(snap, selected.firstLine, selected.lastLine)
 			}
 		}
-		// 选中表格时光标已经锚定在它下方的空行
+		// 选中块时光标已经锚定在它下方的空行
 		return true
 	}
 	if !deleting {
-		l.clearTableSelection()
+		l.clearBlockSelection()
 		return false
 	}
 	line := snap.LineOf(sel.Head)
 	if sel.Head != snap.LineStart(line) || strings.TrimSpace(snap.Line(line)) != "" {
-		l.clearTableSelection()
+		l.clearBlockSelection()
 		return false
 	}
 	if row, ok := l.tableEndRowAt(line - 1); ok {
 		header := l.grid[row-l.grid[row].index]
-		l.setTableSelection(liveTableSelection{
-			active:      true,
-			version:     snap.Version(),
-			headerStart: header.start,
-			row:         row,
-			caret:       sel.Head,
+		l.setBlockSelection(liveBlockSelection{
+			kind:       liveSelectMarkdownTable,
+			version:    snap.Version(),
+			blockStart: header.start,
+			row:        row,
+			caret:      sel.Head,
+		})
+		return true
+	}
+	if code, ok := l.codeAtLine(line - 1); ok && code.lines.last+1 == line {
+		l.setBlockSelection(liveBlockSelection{
+			kind:      liveSelectCode,
+			version:   snap.Version(),
+			firstLine: code.lines.first,
+			lastLine:  code.lines.last,
+			caret:     sel.Head,
 		})
 		return true
 	}
 	for _, block := range l.projection.blocks {
-		if snap.LineOf(block.end)+1 == line && block.isHTMLTable() {
-			l.setTableSelection(liveTableSelection{
-				active: true, version: snap.Version(), headerStart: block.start, htmlEnd: block.end, row: -1, caret: sel.Head,
+		if snap.LineOf(block.end)+1 == line && block.supportsBottomSelect() {
+			l.setBlockSelection(liveBlockSelection{
+				kind:       liveSelectBlock,
+				version:    snap.Version(),
+				blockStart: block.start,
+				firstLine:  snap.LineOf(block.start),
+				lastLine:   snap.LineOf(block.end),
+				caret:      sel.Head,
 			})
 			return true
 		}
 	}
 	if end, ok := l.bottomImageEnd(snap, line); ok {
-		l.clearTableSelection()
+		l.clearBlockSelection()
 		scroll := l.st.ScrollY()
 		l.st.Select(end, end)
 		l.st.SetScrollY(scroll)
@@ -85,8 +112,50 @@ func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 		}
 		return true
 	}
-	l.clearTableSelection()
+	l.clearBlockSelection()
 	return false
+}
+
+func (b liveBlock) isMermaidBlock() bool {
+	if b.kind != parser.CodeBlock {
+		return false
+	}
+	_, ok := extractMermaidBlockSource(b.text)
+	return ok
+}
+
+func (b liveBlock) supportsBottomSelect() bool {
+	return b.isHTMLTable() || b.kind == parser.MathBlock || b.isMermaidBlock()
+}
+
+func (l *liveReader) deleteBlockLines(snap editor.Snapshot, firstLine, lastLine int) {
+	if firstLine < 0 || lastLine < firstLine || lastLine >= snap.LineCount() {
+		return
+	}
+	nextLine := lastLine + 1
+	if nextLine < snap.LineCount()-1 && snap.Line(nextLine) == "" && (firstLine == 0 || snap.Line(firstLine-1) == "") {
+		nextLine++
+	}
+	start := snap.LineStart(firstLine)
+	end := snap.Len()
+	if nextLine < snap.LineCount() {
+		end = snap.LineStart(nextLine)
+		if nextLine == snap.LineCount()-1 && snap.Line(nextLine) == "" && firstLine > 0 && snap.Line(firstLine-1) == "" {
+			start = snap.LineStart(firstLine - 1)
+		}
+	} else if firstLine > 0 && snap.Line(firstLine-1) == "" {
+		start = snap.LineStart(firstLine - 1)
+	}
+	caret := 0
+	for line := firstLine - 1; line >= 0; line-- {
+		if strings.Trim(snap.Line(line), " \t") != "" {
+			caret = snap.LineEnd(line)
+			break
+		}
+	}
+	l.st.Buffer.Edit(editor.Edit{Start: start, End: end})
+	l.st.Select(caret, caret)
+	l.st.Refresh()
 }
 
 func bottomDeleteEvent(st *editor.State, ev editor.InputEvent) bool {
@@ -101,39 +170,48 @@ func bottomDeleteEvent(st *editor.State, ev editor.InputEvent) bool {
 	}
 }
 
-func (l *liveReader) activeTableSelection(snap editor.Snapshot) (liveTableSelection, bool) {
-	selected := l.tableSelection
-	if !selected.active || selected.version != snap.Version() {
-		return liveTableSelection{}, false
+func (l *liveReader) activeBlockSelection(snap editor.Snapshot) (liveBlockSelection, bool) {
+	selected := l.blockSelection
+	if selected.kind == liveSelectNone || selected.version != snap.Version() {
+		return liveBlockSelection{}, false
 	}
 	sel := l.st.Selection()
 	if len(l.st.Selections()) != 1 || sel.Anchor != selected.caret || sel.Head != selected.caret {
-		return liveTableSelection{}, false
+		return liveBlockSelection{}, false
 	}
-	if selected.row < 0 {
-		return selected, true
-	}
-	if selected.row >= len(l.grid) {
-		return liveTableSelection{}, false
-	}
-	header := l.grid[selected.row-l.grid[selected.row].index]
-	if header.start != selected.headerStart {
-		return liveTableSelection{}, false
+	switch selected.kind {
+	case liveSelectMarkdownTable:
+		if selected.row < 0 || selected.row >= len(l.grid) {
+			return liveBlockSelection{}, false
+		}
+		header := l.grid[selected.row-l.grid[selected.row].index]
+		if header.start != selected.blockStart {
+			return liveBlockSelection{}, false
+		}
+	case liveSelectCode:
+		code, ok := l.codeAtLine(selected.firstLine)
+		if !ok || code.lines.first != selected.firstLine || code.lines.last != selected.lastLine {
+			return liveBlockSelection{}, false
+		}
+	case liveSelectBlock:
+		if selected.firstLine < 0 || selected.lastLine >= snap.LineCount() {
+			return liveBlockSelection{}, false
+		}
 	}
 	return selected, true
 }
 
-func (l *liveReader) clearTableSelection() {
-	l.setTableSelection(liveTableSelection{})
+func (l *liveReader) clearBlockSelection() {
+	l.setBlockSelection(liveBlockSelection{})
 }
 
-func (l *liveReader) setTableSelection(next liveTableSelection) {
-	if l.tableSelection == next {
+func (l *liveReader) setBlockSelection(next liveBlockSelection) {
+	if l.blockSelection == next {
 		return
 	}
-	l.tableSelection = next
-	if l.tableSelectionGen != nil {
-		l.tableSelectionGen.Update(func(gen uint64) uint64 { return gen + 1 })
+	l.blockSelection = next
+	if l.blockSelectionGen != nil {
+		l.blockSelectionGen.Update(func(gen uint64) uint64 { return gen + 1 })
 	}
 	l.st.Refresh()
 }

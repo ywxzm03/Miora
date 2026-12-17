@@ -80,6 +80,7 @@ func (l *liveReader) renderLiveMathBlock(block liveBlock) {
 
 	if hasSource && !l.st.ReadOnly {
 		wrapper.OnClick(func() {
+			l.clearBlockSelection()
 			if sourceOpen.Peek() {
 				sourceOpen.Set(false)
 				return
@@ -149,6 +150,7 @@ func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string) {
 
 	if hasSource && !l.st.ReadOnly {
 		wrapper.OnClick(func() {
+			l.clearBlockSelection()
 			if sourceOpen.Peek() {
 				sourceOpen.Set(false)
 				return

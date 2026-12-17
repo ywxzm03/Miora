@@ -244,6 +244,7 @@ func (l *liveReader) drawCodeFrames(p *ui.Painter, bounds ui.Rect) {
 	if textW <= 0 {
 		return
 	}
+	selected, hasSelection := l.activeBlockSelection(l.st.Buffer.Snapshot())
 	p.Clip(bounds, 0, func() {
 		for _, code := range l.codes[start:] {
 			if code.body.first > last {
@@ -265,7 +266,11 @@ func (l *liveReader) drawCodeFrames(p *ui.Painter, bounds ui.Rect) {
 				W: w,
 				H: bottom - top,
 			}
-			p.Border(box, border, 1, radius)
+			if hasSelection && selected.kind == liveSelectCode && selected.firstLine == code.lines.first {
+				p.Border(box, l.ctx.th.Link, 2, radius)
+			} else {
+				p.Border(box, border, 1, radius)
+			}
 		}
 	})
 }

@@ -832,7 +832,7 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 		return
 	}
 	border := l.ctx.th.TableBorder
-	selected, hasSelection := l.activeTableSelection(l.st.Buffer.Snapshot())
+	selected, hasSelection := l.activeBlockSelection(l.st.Buffer.Snapshot())
 	p.Clip(bounds, 0, func() {
 		animatedLine := l.drawTableMotion(p, bounds)
 		for i := start; i < len(l.grid) && l.grid[i].line <= last; {
@@ -857,7 +857,7 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 				p.Fill(liveTableScrollThumb(frame, header), border, 1.5)
 			}
 			p.Border(frame, border, 1, liveTableRadius)
-			if hasSelection && selected.headerStart == header.start {
+			if hasSelection && selected.kind == liveSelectMarkdownTable && selected.blockStart == header.start {
 				p.Border(frame, l.ctx.th.Link, 2, liveTableRadius)
 			}
 			if l.blockInsert.active && l.blockInsert.blockStart == header.start {

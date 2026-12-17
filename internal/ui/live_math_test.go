@@ -424,3 +424,66 @@ func TestLiveReaderDisclosureExpandCollapseMotion(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveReaderBottomDeleteTwoStepForCodeMathMermaid(t *testing.T) {
+	cases := []struct {
+		name  string
+		block string
+	}{
+		{"code", "```go\nfmt.Println(1)\n```"},
+		{"math", "$$\nE = mc^2\n$$"},
+		{"mermaid", "```mermaid\ngraph LR\n  A --> B\n```"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			const before = "前文\n\n"
+			const after = "\n\n后文\n"
+			source := before + tc.block + after
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+
+			// Place caret on the empty line directly below the block.
+			at := len(before) + len(tc.block) + 1
+			st.Select(at, at)
+			tt.Frame()
+			beforeFrame := tt.Image()
+
+			// 1st Backspace selects the whole block in blue and hides the caret.
+			tt.Key(0, ui.KeyBackspace)
+			tt.Frame()
+			if st.Buffer.String() != source {
+				t.Fatalf("first Backspace modified source: %q", st.Buffer.String())
+			}
+			if st.CursorShape != editor.CursorNone {
+				t.Fatalf("first Backspace kept editor caret visible: %v", st.CursorShape)
+			}
+			selectedFrame := tt.Image()
+			if selectedFrame == beforeFrame {
+				t.Fatalf("first Backspace did not paint blue selection highlight around %s block", tc.name)
+			}
+
+			// Enter cancels the blue selection and restores the caret below the block.
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			if st.Buffer.String() != source || st.Cursor() != at || st.CursorShape == editor.CursorNone {
+				t.Fatalf("Enter did not cancel selection cleanly: buf=%q caret=%d shape=%v", st.Buffer.String(), st.Cursor(), st.CursorShape)
+			}
+
+			// Two Backspaces select then delete the entire block cleanly.
+			tt.Key(0, ui.KeyBackspace)
+			tt.Frame()
+			if st.Buffer.String() != source || st.CursorShape != editor.CursorNone {
+				t.Fatalf("re-selecting %s block failed: buf=%q shape=%v", tc.name, st.Buffer.String(), st.CursorShape)
+			}
+			tt.Key(0, ui.KeyBackspace)
+			tt.Frame()
+			const want = "前文\n\n后文\n"
+			if got := st.Buffer.String(); got != want {
+				t.Fatalf("second Backspace left %q, want %q", got, want)
+			}
+			if st.CursorShape == editor.CursorNone {
+				t.Fatal("caret remained hidden after deleting block")
+			}
+		})
+	}
+}
