@@ -9,9 +9,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/platform"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/platform"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 func TestFileFooterMenusFollowThemeAndLightOverride(t *testing.T) {
@@ -50,7 +50,7 @@ func TestFileFooterMenusFollowThemeAndLightOverride(t *testing.T) {
 		}
 	}
 
-	darkBg := mdxDarkUITheme.Resolve(appPalette.SurfaceElevated)
+	darkBg := mioraDarkUITheme.Resolve(appPalette.SurfaceElevated)
 	checkMenuBg(color.RGBA{R: darkBg.R, G: darkBg.G, B: darkBg.B, A: darkBg.A})
 
 	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.Theme = settings.ThemeLight })

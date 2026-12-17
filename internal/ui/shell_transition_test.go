@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
+	"github.com/ywxzm03/Miora/internal/app"
 )
 
 func TestSidebarModeTransition(t *testing.T) {

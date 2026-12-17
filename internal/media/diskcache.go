@@ -19,7 +19,7 @@ func DefaultCacheDir() string {
 	if err != nil || dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "MDX", "images")
+	return filepath.Join(dir, "Miora", "images")
 }
 
 type diskMeta struct {

@@ -128,6 +128,7 @@ var enCatalog = map[string]string{
 	"导入到笔记":              "Import to Notes",
 	"导入到笔记 %s":           "Import %s to Notes",
 	"从笔记移除":              "Remove from Notes",
+	"从笔记移除 %s":           "Remove %s from Notes",
 	"从列表移除":              "Remove from List",
 	"从临时打开移除 %s":         "Remove %s from Temporary",
 	"清空临时打开":             "Clear Temporary",
@@ -263,9 +264,9 @@ var enCatalog = map[string]string{
 	"无匹配字体":  "No matching fonts",
 
 	// About page
-	"一款轻量级 Markdown 编辑器": "A lightweight Markdown editor",
-	"更新":                 "Updates",
-	"自动检查更新":             "Automatically Check for Updates",
+	"一款简约，轻量，且优雅的本地 Markdown 编辑器": "A simple, lightweight, and elegant local Markdown editor",
+	"更新":     "Updates",
+	"自动检查更新": "Automatically Check for Updates",
 	"每天检查一次是否有新版本；上次检查：刚刚": "Checks daily for new versions; last checked: Just now",
 	"自动下载并安装":          "Automatically Download and Install",
 	"在后台下载新版本，下次打开时生效": "Download updates in the background and apply on next launch",

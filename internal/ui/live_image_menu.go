@@ -14,8 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"mdx/internal/l10n"
-	mdxmd "mdx/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
 func (l *liveReader) renderLiveImages(block liveBlock) {

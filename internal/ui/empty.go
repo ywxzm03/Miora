@@ -5,8 +5,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// workspaceEmptyView 在所有标签关闭时显示空画布。
+// workspaceEmptyView 在所有标签关闭时显示空画布与 Miora 水印。
 func workspaceEmptyView() {
+	c := ui.Current()
 	ui.Box().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
@@ -15,10 +16,11 @@ func workspaceEmptyView() {
 		s.Padding(0, 0, 36, 0),
 		s.Background(appPalette.EditorBg),
 	).Children(func() {
-		ui.Icon(iconBrandHash).Style(
-			s.Width(52),
-			s.Height(52),
-			s.TextColor(appPalette.EmptyBrandMark),
+		ui.Image(func() ui.ImageSource {
+			return brandWatermarkBitmap(c.Theme().Dark)
+		}).Fit(ui.Contain).Style(
+			s.Width(84),
+			s.Height(84),
 		)
 	})
 }

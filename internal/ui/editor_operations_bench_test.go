@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
+	"github.com/ywxzm03/Miora/internal/app"
 )
 
 type textOperationCase struct {

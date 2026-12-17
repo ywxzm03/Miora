@@ -9,8 +9,8 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	mdxmd "mdx/internal/markdown"
-	markdownview "mdx/internal/markdownview"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
+	markdownview "github.com/ywxzm03/Miora/internal/markdownview"
 )
 
 type liveRange struct{ start, end int }

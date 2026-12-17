@@ -19,7 +19,7 @@ func DefaultRecentStorePath() string {
 	if err != nil || dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "MDX", "recent.json")
+	return filepath.Join(dir, "Miora", "recent.json")
 }
 
 func NewRecentFileStore(path string) *RecentFileStore {

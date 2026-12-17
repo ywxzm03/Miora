@@ -7,9 +7,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/l10n"
-	mdxmd "mdx/internal/markdown"
-	"mdx/internal/media"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/media"
 )
 
 type imageLoadStatus uint8

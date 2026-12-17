@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mdx/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/fileio"
 )
 
 func TestCreateFolderFromStandaloneFileUsesDialog(t *testing.T) {

@@ -16,9 +16,9 @@ import (
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
-	"mdx/internal/l10n"
-	mdxmd "mdx/internal/markdown"
-	"mdx/internal/media"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/media"
 )
 
 type tocEntry struct {
@@ -66,7 +66,7 @@ func (r *htmlRenderer) RenderHTML(req Request) (string, error) {
 
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
-		title = "MDX Document"
+		title = "Miora Document"
 	}
 
 	var out strings.Builder

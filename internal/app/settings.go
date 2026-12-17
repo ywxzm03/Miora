@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"mdx/internal/export"
-	"mdx/internal/fileio"
-	"mdx/internal/l10n"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/export"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 // OpenSettings opens or focuses the Settings window at the specified section.

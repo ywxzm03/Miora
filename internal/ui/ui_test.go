@@ -15,8 +15,8 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 func waitApp(t *testing.T, tt *ui.Tester, cond func() bool) {
@@ -488,6 +488,22 @@ func TestNotesAndTempSectionsDividerAndPromotion(t *testing.T) {
 	waitApp(t, tt, func() bool { return len(a.TempRows.Peek()) == 0 && len(a.NoteRows.Peek()) >= 2 })
 	if _, ok := tt.Find("临时打开 · 重启后清空"); ok {
 		t.Fatal("divider should disappear once temp section becomes empty")
+	}
+
+	const removeNote = "从笔记移除 TempScratch"
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
+	if _, ok := tt.Find(removeNote); ok {
+		t.Fatal("note folder remove button should be hidden outside the row")
+	}
+	if err := tt.Hover("TempScratch"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(removeNote); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return !tt.HasText("TempScratch") })
+	if _, err := os.Stat(tempFile); err != nil {
+		t.Fatalf("removing a mounted note folder should preserve its contents: %v", err)
 	}
 	assertNoReactiveIssues(t, tt)
 }

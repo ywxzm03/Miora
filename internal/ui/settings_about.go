@@ -4,14 +4,14 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/l10n"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 const (
 	aboutAppVersion = "v0.0.1"
-	aboutGitHubURL  = "https://github.com/example/mdx"
+	aboutGitHubURL  = "https://github.com/example/miora"
 )
 
 func settingsAboutView(a *app.App) {
@@ -75,23 +75,24 @@ func settingsAboutView(a *app.App) {
 	})
 }
 
-func mdxBrandIconTile() {
+func brandIconTile() {
 	ui.Box().Style(
 		s.Width(56),
 		s.Height(56),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Radius(15),
-		s.Background(ld("#2C2C31", "#0F1013")),
+		s.Background(s.Hex("#FFFFFF")),
+		s.Overflow(s.Clip),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(s.LightDark(s.Transparent, s.RGBA(255, 255, 255, 0.12))),
+		s.BorderColor(s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.14))),
 		s.Shadow(
 			s.BoxShadow{Y: 1, Blur: 2, Color: appPalette.PopoverShadow1},
 			s.BoxShadow{Y: 8, Blur: 22, Color: appPalette.PopoverShadow2},
 		),
 	).Children(func() {
-		ui.Icon(iconBrandHash).Style(s.Width(30), s.Height(30), s.TextColor(s.Hex("#FFFFFF")))
+		ui.Image(brandIconBitmap()).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 	})
 }
 
@@ -101,9 +102,9 @@ func aboutBrandHero() {
 		s.Padding(4, 0, 4, 0),
 		s.Align(s.Center),
 	).Children(func() {
-		mdxBrandIconTile()
+		brandIconTile()
 
-		ui.Text("MDX").Style(
+		ui.Text("Miora").Style(
 			s.MarginTop(14),
 			s.FontSize(21),
 			s.FontWeight(s.Weight(650)),
@@ -112,7 +113,7 @@ func aboutBrandHero() {
 			s.NoWrap(true),
 		)
 
-		ui.Text(l10n.T("一款轻量级 Markdown 编辑器")).Style(
+		ui.Text(l10n.T("一款简约，轻量，且优雅的本地 Markdown 编辑器")).Style(
 			s.MarginTop(5),
 			s.FontSize(13),
 			s.TextColor(appPalette.TextMuted),

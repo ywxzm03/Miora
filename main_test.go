@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"mdx/internal/app"
+	"github.com/ywxzm03/Miora/internal/app"
 )
 
 func TestOpenArgPathsHandlesFolderAndFile(t *testing.T) {

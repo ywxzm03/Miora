@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"mdx/internal/fileio"
-	"mdx/internal/l10n"
-	"mdx/internal/workspace"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/workspace"
 )
 
 // OpenFolderPath 将文件夹追加挂载到临时区（已在常驻笔记区则直接定位展开），不关闭现有标签。

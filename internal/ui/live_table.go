@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"mdx/internal/l10n"
-	"mdx/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/markdownview"
 )
 
 const (

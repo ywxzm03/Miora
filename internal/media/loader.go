@@ -22,7 +22,7 @@ const (
 	defaultMaxRemoteBytes = 25 << 20
 	defaultMaxConcurrency = 6
 	defaultHTTPTimeout    = 15 * time.Second
-	defaultUserAgent      = "MDX/1.0 (+https://github.com/mdx)"
+	defaultUserAgent      = "Miora/1.0 (+https://github.com/miora)"
 )
 
 // Options configures a Loader. Zero values take sensible defaults.

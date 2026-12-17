@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
+	"github.com/ywxzm03/Miora/internal/app"
 )
 
 func TestFileSearchTypingAndOpeningResult(t *testing.T) {

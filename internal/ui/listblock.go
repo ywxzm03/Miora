@@ -8,10 +8,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
-	"mdx/internal/l10n"
-	"mdx/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/markdownview"
 
-	mdxmd "mdx/internal/markdown"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
 func listBlockView(d *parser.Document, listIdx, depth int, ctx *previewRenderCtx) {

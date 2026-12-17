@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
-	"mdx/internal/markdownview/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/markdownview/internal/l10n"
 )
 
 // imageEntry is an image loading or loaded, and the views showing it,

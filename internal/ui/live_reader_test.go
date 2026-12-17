@@ -20,9 +20,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"mdx/internal/app"
-	mdxmd "mdx/internal/markdown"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/app"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 func openLiveReader(t *testing.T, source string) (*app.App, *ui.Tester) {
@@ -1690,7 +1690,7 @@ func TestLiveReaderQuoteIndentsAndMutesEveryVisualRow(t *testing.T) {
 		t.Errorf("quote start = %g, want an indent after %g", first.X, body.X)
 	}
 	img := tt.Image()
-	want := mdxLightUITheme.Resolve(markdownTheme().QuoteText)
+	want := mioraLightUITheme.Resolve(markdownTheme().QuoteText)
 	for _, row := range []ui.Rect{first, wrapped, caret(strings.Index(source, lazy)), caret(strings.Index(source, marked) + 2)} {
 		if abs(row.X-first.X) > 1 {
 			t.Errorf("quote row at Y=%g starts at X=%g, want X=%g", row.Y, row.X, first.X)

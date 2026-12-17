@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
 // pasteImage turns a clipboard PNG into an image block instead of letting

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"mdx/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/fileio"
 )
 
 // Section 区分侧栏常驻笔记区与临时打开区。

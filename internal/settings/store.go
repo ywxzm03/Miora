@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"mdx/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/fileio"
 )
 
 // Store persists user settings.
@@ -27,7 +27,7 @@ func DefaultStorePath() string {
 	if err != nil || dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "MDX", "settings.json")
+	return filepath.Join(dir, "Miora", "settings.json")
 }
 
 // NewFileStore constructs a JSON settings store backed by path.

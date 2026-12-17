@@ -7,9 +7,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/l10n"
-	"mdx/internal/workspace"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/workspace"
 )
 
 const (
@@ -244,43 +244,53 @@ func selectedFileTreeTarget(a *app.App, selectedPath string) (fileActionTarget, 
 	return fileActionTarget{}, false
 }
 
-func tempRowActions(a *app.App, rowData workspace.FileTreeRow, hovered *ui.Signal[bool], isRenaming *ui.Selector[string]) {
-	if rowData.Section != workspace.SectionTemp || rowData.SearchHit {
+func fileRowActions(a *app.App, rowData workspace.FileTreeRow, hovered *ui.Signal[bool], isRenaming *ui.Selector[string]) {
+	if rowData.SearchHit {
 		return
 	}
 	rowPath := rowData.Path
+	showActions := func() bool { return hovered.Get() && !isRenaming.Is(rowPath) }
+	if rowData.Section == workspace.SectionNotes {
+		if rowData.IsRoot && rowData.IsDir {
+			ui.Show(showActions, func() {
+				fileRowActionButton(l10n.F("从笔记移除 %s", rowData.Name), l10n.T("从笔记移除"), iconClose, 11, func() {
+					a.RemoveNoteRoot(rowPath)
+				})
+			})
+		}
+		return
+	}
+
 	canImport := func() bool {
 		_ = a.NoteRows.Get()
 		return !a.IsNotePath(rowPath)
 	}
 	ui.Show(func() bool {
-		return hovered.Get() && !isRenaming.Is(rowPath) && (rowData.IsRoot || canImport())
+		return showActions() && (rowData.IsRoot || canImport())
 	}, func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
 			ui.Show(canImport, func() {
-				ui.Box().Role(ui.RoleButton).Label(l10n.F("导入到笔记 %s", rowData.Name)).Tooltip(l10n.T("导入到笔记")).Style(
-					s.Width(20), s.Height(20), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
-					s.Cursor(s.CursorPointer), s.TextColor(appPalette.TextMuted),
-					s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
-				).OnClick(func() {
+				fileRowActionButton(l10n.F("导入到笔记 %s", rowData.Name), l10n.T("导入到笔记"), iconPlus, 12, func() {
 					a.ImportPath(rowPath)
-				}).Children(func() {
-					ui.Icon(iconPlus).Style(s.Width(12), s.Height(12))
 				})
 			})
 
 			if rowData.IsRoot {
-				ui.Box().Role(ui.RoleButton).Label(l10n.F("从临时打开移除 %s", rowData.Name)).Tooltip(l10n.T("从列表移除")).Style(
-					s.Width(20), s.Height(20), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
-					s.Cursor(s.CursorPointer), s.TextColor(appPalette.TextMuted),
-					s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
-				).OnClick(func() {
+				fileRowActionButton(l10n.F("从临时打开移除 %s", rowData.Name), l10n.T("从列表移除"), iconClose, 11, func() {
 					a.RemoveTempRoot(rowPath)
-				}).Children(func() {
-					ui.Icon(iconClose).Style(s.Width(11), s.Height(11))
 				})
 			}
 		})
+	})
+}
+
+func fileRowActionButton(label, tip string, icon *ui.SVG, iconSize float32, onClick func()) {
+	ui.Box().Role(ui.RoleButton).Label(label).Tooltip(tip).Style(
+		s.Width(20), s.Height(20), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
+		s.NoShrink(true), s.Cursor(s.CursorPointer), s.TextColor(appPalette.TextMuted),
+		s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
+	).OnClick(onClick).Children(func() {
+		ui.Icon(icon).Style(s.Width(iconSize), s.Height(iconSize))
 	})
 }
 
@@ -436,7 +446,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 						s.MinWidth(0),
 					)
 				})
-				tempRowActions(a, rowData, rowHovered, isRenaming)
+				fileRowActions(a, rowData, rowHovered, isRenaming)
 			})
 		})
 		return
@@ -522,7 +532,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 					)
 				})
 			}
-			tempRowActions(a, rowData, rowHovered, isRenaming)
+			fileRowActions(a, rowData, rowHovered, isRenaming)
 		})
 	})
 }

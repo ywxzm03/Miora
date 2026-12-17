@@ -19,9 +19,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"mdx/internal/app"
-	mdxmd "mdx/internal/markdown"
-	"mdx/internal/media"
+	"github.com/ywxzm03/Miora/internal/app"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/media"
 )
 
 func TestLiveImageViewerOpensFromMenuAndDoubleClick(t *testing.T) {

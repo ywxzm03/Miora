@@ -9,8 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/fileio"
 )
 
 func TestRemoveRecentItemFromFooterMenu(t *testing.T) {

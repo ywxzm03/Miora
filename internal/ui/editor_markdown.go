@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/syntax"
 
-	mdxmd "mdx/internal/markdown"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
 type editorURLHover struct {

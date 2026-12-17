@@ -7,10 +7,10 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/export"
-	"mdx/internal/fileio"
-	"mdx/internal/markdown"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/export"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 // SidebarMode 表示左侧栏当前展示的面板类型。

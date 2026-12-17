@@ -25,7 +25,7 @@ func DefaultNotesStorePath() string {
 	if err != nil || dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "MDX", "notes.json")
+	return filepath.Join(dir, "Miora", "notes.json")
 }
 
 func NewNotesFileStore(path string) *NotesFileStore {

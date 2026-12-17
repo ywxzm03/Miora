@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"os"
 
-	"mdx/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/fileio"
 )
 
 const maxRecentItems = 10

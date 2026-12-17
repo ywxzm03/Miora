@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"mdx/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
 func FileManagerActionLabel() string {

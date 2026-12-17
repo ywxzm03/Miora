@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"mdx/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/fileio"
 )
 
 func TestTreeGuideBitmask(t *testing.T) {

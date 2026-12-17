@@ -10,8 +10,8 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"mdx/internal/export"
-	"mdx/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/export"
+	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
 // WebViewPDFPrinter prints rendered HTML documents to PDF using a transient hidden MyGo WebView window.
@@ -30,7 +30,7 @@ func (WebViewPDFPrinter) PrintHTMLToPDF(ctx context.Context, htmlDoc, baseURL st
 	}
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:           "MDX PDF Export",
+		Title:           "Miora PDF Export",
 		Width:           width,
 		Height:          height,
 		Hidden:          true,

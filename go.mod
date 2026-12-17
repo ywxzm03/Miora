@@ -1,4 +1,4 @@
-module mdx
+module github.com/ywxzm03/Miora
 
 go 1.27.4
 

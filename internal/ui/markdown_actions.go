@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/mdxeditor"
 
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 // executeMarkdownAction runs a configurable Markdown syntax shortcut on the live editor.

@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	mdxmd "mdx/internal/markdown"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
 const (

@@ -5,10 +5,10 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mdx/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/markdownview"
 
-	"mdx/internal/l10n"
-	"mdx/internal/media"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/media"
 )
 
 func mermaidBlockView(b *markdown.CodeBlockView, mermaidRenderer *media.MermaidRenderer, th *markdown.Theme) {

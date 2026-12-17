@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	markdown "mdx/internal/markdownview"
+	markdown "github.com/ywxzm03/Miora/internal/markdownview"
 )
 
 func TestCodeBlockLanguagePickerWithoutSourceCallback(t *testing.T) {

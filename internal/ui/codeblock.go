@@ -7,10 +7,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/syntax"
-	"mdx/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/markdownview"
 
-	"mdx/internal/l10n"
-	mdxmd "mdx/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
 func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang func(sourceLine int, newLang string) bool) {

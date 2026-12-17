@@ -22,7 +22,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
-	"mdx/internal/markdownview/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/markdownview/internal/l10n"
 )
 
 // Options are how views show Markdown: their theme, what links and images

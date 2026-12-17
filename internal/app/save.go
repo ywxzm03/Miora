@@ -7,8 +7,8 @@ import (
 	"os"
 	"time"
 
-	"mdx/internal/fileio"
-	"mdx/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
 func (a *App) SaveActiveTab() {

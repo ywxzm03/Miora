@@ -7,8 +7,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/l10n"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 type liveInsertMenuTarget struct {

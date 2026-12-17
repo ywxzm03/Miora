@@ -8,9 +8,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
-	"mdx/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/markdownview"
 
-	mdxmd "mdx/internal/markdown"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
 type richStyle struct {

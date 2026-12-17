@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/syntax"
-	"mdx/internal/markdownview/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/markdownview/internal/l10n"
 )
 
 // CodeBlockView is a code block as Options.CodeBlock and Options.Code

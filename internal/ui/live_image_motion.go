@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	mdxmd "mdx/internal/markdown"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
 var imageDeleteMotion = ui.Animation{

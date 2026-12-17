@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 func TestLiveReaderTripleClickSelectsToLineEnd(t *testing.T) {

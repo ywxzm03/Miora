@@ -11,12 +11,12 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/export"
-	"mdx/internal/fileio"
-	"mdx/internal/l10n"
-	"mdx/internal/markdown"
-	"mdx/internal/settings"
-	"mdx/internal/workspace"
+	"github.com/ywxzm03/Miora/internal/export"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/settings"
+	"github.com/ywxzm03/Miora/internal/workspace"
 )
 
 const (

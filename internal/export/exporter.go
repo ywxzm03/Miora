@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"mdx/internal/fileio"
-	"mdx/internal/l10n"
-	"mdx/internal/media"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/media"
 )
 
 // Format identifies one of the supported export targets.

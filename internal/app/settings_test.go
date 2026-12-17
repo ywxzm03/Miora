@@ -9,8 +9,8 @@ import (
 
 	"github.com/egoist/mygo/mdxeditor"
 
-	"mdx/internal/export"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/export"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 type fakeExportDialogs struct {

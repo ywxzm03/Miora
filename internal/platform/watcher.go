@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"mdx/internal/app"
+	"github.com/ywxzm03/Miora/internal/app"
 )
 
 type watchHandle struct {

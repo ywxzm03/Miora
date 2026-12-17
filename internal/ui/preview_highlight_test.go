@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui/syntax"
 
-	mdxmd "mdx/internal/markdown"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
 func TestPreviewHighlightAllSelectableLanguages(t *testing.T) {

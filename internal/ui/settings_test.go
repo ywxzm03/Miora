@@ -13,10 +13,10 @@ import (
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/export"
-	"mdx/internal/l10n"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/export"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 type settingsTestDialogs struct {
@@ -394,7 +394,10 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(300 * time.Millisecond)
-	if !tt.HasText("MDX") || !tt.HasText("自动检查更新") || !tt.HasText("自动下载并安装") || !tt.HasText("当前版本 v0.0.1") || !tt.HasText("检查更新") || !tt.HasText("GitHub") {
+	if !tt.HasText("一款简约，轻量，且优雅的本地 Markdown 编辑器") {
+		t.Fatalf("About tab is missing the app description: %q", tt.Texts())
+	}
+	if !tt.HasText("Miora") || !tt.HasText("自动检查更新") || !tt.HasText("自动下载并安装") || !tt.HasText("当前版本 v0.0.1") || !tt.HasText("检查更新") || !tt.HasText("GitHub") {
 		t.Fatalf("About tab missing expected content: %q", tt.Texts())
 	}
 	settingsScreenshot(t, tt, "05-settings-about-light")
@@ -605,8 +608,8 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 		t.Fatalf("OnThemeChanged events = %v, want [%q]", themeEvents, settings.ThemeDark)
 	}
 
-	darkBg := mdxDarkUITheme.Resolve(appPalette.EditorBg)
-	darkSidebarBg := mdxDarkUITheme.Resolve(appPalette.SidebarBg)
+	darkBg := mioraDarkUITheme.Resolve(appPalette.EditorBg)
+	darkSidebarBg := mioraDarkUITheme.Resolve(appPalette.SidebarBg)
 	if px := welcomeTT.Image().RGBAAt(10, 10); px.R != darkSidebarBg.R || px.G != darkSidebarBg.G || px.B != darkSidebarBg.B {
 		t.Fatalf("sidebar dark bg = %v, want %v", px, darkSidebarBg)
 	}

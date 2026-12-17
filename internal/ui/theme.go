@@ -5,9 +5,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/syntax"
-	"mdx/internal/app"
-	"mdx/internal/markdownview"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 func ld(light, dark string) s.Color {
@@ -41,7 +41,6 @@ type palette struct {
 	BrandTileBg        s.Color
 	PrimaryButtonHover s.Color
 	PrimaryText        s.Color
-	EmptyBrandMark     s.Color
 	CodeBlockHeaderBg  s.Color
 	ConflictBg         s.Color
 	ConflictBorder     s.Color
@@ -85,7 +84,6 @@ var appPalette = palette{
 	BrandTileBg:        ld("#2C2C31", "#ECEEF2"),
 	PrimaryButtonHover: ld("#45454B", "#FFFFFF"),
 	PrimaryText:        ld("#FFFFFF", "#1B1C1F"),
-	EmptyBrandMark:     s.LightDark(s.RGBA(44, 44, 49, 0.06), s.RGBA(236, 238, 242, 0.07)),
 	CodeBlockHeaderBg:  ld("#F2F2F5", "#1F2026"),
 	ConflictBg:         ld("#FEF9E7", "#2D2514"),
 	ConflictBorder:     ld("#F3DF99", "#5C481C"),
@@ -315,11 +313,11 @@ func iconButtonStyle() s.Attr {
 
 var (
 	popoverMenuAccentBlue = s.Hex("#007AFF")
-	mdxLightUITheme       = newMDXLightTheme()
-	mdxDarkUITheme        = newMDXDarkTheme()
+	mioraLightUITheme     = newMioraLightTheme()
+	mioraDarkUITheme      = newMioraDarkTheme()
 )
 
-func newMDXLightTheme() *ui.Theme {
+func newMioraLightTheme() *ui.Theme {
 	t := ui.LightTheme()
 	t.Background = s.Hex("#FFFFFF")
 	t.Surface = s.Hex("#FFFFFF")
@@ -337,7 +335,7 @@ func newMDXLightTheme() *ui.Theme {
 	return t
 }
 
-func newMDXDarkTheme() *ui.Theme {
+func newMioraDarkTheme() *ui.Theme {
 	t := ui.DarkTheme()
 	t.Background = s.Hex("#1B1C1F")
 	t.Surface = s.Hex("#24252A")
@@ -359,16 +357,22 @@ func newMDXDarkTheme() *ui.Theme {
 }
 
 func applyWindowTheme(c *ui.Context, mode string) {
-	c.SetThemes(mdxLightUITheme, mdxDarkUITheme)
+	c.SetThemes(mioraLightUITheme, mioraDarkUITheme)
 	switch mode {
 	case settings.ThemeLight:
-		c.SetTheme(mdxLightUITheme)
+		c.SetTheme(mioraLightUITheme)
 	case settings.ThemeDark:
-		c.SetTheme(mdxDarkUITheme)
+		c.SetTheme(mioraDarkUITheme)
 	}
 }
 
 func bindWindowTheme(c *ui.Context, a *app.App) {
+	c.SetTooltipStyle(s.Of(
+		s.Background(ld("#FFFFFF", "#383838")),
+		s.TextColor(appPalette.TextPrimary),
+		s.BorderWidth(1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.PopoverBorder),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: appPalette.PopoverShadow2}),
+	))
 	applyWindowTheme(c, a.Settings.Peek().General.Theme)
 	ui.Watch(func() string { return a.Settings.Get().General.Theme }, func(mode, prev string) {
 		if mode == prev {

@@ -14,9 +14,9 @@ import (
 
 	"github.com/egoist/mygo/mdxeditor"
 
-	"mdx/internal/fileio"
-	"mdx/internal/settings"
-	"mdx/internal/workspace"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/settings"
+	"github.com/ywxzm03/Miora/internal/workspace"
 )
 
 type fakeDialogs struct {

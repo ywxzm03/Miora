@@ -8,10 +8,10 @@ import (
 	"github.com/caelyreth/untie/render"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mdx/internal/l10n"
-	"mdx/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/markdownview"
 
-	"mdx/internal/media"
+	"github.com/ywxzm03/Miora/internal/media"
 )
 
 func displayMathView(mathRenderer *media.MathRenderer, th *markdown.Theme, tex string) {

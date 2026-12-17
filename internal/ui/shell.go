@@ -6,10 +6,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/l10n"
-	"mdx/internal/media"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/media"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 var (
@@ -97,7 +97,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 				return
 			}
 			toast := ui.Toast{
-				ID:      "mdx-status",
+				ID:      "miora-status",
 				Title:   msg,
 				Timeout: 2200 * time.Millisecond,
 			}

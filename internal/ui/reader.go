@@ -8,13 +8,13 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
-	"mdx/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/markdownview"
 
-	"mdx/internal/app"
-	"mdx/internal/l10n"
-	mdxmd "mdx/internal/markdown"
-	"mdx/internal/media"
-	"mdx/internal/settings"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
+	"github.com/ywxzm03/Miora/internal/media"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 // previewRenderCtx 在顶层视图、列表和 details 内容之间共享 Markdown 渲染依赖。

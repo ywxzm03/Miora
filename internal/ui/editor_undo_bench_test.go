@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/mdxeditor"
+	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
+	"github.com/ywxzm03/Miora/internal/app"
 )
 
 func BenchmarkEditorUndoRedo(b *testing.B) {

@@ -10,9 +10,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/fileio"
-	"mdx/internal/platform"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/platform"
 )
 
 func TestFileTreeExpansionRequiresMarkdownOrChildFolder(t *testing.T) {
@@ -440,7 +440,7 @@ func TestCollapsedFolderHidesChildGuide(t *testing.T) {
 	}
 	x := int(folder.Bounds.X + fileGuideSpec.railOffset)
 	y := int(folder.Bounds.Y + folder.Bounds.H + 1)
-	bg := mdxLightUITheme.Resolve(appPalette.SidebarBg)
+	bg := mioraLightUITheme.Resolve(appPalette.SidebarBg)
 	background := color.RGBA{R: bg.R, G: bg.G, B: bg.B, A: bg.A}
 	assertGuide := func(visible bool) {
 		t.Helper()
@@ -900,9 +900,9 @@ func assertDrawnMenu(t *testing.T, tt *ui.Tester, want []string) {
 	}
 	frame := tt.Image()
 	x, y := int(menu.Bounds.X+menu.Bounds.W/2), int(menu.Bounds.Y)+3
-	wantBG := mdxLightUITheme.Resolve(appPalette.SurfaceElevated)
+	wantBG := mioraLightUITheme.Resolve(appPalette.SurfaceElevated)
 	if corner := frame.RGBAAt(frame.Bounds().Max.X-2, 2); corner.R < 64 && corner.G < 64 && corner.B < 64 {
-		wantBG = mdxDarkUITheme.Resolve(appPalette.SurfaceElevated)
+		wantBG = mioraDarkUITheme.Resolve(appPalette.SurfaceElevated)
 	}
 	if pixel := frame.RGBAAt(x, y); pixel != (color.RGBA{R: wantBG.R, G: wantBG.G, B: wantBG.B, A: wantBG.A}) {
 		t.Fatalf("context menu background = %v, want %v", pixel, wantBG)

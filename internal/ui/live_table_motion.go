@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"mdx/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/markdownview"
 )
 
 type liveTableMotion struct {

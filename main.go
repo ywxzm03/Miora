@@ -9,13 +9,13 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"mdx/internal/app"
-	"mdx/internal/export"
-	"mdx/internal/fileio"
-	"mdx/internal/l10n"
-	"mdx/internal/platform"
-	"mdx/internal/settings"
-	mdxui "mdx/internal/ui"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/export"
+	"github.com/ywxzm03/Miora/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/platform"
+	"github.com/ywxzm03/Miora/internal/settings"
+	mdxui "github.com/ywxzm03/Miora/internal/ui"
 )
 
 func buildMenu(a *app.App, documentWindow func() *mygo.Window) (*mygo.Menu, map[settings.ActionID]*mygo.MenuItem) {
@@ -322,7 +322,7 @@ func main() {
 		refreshMenu()
 
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:           "MDX",
+			Title:           "Miora",
 			Width:           1160,
 			Height:          760,
 			MinWidth:        680,

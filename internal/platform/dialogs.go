@@ -7,8 +7,8 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"mdx/internal/app"
-	"mdx/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
 // Dialogs 将 MyGo 原生对话框适配为 app.DialogService。

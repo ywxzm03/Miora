@@ -5,7 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"mdx/internal/markdownview/internal/text"
+	"github.com/ywxzm03/Miora/internal/markdownview/internal/text"
 )
 
 // Reveal is how Stream shows text as it comes: rather than in the bursts

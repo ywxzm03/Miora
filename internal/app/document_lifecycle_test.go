@@ -13,7 +13,7 @@ import (
 
 	"github.com/egoist/mygo/mdxeditor"
 
-	"mdx/internal/fileio"
+	"github.com/ywxzm03/Miora/internal/fileio"
 )
 
 func TestLongDocumentHistoryDoesNotCopyWholeText(t *testing.T) {
