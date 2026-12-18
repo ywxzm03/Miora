@@ -795,9 +795,16 @@ func (ed *editor) replaceText(r *ui.TextInputRange, s string) {
 	ts := ed.targets(r)
 	ed.limitComposition(ts)
 	prefix := ed.compositionPrefix(ts, s)
-	ed.markedActive, ed.marked, ed.markedPrefix = false, nil, 0
 	s = lf(s)
-	ed.replaceRanges(ts, prefix+s, editCompose, -1, -1)
+	caret := -1
+	if ed.o.transformTypedText != nil && len(ed.sels) == 1 && len(ts) == 1 &&
+		(ed.markedActive && ts[0] == ed.marked[0] || ts[0].Start == ts[0].End && ed.atSelection(r)) {
+		edit, offset := ed.o.transformTypedText(Edit{Start: ts[0].Start, End: ts[0].End, Text: s})
+		ts[0], s = ui.TextInputRange{Start: edit.Start, End: edit.End}, edit.Text
+		caret = len(prefix) + offset
+	}
+	ed.markedActive, ed.marked, ed.markedPrefix = false, nil, 0
+	ed.replaceRanges(ts, prefix+s, editCompose, caret, caret)
 	if b := ed.buf(); b != nil {
 		b.endGroup()
 	}
@@ -921,6 +928,26 @@ func (ed *editor) replaceRanges(ts []ui.TextInputRange, s string, kind editKind,
 }
 
 func (ed *editor) UnmarkText() {
+	// Some input methods keep the marked text in place when committing it.
+	if ed.markedActive && len(ed.marked) == 1 && len(ed.sels) == 1 && ed.o.transformTypedText != nil {
+		ed.retry(func() bool {
+			m := ed.marked[0]
+			original := Edit{Start: m.Start, End: m.End, Text: ed.view.text.Slice(m.Start, m.End)}
+			edit, caret := ed.o.transformTypedText(original)
+			if edit != original || caret != len(original.Text) {
+				ranges := []ui.TextInputRange{{Start: edit.Start, End: edit.End}}
+				ed.replaceRanges(ranges, edit.Text, editCompose, caret, caret)
+			}
+			return true
+		})
+		ed.clearMarkedText()
+		ed.afterInput()
+		return
+	}
+	ed.clearMarkedText()
+}
+
+func (ed *editor) clearMarkedText() {
 	ed.markedActive, ed.marked, ed.markedPrefix = false, nil, 0
 	if b := ed.buf(); b != nil {
 		b.endGroup()
@@ -932,7 +959,7 @@ func (ed *editor) UnmarkText() {
 // composed in as it is.
 func (ed *editor) SetTextSelection(r ui.TextInputRange) {
 	ed.sync()
-	ed.UnmarkText()
+	ed.clearMarkedText()
 	t := &ed.view.text
 	ed.setSels([]sel{ed.newSel(t.FromUTF16(r.Start), t.FromUTF16(r.End))}, revealFit)
 	ed.afterInput()

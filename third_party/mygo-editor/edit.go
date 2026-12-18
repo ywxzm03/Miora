@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/internal/rope"
 	"github.com/egoist/mygo/internal/text"
+	"github.com/egoist/mygo/ui"
 )
 
 // apply makes edits to the buffer as one step of undo, and gives the
@@ -155,6 +156,17 @@ func (ed *editor) insert(text string) {
 	kind := editTyping
 	if strings.ContainsAny(text, " \n\t") {
 		kind = editOther
+	}
+	if ed.o.transformTypedText != nil && len(ed.sels) == 1 && p.empty() {
+		at := Edit{Start: p.head, End: p.head, Text: lf(text)}
+		edit, caret := ed.o.transformTypedText(at)
+		if edit != at || caret != len(at.Text) {
+			ranges := []ui.TextInputRange{{Start: edit.Start, End: edit.End}}
+			caret += len(prefix)
+			ed.replaceRanges(ranges, prefix+edit.Text, kind, caret, caret)
+			ed.afterTyping(text)
+			return
+		}
 	}
 	if ed.replaceEach(kind, false, func(int, sel) string { return prefix + text }) {
 		ed.outdentTyped(text)
@@ -446,7 +458,7 @@ func (ed *editor) undo(redo bool) bool {
 		return false
 	}
 	if ed.markedActive {
-		ed.UnmarkText()
+		ed.clearMarkedText()
 	}
 	ed.sync()
 	saved := tx.selBefore

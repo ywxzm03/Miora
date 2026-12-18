@@ -62,12 +62,18 @@ func TestFileFooterPinnedWhenEmptyAndThreePartMenus(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "CSAPP")
 	other := filepath.Join(dir, "其他笔记")
-	for _, path := range []string{root, other} {
+	createdFolder := filepath.Join(t.TempDir(), "自选文件夹")
+	createdFile := filepath.Join(t.TempDir(), "自选文件.md")
+	for _, path := range []string{root, other, createdFolder} {
 		if err := os.Mkdir(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	a := app.New(app.Config{})
+	dialogs := &blankMenuDialogs{
+		paths:    map[string]string{"新建文件夹": createdFolder},
+		savePath: createdFile,
+	}
+	a := app.New(app.Config{Dialogs: dialogs})
 	t.Cleanup(a.Shutdown)
 	tt := ui.NewTester(NewView(a), 1080, 700)
 	tt.Frame()
@@ -148,11 +154,14 @@ func TestFileFooterPinnedWhenEmptyAndThreePartMenus(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 
-	// 通过 + 菜单在当前选中的 CSAPP 目录新建文件夹与文件
+	// 通过 + 菜单新建文件夹与文件走路径选择器，不写入当前选中的 CSAPP 目录
 	chooseFrom(footerAdd, "新建文件夹")
-	waitApp(t, tt, func() bool { return tt.HasText("Untitled") })
+	waitApp(t, tt, func() bool { return tt.HasText("自选文件夹") })
 	chooseFrom(footerAdd, "新建文件")
-	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "Untitled.md" })
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "自选文件.md" })
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatalf("selected CSAPP folder should stay empty, entries=%v err=%v", entries, err)
+	}
 
 	// 验证右侧 ⋮ 菜单仅保留打开/导出/设置，不含新建、复制路径与打开于访达
 	moveToFooter()

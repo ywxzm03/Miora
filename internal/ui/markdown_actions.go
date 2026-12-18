@@ -19,6 +19,9 @@ func (l *liveReader) executeMarkdownAction(id settings.ActionID) bool {
 	if l.inCode(sel.Anchor) || l.inCode(sel.Head) {
 		return false
 	}
+	if kind := inlineFormatKind(id); kind != liveFormatNone {
+		return l.toggleFormat(kind)
+	}
 
 	switch id {
 	case settings.ActionHeading1:
@@ -36,14 +39,6 @@ func (l *liveReader) executeMarkdownAction(id settings.ActionID) bool {
 	case settings.ActionParagraph:
 		return l.toggleHeadingLevel(0)
 
-	case settings.ActionBold:
-		return l.toggleFormat(liveFormatSpec{liveFormatBold, "**", "**"})
-	case settings.ActionItalic:
-		return l.toggleFormat(liveFormatSpec{liveFormatItalic, "*", "*"})
-	case settings.ActionStrikethrough:
-		return l.toggleFormat(liveFormatSpec{liveFormatStrike, "~~", "~~"})
-	case settings.ActionInlineCode:
-		return l.toggleFormat(liveFormatSpec{liveFormatCode, "`", "`"})
 	case settings.ActionLink:
 		return l.insertInlineLink()
 	case settings.ActionImage:
@@ -84,6 +79,21 @@ func (l *liveReader) executeMarkdownAction(id settings.ActionID) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func inlineFormatKind(id settings.ActionID) liveFormatKind {
+	switch id {
+	case settings.ActionBold:
+		return liveFormatBold
+	case settings.ActionItalic:
+		return liveFormatItalic
+	case settings.ActionStrikethrough:
+		return liveFormatStrike
+	case settings.ActionInlineCode:
+		return liveFormatCode
+	default:
+		return liveFormatNone
 	}
 }
 

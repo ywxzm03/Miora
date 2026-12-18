@@ -3540,7 +3540,7 @@ func TestLiveReaderControlItalicAndInlineCode(t *testing.T) {
 	}
 }
 
-func TestLiveReaderFormatShortcutUnwrapsPartialAndCollapsedCarets(t *testing.T) {
+func TestLiveReaderFormatShortcutsOnExistingFormatting(t *testing.T) {
 	t.Run("partial selection", func(t *testing.T) {
 		a, tt := openLiveReader(t, "**alpha** beta\n")
 		st := a.ActiveTab().Editor
@@ -3557,8 +3557,8 @@ func TestLiveReaderFormatShortcutUnwrapsPartialAndCollapsedCarets(t *testing.T) 
 		st.Select(4, 4)
 		tt.Frame()
 		tt.Key(ui.Cmd, ui.KeyB)
-		if got := st.Buffer.String(); got != "alpha beta\n" {
-			t.Fatalf("Cmd+B inside bold = %q", got)
+		if got := st.Buffer.String(); got != "**alpha** beta\n" || st.Cursor() != 4 {
+			t.Fatalf("Cmd+B inside bold changed source or caret: %q at %d", got, st.Cursor())
 		}
 	})
 	t.Run("stacked italic", func(t *testing.T) {
@@ -3583,8 +3583,6 @@ func TestLiveReaderFormatToggleWithNestedBoldAndStrike(t *testing.T) {
 		{"remove strike from bold", "**~~alpha~~** beta\n", "**alpha** beta\n", 4, 13, ui.KeyU},
 		{"add bold inside strike", "~~alpha~~ beta\n", "~~**alpha**~~ beta\n", 2, 9, ui.KeyB},
 		{"add strike inside bold", "**alpha** beta\n", "**~~alpha~~** beta\n", 2, 9, ui.KeyU},
-		{"remove bold at visible end", "~~**alpha**~~ beta\n", "~~alpha~~ beta\n", 13, 13, ui.KeyB},
-		{"remove strike at visible end", "**~~alpha~~** beta\n", "**alpha** beta\n", 13, 13, ui.KeyU},
 		{"merge bold across selection", "**alpha** beta\n", "**alpha beta**\n", 2, 14, ui.KeyB},
 		{"cjk nested bold", "这是~~**重要**~~内容\n", "这是~~重要~~内容\n", 10, 20, ui.KeyB},
 	}

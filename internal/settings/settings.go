@@ -198,6 +198,7 @@ type GeneralConfig struct {
 	CursorMotion    bool    `json:"cursor_motion"`
 	AutoSave        bool    `json:"auto_save"`
 	PersistNewItems bool    `json:"persist_new_items"`
+	TypewriterMode  bool    `json:"typewriter_mode"`
 }
 
 // DefaultGeneral returns the default General settings.
@@ -212,6 +213,7 @@ func DefaultGeneral() GeneralConfig {
 		CursorMotion:    true,
 		AutoSave:        false,
 		PersistNewItems: true,
+		TypewriterMode:  false,
 	}
 }
 

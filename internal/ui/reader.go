@@ -297,8 +297,10 @@ func readerTabView(
 	}
 	baseInput := tab.Editor.OnInput
 	baseComposition := tab.Editor.CompositionRange
+	baseTransform := tab.Editor.TransformTypedText
 	if live != nil {
 		tab.Editor.InputPrefix = live.blockSeparatorInputPrefix
+		tab.Editor.TransformTypedText = live.formatTypedText
 		tab.Editor.CompositionRange = func(start, end int) (int, int) {
 			start, end = live.keepBlocksAroundBlankLine(start, end)
 			start, end = live.tableCompositionRange(start, end)
@@ -335,6 +337,7 @@ func readerTabView(
 	ui.OnCleanup(func() {
 		tab.Editor.OnInput = baseInput
 		tab.Editor.CompositionRange = baseComposition
+		tab.Editor.TransformTypedText = baseTransform
 		tab.Editor.OnScroll = baseOnScroll
 		tab.Editor.Typewriter = false
 		if urlCtrl != nil {

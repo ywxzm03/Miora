@@ -143,7 +143,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 		ui.Column().Style(
 			s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
 			s.Background(s.Transparent),
-		).Children(func() {
+		).PopoverMenu(blankMenu).Children(func() {
 			ui.Show(func() bool { return a.ScanTruncated.Get() && searching() }, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(4, 14)).Children(func() {
 					ui.Text(l10n.T("文件过多，仅索引前 20,000 项")).Style(
@@ -154,7 +154,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 			})
 
 			ui.Show(func() bool { return len(a.FileRows.Get()) == 0 }, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).PopoverMenu(blankMenu).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 					sidebarEmptyNotice(func() string {
 						if searching() {
 							return l10n.T("无匹配结果")
@@ -169,7 +169,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 					s.Grow(1),
 					s.MinHeight(0),
 					s.Padding(4, 8, 14, 10),
-				).PopoverMenu(blankMenu).Children(func() {
+				).Children(func() {
 					ui.Show(searching, func() {
 						ui.ForStore(a.FileRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
 							fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)

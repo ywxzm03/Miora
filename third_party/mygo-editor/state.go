@@ -194,6 +194,10 @@ type State struct {
 	// InputPrefix adds text before a new insertion at a single caret.
 	// The prefix is part of the same undo step as the input.
 	InputPrefix func(at int) string
+	// TransformTypedText rewrites a single-caret insertion or IME commit
+	// in the same undo step, returning the edit and caret offset within its text.
+	// It can be called again if a concurrent edit changes the buffer.
+	TransformTypedText func(Edit) (Edit, int)
 	// NoInputMethod turns the system's input methods off while the
 	// editor has the keyboard (ui's InputMethod): keys type the
 	// characters of the keyboard's layout, which come to OnInput as
@@ -323,7 +327,7 @@ func (st *State) options() options {
 		hoverDelay: st.HoverDelay, noPointerHover: st.NoPointerHover,
 		noDefinitionClick: st.NoDefinitionClick, noDefinitionLink: st.NoDefinitionLink,
 		onGutterClick: st.OnGutterClick, contextMenu: st.ContextMenu, onInput: st.OnInput, onScroll: st.OnScroll, noInputMethod: st.NoInputMethod, minDigits: gutterDigits(st.GutterDigits),
-		compositionRange: st.CompositionRange, inputPrefix: st.InputPrefix,
+		compositionRange: st.CompositionRange, inputPrefix: st.InputPrefix, transformTypedText: st.TransformTypedText,
 		renderFindBar: st.RenderFindBar, renderGoToLine: st.RenderGoToLine,
 		renderCompletions: st.RenderCompletions, renderHover: st.RenderHover,
 	}

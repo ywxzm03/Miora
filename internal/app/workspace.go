@@ -267,26 +267,18 @@ func (a *App) CreateItemWithDialog(directory bool) {
 
 func (a *App) createFolderWithDialog() {
 	go func() {
-		parentDir, err := a.pickFolder(l10n.T("选择新建文件夹位置"))
+		dir, err := a.pickFolder(l10n.T("新建文件夹"))
 		if err != nil {
-			slog.Warn("choose new folder location failed", "err", err)
+			slog.Warn("choose new folder failed", "err", err)
 			a.post(func() { a.NotifyStatus(l10n.F("新建失败：%s", err.Error())) })
 			return
 		}
-		if strings.TrimSpace(parentDir) == "" {
+		if dir == "" {
 			return
 		}
-		created, err := fileio.CreateUntitledItem(parentDir, true)
-		if err != nil {
-			a.post(func() { a.NotifyStatus(l10n.F("%s失败：%s", l10n.T("新建文件夹"), err.Error())) })
-			return
-		}
-		canonPath := filepath.Clean(created)
-		if c, cErr := fileio.CanonicalPath(created); cErr == nil {
-			canonPath = c
-		}
+		// 系统对话框返回已经建好的文件夹，直接挂载该目录
 		a.post(func() {
-			a.mountCreatedTopLevel(canonPath, nil, true)
+			a.mountCreatedTopLevel(dir, nil)
 		})
 	}()
 }
@@ -326,23 +318,32 @@ func (a *App) createFileWithDialog() {
 			return
 		}
 		a.post(func() {
-			a.mountCreatedTopLevel(loaded.CanonicalPath, &loaded, false)
+			a.mountCreatedTopLevel(loaded.CanonicalPath, &loaded)
 		})
 	}()
 }
 
-func (a *App) mountCreatedTopLevel(canonPath string, loaded *fileio.ReadResult, startRename bool) {
+func (a *App) mountCreatedTopLevel(path string, loaded *fileio.ReadResult) {
+	var (
+		canonPath string
+		changed   bool
+		err       error
+	)
+	if a.Settings.Peek().General.PersistNewItems {
+		canonPath, changed, err = a.workspace.AddNote(path, true)
+	} else {
+		canonPath, _, _, err = a.workspace.AddTemp(path)
+	}
+	if err != nil {
+		a.NotifyStatus(l10n.F("新建失败：%s", err.Error()))
+		return
+	}
+	if changed {
+		a.persistNotes()
+	}
 	if strings.TrimSpace(a.SearchQuery.Peek()) != "" {
 		a.SearchQuery.Set("")
 		a.SearchOpen.Set(false)
-	}
-	persist := a.Settings.Peek().General.PersistNewItems
-	if persist {
-		if _, changed, err := a.workspace.AddNote(canonPath, true); err == nil && changed {
-			a.persistNotes()
-		}
-	} else {
-		_, _, _, _ = a.workspace.AddTemp(canonPath)
 	}
 	_ = a.workspace.EnsurePathVisible(canonPath)
 	a.SidebarMode.Set(SidebarFiles)
@@ -353,9 +354,6 @@ func (a *App) mountCreatedTopLevel(canonPath string, loaded *fileio.ReadResult, 
 		a.mountLoadedTab(*loaded)
 	}
 	a.focusFileTree(canonPath)
-	if startRename {
-		a.RenamingPath.Set(canonPath)
-	}
 }
 
 type pendingRename struct {

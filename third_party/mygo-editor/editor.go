@@ -67,6 +67,7 @@ type options struct {
 	onScroll            func(float64)
 	compositionRange    func(start, end int) (int, int)
 	inputPrefix         func(at int) string
+	transformTypedText  func(Edit) (Edit, int)
 	noInputMethod       bool
 	// The parts' render functions, nil for the editor's own.
 	renderFindBar     func(ui.Element, *FindBar)

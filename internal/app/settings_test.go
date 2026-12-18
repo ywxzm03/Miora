@@ -192,3 +192,64 @@ func TestAppAutoSaveRespectsToggle(t *testing.T) {
 		t.Fatalf("disk content after auto-save edit = %q", string(got))
 	}
 }
+
+func TestTypewriterModePersistsAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "settings.json")
+	doc := filepath.Join(dir, "note.md")
+	if err := os.WriteFile(doc, []byte("# Note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	waitSave := func(a *App) {
+		t.Helper()
+		if a.settingsSaveDone == nil {
+			t.Fatal("expected settings save to be scheduled")
+		}
+		select {
+		case <-a.settingsSaveDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for settings save")
+		}
+	}
+
+	posted := make(chan func(), 16)
+	a := New(Config{
+		Settings:        settings.NewFileStore(storePath),
+		Post:            func(fn func()) { posted <- fn },
+		OutlineDebounce: 5 * time.Millisecond,
+	})
+	if a.TypewriterMode.Peek() || a.Settings.Peek().General.TypewriterMode {
+		t.Fatal("typewriter mode should default to off")
+	}
+
+	a.OpenFile(doc)
+	deadline := time.After(2 * time.Second)
+	for a.ActiveTab() == nil {
+		select {
+		case fn := <-posted:
+			fn()
+		case <-deadline:
+			t.Fatal("timed out waiting for document open")
+		}
+	}
+
+	a.ToggleTypewriterMode()
+	waitSave(a)
+	a.Shutdown()
+
+	restarted := New(Config{Settings: settings.NewFileStore(storePath)})
+	t.Cleanup(restarted.Shutdown)
+	if !restarted.TypewriterMode.Peek() || !restarted.Settings.Peek().General.TypewriterMode {
+		t.Fatal("restarted app did not restore typewriter mode = true")
+	}
+
+	restarted.ToggleTypewriterMode()
+	waitSave(restarted)
+
+	restartedOff := New(Config{Settings: settings.NewFileStore(storePath)})
+	t.Cleanup(restartedOff.Shutdown)
+	if restartedOff.TypewriterMode.Peek() || restartedOff.Settings.Peek().General.TypewriterMode {
+		t.Fatal("restarted app did not restore typewriter mode = false")
+	}
+}

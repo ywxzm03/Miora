@@ -8,7 +8,7 @@ import (
 	"github.com/ywxzm03/Miora/internal/fileio"
 )
 
-func TestCreateFolderFromStandaloneFileUsesDialog(t *testing.T) {
+func TestCreateFolderFromStandaloneFileMountsSelectedFolder(t *testing.T) {
 	h := newHarness(t, nil)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "README.md")
@@ -19,17 +19,29 @@ func TestCreateFolderFromStandaloneFileUsesDialog(t *testing.T) {
 	h.waitUntil("open initial file", func() bool { return h.app.ActiveTab() != nil })
 	active := h.app.ActiveTab()
 
-	targetParent := t.TempDir()
-	h.dialogs.openFolder = targetParent
+	selected := filepath.Join(t.TempDir(), "Finder 新建的文件夹")
+	if err := os.Mkdir(selected, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonSelected, err := fileio.CanonicalPath(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.dialogs.openFolder = selected
 	h.app.CreateUntitledItemIn("", true)
-	h.waitUntil("create top-level directory via dialog", func() bool {
-		for _, row := range h.app.NoteRows.Peek() {
-			if row.Name == "Untitled" && row.IsDir {
-				return true
-			}
-		}
-		return false
+	h.waitUntil("mount folder from dialog", func() bool {
+		return len(h.app.NoteRows.Peek()) > 0
 	})
+	row := h.app.NoteRows.Peek()[0]
+	if !row.IsDir || row.Path != canonSelected {
+		t.Fatalf("mounted folder = %q, want selected folder %q", row.Path, canonSelected)
+	}
+	if entries, err := os.ReadDir(selected); err != nil || len(entries) != 0 {
+		t.Fatalf("selected folder contents = %v, error = %v, want empty folder", entries, err)
+	}
+	if got := h.app.RenamingPath.Peek(); got != "" {
+		t.Fatalf("renaming path = %q, want to keep the name chosen in the dialog", got)
+	}
 	if h.app.ActiveTab() != active {
 		t.Fatal("creating a folder changed the active document")
 	}

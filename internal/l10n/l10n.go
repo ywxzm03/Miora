@@ -134,7 +134,6 @@ var enCatalog = map[string]string{
 	"清空临时打开":             "Clear Temporary",
 	"临时打开 · 重启后清空":       "Temporary · Cleared on restart",
 	"原路径已失效":             "Original path unavailable",
-	"选择新建文件夹位置":          "Choose New Folder Location",
 	"文件操作":               "File Actions",
 	"大纲":                 "Outline",
 	"切换侧栏视图":             "Switch Sidebar View",

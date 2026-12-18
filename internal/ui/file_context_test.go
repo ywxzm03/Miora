@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/ywxzm03/Miora/internal/app"
 	"github.com/ywxzm03/Miora/internal/fileio"
 	"github.com/ywxzm03/Miora/internal/platform"
+	"github.com/ywxzm03/Miora/internal/workspace"
 )
 
 func TestFileTreeExpansionRequiresMarkdownOrChildFolder(t *testing.T) {
@@ -313,10 +315,12 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		t.Fatalf("deleted folder still on disk: %v", err)
 	}
 
-	// 3. Right-click blank area below file rows: verify exact 2 items and direct top-level Untitled folder creation + inline rename.
-	tt.RightClickAt(ui.Point{X: 110, Y: 430})
-	wantBlankMenu := []string{"导入文件夹…", "导入文件…", createFolder, createFile}
-	assertDrawnMenu(t, tt, wantBlankMenu)
+	// 3. Right-click root folder to verify Untitled folder creation and incrementing,
+	// and right-click blank area to verify its 4-item menu (and that double-click does not open it).
+	rootLabel := filepath.Base(dir)
+	if err := tt.RightClick(rootLabel); err != nil {
+		t.Fatal(err)
+	}
 	clickMenu(createFolder)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled") })
 	tt.Type("archive")
@@ -325,12 +329,16 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(dir, "archive")); err != nil || !info.IsDir() {
 		t.Fatalf("expected inline-renamed archive dir in top-level root, err=%v", err)
 	}
-	tt.RightClickAt(ui.Point{X: 110, Y: 430})
+	if err := tt.RightClick(rootLabel); err != nil {
+		t.Fatal(err)
+	}
 	clickMenu(createFolder)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled") })
 	tt.Key(0, ui.KeyEnter)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" })
-	tt.RightClickAt(ui.Point{X: 110, Y: 430})
+	if err := tt.RightClick(rootLabel); err != nil {
+		t.Fatal(err)
+	}
 	clickMenu(createFolder)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled 1") })
 	tt.Key(0, ui.KeyEscape)
@@ -339,6 +347,161 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		t.Fatalf("expected Untitled 1 dir created in top-level root, err=%v", err)
 	}
 
+	tt.RightClickAt(ui.Point{X: 110, Y: 430})
+	wantBlankMenu := []string{"导入文件夹…", "导入文件…", createFolder, createFile}
+	assertDrawnMenu(t, tt, wantBlankMenu)
+	tt.Key(0, ui.KeyEscape)
+
+	assertNoReactiveIssues(t, tt)
+}
+
+type blankMenuDialogs struct {
+	app.DialogService
+	paths    map[string]string
+	savePath string
+}
+
+func (d *blankMenuDialogs) PickFiles(_ context.Context, title string) ([]string, error) {
+	return []string{d.paths[title]}, nil
+}
+
+func (d *blankMenuDialogs) PickFolder(_ context.Context, title string) (string, error) {
+	return d.paths[title], nil
+}
+
+func (d *blankMenuDialogs) SaveFile(_ context.Context, _ app.SaveDialogOptions) (string, error) {
+	return d.savePath, nil
+}
+
+func TestFileTreeBlankAndFooterCreateUseChosenPaths(t *testing.T) {
+	selectedDir := t.TempDir()
+	importFolder := filepath.Join(t.TempDir(), "imported-dir")
+	if err := os.Mkdir(importFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	importFile := filepath.Join(t.TempDir(), "imported.md")
+	if err := os.WriteFile(importFile, []byte("# Imported"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	blankNewFolder := filepath.Join(t.TempDir(), "blank-new-dir")
+	if err := os.Mkdir(blankNewFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	footerNewFolder := filepath.Join(t.TempDir(), "footer-new-dir")
+	if err := os.Mkdir(footerNewFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	blankNewFile := filepath.Join(t.TempDir(), "blank-new.md")
+	footerNewFile := filepath.Join(t.TempDir(), "footer-new.md")
+
+	canon := func(p string) string {
+		t.Helper()
+		res, err := fileio.CanonicalPath(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	dialogs := &blankMenuDialogs{
+		paths: map[string]string{
+			"导入文件夹":          canon(importFolder),
+			"导入 Markdown 文件": canon(importFile),
+			"新建文件夹":          canon(blankNewFolder),
+		},
+		savePath: blankNewFile,
+	}
+
+	a := app.New(app.Config{Dialogs: dialogs})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	t.Cleanup(tt.Close)
+	a.OpenFolderPath(selectedDir)
+	waitApp(t, tt, func() bool { return a.FileTreeSelected.Peek() != "" })
+	selected := a.FileTreeSelected.Peek()
+
+	// 空白区单击或双击都不应弹出菜单，只有右键可以弹出
+	blank := ui.Point{X: 110, Y: 370}
+	tt.ClickCount(blank, 1)
+	if _, ok := tt.AccessByRole(ui.RoleMenu, ""); ok {
+		t.Fatal("single click opened the blank-area menu")
+	}
+	tt.ClickCount(blank, 2)
+	if _, ok := tt.AccessByRole(ui.RoleMenu, ""); ok {
+		t.Fatal("double click opened the blank-area menu")
+	}
+
+	// 1. 空白区右键菜单：导入与新建均使用路径选择器，不受当前选中目录影响
+	blankCases := []struct {
+		label  string
+		path   string
+		folder bool
+	}{
+		{"导入文件夹…", canon(importFolder), true},
+		{"导入文件…", canon(importFile), false},
+		{createFolder, canon(blankNewFolder), true},
+		{createFile, blankNewFile, false},
+	}
+	for _, tc := range blankCases {
+		a.FileTreeSelected.Set(selected)
+		tt.RightClickAt(blank)
+		if err := tt.Click(tc.label); err != nil {
+			t.Fatalf("blank-area menu action %q: %v", tc.label, err)
+		}
+		waitApp(t, tt, func() bool {
+			wantPath := tc.path
+			if !tc.folder {
+				var err error
+				wantPath, err = fileio.CanonicalPath(tc.path)
+				if err != nil {
+					return false
+				}
+			}
+			root, isDir, section, ok := a.RootForPath(wantPath)
+			return ok && root == wantPath && isDir == tc.folder && section == workspace.SectionNotes
+		})
+	}
+
+	// 2. 左下角「+」的新建也走路径选择器，不受当前选中目录影响
+	dialogs.paths["新建文件夹"] = canon(footerNewFolder)
+	dialogs.savePath = footerNewFile
+	for _, tc := range []struct {
+		label  string
+		path   string
+		folder bool
+	}{
+		{createFolder, canon(footerNewFolder), true},
+		{createFile, footerNewFile, false},
+	} {
+		a.FileTreeSelected.Set(selected)
+		tt.MoveTo(ui.Point{X: 110, Y: 540})
+		waitApp(t, tt, func() bool { return tt.HasText("导入与新建") })
+		if err := tt.Click("导入与新建"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.Click(tc.label); err != nil {
+			t.Fatalf("footer add menu action %q: %v", tc.label, err)
+		}
+		waitApp(t, tt, func() bool {
+			wantPath := tc.path
+			if !tc.folder {
+				var err error
+				wantPath, err = fileio.CanonicalPath(tc.path)
+				if err != nil {
+					return false
+				}
+			}
+			root, isDir, section, ok := a.RootForPath(wantPath)
+			return ok && root == wantPath && isDir == tc.folder && section == workspace.SectionNotes
+		})
+	}
+
+	// 当前选中的旧目录不应被导入，也不应被写入任何 Untitled 新建项
+	if a.IsNotePath(selected) {
+		t.Fatal("blank-area import mounted the previously selected folder")
+	}
+	if entries, err := os.ReadDir(selectedDir); err != nil || len(entries) != 0 {
+		t.Fatalf("selected folder should stay untouched, entries=%v err=%v", entries, err)
+	}
 	assertNoReactiveIssues(t, tt)
 }
 
@@ -810,7 +973,9 @@ func TestFileTreeFocusAfterCreateRenameAndOpenFolder(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "seed.md" })
 
 	// 新建文件夹后，行内重命名完成仍由文件树持有焦点
-	tt.RightClickAt(ui.Point{X: 110, Y: 430})
+	if err := tt.RightClick(filepath.Base(dir)); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click(createFolder); err != nil {
 		t.Fatal(err)
 	}

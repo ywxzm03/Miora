@@ -129,7 +129,7 @@ func New(cfg Config) *App {
 		Tabs:                    ui.NewSignalFunc([]*Tab(nil), nil),
 		ActiveTabID:             ui.NewSignal(""),
 		ImmersiveMode:           ui.NewSignal(false),
-		TypewriterMode:          ui.NewSignal(false),
+		TypewriterMode:          ui.NewSignal(initialSettings.General.TypewriterMode),
 		SidebarMode:             ui.NewSignal(SidebarFiles),
 		SidebarOpen:             ui.NewSignal(true),
 		SidebarWidth:            ui.NewSignal[float32](260),
@@ -564,17 +564,17 @@ func (a *App) setImmersiveMode(active bool) {
 	}
 }
 
-// ToggleTypewriterMode switches typewriter mode; the choice is remembered and only applies in immersive mode.
+// ToggleTypewriterMode switches typewriter mode; the choice is persisted and only applies in immersive mode.
 func (a *App) ToggleTypewriterMode() {
 	if a.TypewriterMode.Peek() {
-		a.TypewriterMode.Set(false)
+		a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.TypewriterMode = false })
 		a.notifyStatus(l10n.T("已关闭打字机模式"), true)
 		return
 	}
 	if a.ActiveTabID.Peek() == "" {
 		return
 	}
-	a.TypewriterMode.Set(true)
+	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.TypewriterMode = true })
 	a.notifyStatus(l10n.T("已开启打字机模式"), true)
 }
 

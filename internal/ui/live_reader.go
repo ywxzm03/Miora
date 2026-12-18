@@ -57,6 +57,8 @@ type liveReader struct {
 	blockDeleteLanding   liveBlockDeleteLanding
 	editingImage         liveEditingImage
 	autoEditMath         liveAutoEditMath
+	typingFormat         liveFormatKind
+	typingFormatExit     int // 光标处关闭格式的位置，按 1 起算
 	blockLine            int
 	replacements         []editor.Replacement
 	lineLayout           liveLineLayout
@@ -505,6 +507,8 @@ func (l *liveReader) detach() {
 	l.blockDeleteLanding = liveBlockDeleteLanding{}
 	l.editingImage = liveEditingImage{}
 	l.autoEditMath = liveAutoEditMath{}
+	l.typingFormat = liveFormatNone
+	l.typingFormatExit = 0
 	l.drag = liveBlockDrag{}
 	l.dragSignal = nil
 	l.flushDeferred = nil
@@ -1662,6 +1666,10 @@ func (l *liveReader) canDeferPlainEdit(ev editor.InputEvent) bool {
 	if ev.Kind != editor.InputText && !(ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyBackspace && ev.Mods == 0) {
 		return false
 	}
+	if ev.Kind == editor.InputText && (l.typingFormat != liveFormatNone ||
+		l.typingFormatExit != 0 && l.typingFormatExit == l.st.Cursor()+1) {
+		return false
+	}
 	if !l.ready || l.cell.end != 0 || l.blockLine >= 0 || len(l.projection.strikes) > 0 {
 		return false
 	}
@@ -1756,13 +1764,11 @@ func (l *liveReader) formatShortcut(ev editor.InputEvent) bool {
 	if id, ok := matchShortcutAction(st, ev.Mods, ev.Key); ok && !isViewAction(id) {
 		return l.executeMarkdownAction(id)
 	}
-	// Preserve Ctrl+I / Ctrl+E shortcuts on macOS when default bindings are active.
+	// Also accept Ctrl for the default inline-format shortcuts on macOS.
 	if ev.Mods == ui.Ctrl {
-		if ev.Key == ui.KeyI && !st.IsShortcutModified(settings.ActionItalic) {
-			return l.executeMarkdownAction(settings.ActionItalic)
-		}
-		if ev.Key == ui.KeyE && !st.IsShortcutModified(settings.ActionInlineCode) {
-			return l.executeMarkdownAction(settings.ActionInlineCode)
+		if id, ok := matchShortcutAction(st, ui.Cmd, ev.Key); ok &&
+			inlineFormatKind(id) != liveFormatNone && !st.IsShortcutModified(id) {
+			return l.executeMarkdownAction(id)
 		}
 	}
 	return false
@@ -1826,23 +1832,21 @@ func (l *liveReader) inlineFormatEdge(span liveRange, after bool) (int, bool) {
 	return at, moved
 }
 
-type liveFormatSpec struct {
-	kind        liveFormatKind
-	left, right string
-}
-
-func (l *liveReader) toggleFormat(spec liveFormatSpec) bool {
+func (l *liveReader) toggleFormat(kind liveFormatKind) bool {
 	sel := l.st.Selection()
 	start, end := min(sel.Anchor, sel.Head), max(sel.Anchor, sel.Head)
 	if start == end {
-		if span, ok := l.formatSpanAt(spec.kind, start); ok {
-			return l.removeFormatSpan(span, spec, start, start)
+		l.typingFormatExit = 0
+		if l.typingFormat == kind {
+			l.typingFormat = liveFormatNone
+			l.typingFormatExit = start + 1
+		} else {
+			l.typingFormat = kind
 		}
-		l.st.ReplaceRange(start, start, spec.left+spec.right, start+len(spec.left))
 		return true
 	}
-	if span, ok := l.formatSpanContaining(spec.kind, start, end); ok {
-		return l.removeFormatSpan(span, spec, start, end)
+	if span, ok := l.formatSpanContaining(kind, start, end); ok {
+		return l.removeFormatSpan(span, kind, start, end)
 	}
 	start, end = l.wrapFormatRange(start, end)
 	if start >= end {
@@ -1851,7 +1855,7 @@ func (l *liveReader) toggleFormat(spec liveFormatSpec) bool {
 	snap := l.st.Buffer.Snapshot()
 	var inner strings.Builder
 	pos := start
-	for _, r := range l.containedFormatDelimiters(spec.kind, start, end) {
+	for _, r := range l.containedFormatDelimiters(kind, start, end) {
 		if r.start < pos {
 			continue
 		}
@@ -1860,7 +1864,8 @@ func (l *liveReader) toggleFormat(spec liveFormatSpec) bool {
 	}
 	inner.WriteString(snap.Slice(pos, end))
 	content := inner.String()
-	l.st.ApplyEdits([]editor.Edit{{Start: start, End: end, Text: spec.left + content + spec.right}}, start+len(spec.left), start+len(spec.left)+len(content))
+	marker := kind.marker()
+	l.st.ApplyEdits([]editor.Edit{{Start: start, End: end, Text: marker + content + marker}}, start+len(marker), start+len(marker)+len(content))
 	return true
 }
 
@@ -1907,16 +1912,6 @@ func (l *liveReader) containedFormatDelimiters(kind liveFormatKind, start, end i
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
 	return out
-}
-
-func (l *liveReader) formatSpanAt(kind liveFormatKind, at int) (liveRange, bool) {
-	va := l.projection.visibleOffset(at)
-	for _, span := range l.formatSpans(kind) {
-		if span.visible.start <= va && va <= span.visible.end {
-			return span.full, true
-		}
-	}
-	return liveRange{}, false
 }
 
 func (l *liveReader) formatSpanContaining(kind liveFormatKind, start, end int) (liveRange, bool) {
@@ -1974,9 +1969,9 @@ func liveFormatSpanEdges(src string, span liveRange, kind liveFormatKind) (int, 
 	return open, close
 }
 
-func (l *liveReader) removeFormatSpan(span liveRange, spec liveFormatSpec, start, end int) bool {
+func (l *liveReader) removeFormatSpan(span liveRange, kind liveFormatKind, start, end int) bool {
 	snap := l.st.Buffer.Snapshot()
-	open, close := liveFormatSpanEdges(snap.String(), span, spec.kind)
+	open, close := liveFormatSpanEdges(snap.String(), span, kind)
 	innerStart, innerEnd := span.start+open, span.end-close
 	if open == 0 || close == 0 || innerStart >= innerEnd {
 		return false
@@ -2009,7 +2004,8 @@ func liveFormatRemoveOffset(at int, span liveRange, open, close int) int {
 type liveFormatKind uint8
 
 const (
-	liveFormatBold liveFormatKind = iota
+	liveFormatNone liveFormatKind = iota
+	liveFormatBold
 	liveFormatItalic
 	liveFormatCode
 	liveFormatStrike
@@ -2222,14 +2218,14 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 			selectionToolbarEnterMotion,
 		).KeepFocus().Children(func() {
 			tools := []struct {
-				title, start, end string
-				kind              liveFormatKind
-				icon              *ui.SVG
+				title string
+				kind  liveFormatKind
+				icon  *ui.SVG
 			}{
-				{"加粗", "**", "**", liveFormatBold, iconFormatBold},
-				{"斜体", "*", "*", liveFormatItalic, iconFormatItalic},
-				{"行内代码", "`", "`", liveFormatCode, iconFormatCode},
-				{"删除线", "~~", "~~", liveFormatStrike, iconFormatStrike},
+				{"加粗", liveFormatBold, iconFormatBold},
+				{"斜体", liveFormatItalic, iconFormatItalic},
+				{"行内代码", liveFormatCode, iconFormatCode},
+				{"删除线", liveFormatStrike, iconFormatStrike},
 			}
 			for _, tool := range tools {
 				tool := tool
@@ -2263,7 +2259,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 				).Checked(active).OnHover(hovered.Set).OnPress(pressed.Set).Children(func() {
 					ui.Icon(tool.icon).Style(s.Width(selectionToolbarIconSize), s.Height(selectionToolbarIconSize))
 				}).OnClick(func() {
-					l.toggleFormat(liveFormatSpec{kind: tool.kind, left: tool.start, right: tool.end})
+					l.toggleFormat(tool.kind)
 				})
 			}
 		})

@@ -41,38 +41,23 @@ func mountFileTreeDialogs(a *app.App, d *fileTreeDialogs) {
 	})
 }
 
-func fileImportAndCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
+func fileImportAndCreateMenuItems(m *ui.Menu, a *app.App) {
 	m.Item(l10n.T("导入文件夹…")).OnClick(a.ImportFolderDialog)
 	m.Item(l10n.T("导入文件…")).OnClick(a.ImportFilesDialog)
 	m.Separator()
 	m.Item(l10n.T(createFolder)).OnClick(func() {
-		a.CreateUntitledItemIn(baseDir, true)
+		a.CreateItemWithDialog(true)
 	})
 	m.Item(l10n.T(createFile)).OnClick(func() {
-		a.CreateUntitledItemIn(baseDir, false)
+		a.CreateItemWithDialog(false)
 	})
 }
 
 func fileBlankContextMenu(a *app.App) func(*ui.Menu) {
 	return func(m *ui.Menu) {
 		stylePopoverMenu(m)
-		fileImportAndCreateMenuItems(m, a, fileBlankCreateBaseDir(a))
+		fileImportAndCreateMenuItems(m, a)
 	}
-}
-
-func fileBlankCreateBaseDir(a *app.App) string {
-	if target, ok := selectedFileTreeTarget(a, a.FileTreeSelected.Peek()); ok && !target.Missing {
-		if root, rootIsDir, _, hasRoot := a.RootForPath(target.Path); hasRoot && rootIsDir {
-			return root
-		}
-		return ""
-	}
-	if tab := a.ActiveTab(); tab != nil {
-		if root, rootIsDir, _, hasRoot := a.RootForPath(tab.Path); hasRoot && rootIsDir {
-			return root
-		}
-	}
-	return ""
 }
 
 func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d *fileTreeDialogs) func(*ui.Menu) {

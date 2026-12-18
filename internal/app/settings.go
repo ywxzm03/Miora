@@ -94,6 +94,9 @@ func (a *App) UpdateGeneralConfig(mutate func(*settings.GeneralConfig)) {
 	mutate(&next.General)
 	a.applySettings(next, false)
 	applied := a.Settings.Peek().General
+	if a.TypewriterMode.Peek() != applied.TypewriterMode {
+		a.TypewriterMode.Set(applied.TypewriterMode)
+	}
 	a.reconcileAutoSave(cur.General.AutoSave, applied.AutoSave)
 	if cur.General.Language != applied.Language {
 		a.SyncLanguage()

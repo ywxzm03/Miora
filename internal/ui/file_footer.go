@@ -73,7 +73,7 @@ func fileAddMenu(a *app.App, open *ui.Signal[bool]) {
 		fileFooterHover, fileFooterPress,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
-		fileImportAndCreateMenuItems(m, a, fileFooterCreateBaseDir(a))
+		fileImportAndCreateMenuItems(m, a)
 	}, ui.PopoverMenuButtonOptions{
 		Open: open, Placement: ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 4},
 	}).Children(func() {
@@ -187,25 +187,6 @@ func fileActionsMenu(a *app.App, open *ui.Signal[bool]) {
 	}).Children(func() {
 		ui.Icon(iconFileActions).Style(s.Width(15), s.Height(15))
 	})
-}
-
-// fileFooterCreateBaseDir 返回当前新建目标所在的已挂载目录；选中独立文件或无目录上下文时返回空串，触发路径选择器。
-func fileFooterCreateBaseDir(a *app.App) string {
-	if target, ok := selectedFileTreeTarget(a, a.FileTreeSelected.Peek()); ok && !target.Missing {
-		if target.IsDir {
-			return target.Path
-		}
-		if !target.IsRoot {
-			return filepath.Dir(target.Path)
-		}
-		return ""
-	}
-	if tab := a.ActiveTab(); tab != nil {
-		if _, rootIsDir, _, ok := a.RootForPath(tab.Path); ok && rootIsDir {
-			return filepath.Dir(tab.Path)
-		}
-	}
-	return ""
 }
 
 func exportActionPath(a *app.App) string {
