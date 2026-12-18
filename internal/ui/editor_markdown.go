@@ -36,9 +36,9 @@ type markdownURLController struct {
 	original *editor.Language
 	openURL  func(string)
 
-	el         ui.Element
-	invalidate func()
-	hl         *markdownEditorHighlighter
+	refreshView func()
+	invalidate  func()
+	hl          *markdownEditorHighlighter
 
 	hovered     editorURLHover
 	lastPointer ui.Point
@@ -76,6 +76,7 @@ func (c *markdownURLController) attach() {
 
 func (c *markdownURLController) detach() {
 	c.ed.Buffer.SetLanguage(c.original)
+	c.hl, c.invalidate, c.refreshView = nil, nil, nil
 }
 
 func (c *markdownURLController) language() *editor.Language {
@@ -173,9 +174,8 @@ func (c *markdownURLController) setHovered(next editorURLHover) {
 	if c.invalidate != nil {
 		c.invalidate()
 	}
-	if c.el.Valid() {
-		c.el.Relayout()
-		c.el.Repaint()
+	if c.refreshView != nil {
+		c.refreshView()
 	}
 }
 
@@ -481,13 +481,6 @@ type markdownInlineDelimiter struct {
 	canClose bool
 }
 
-func markdownBoldLinkTokens(toks []editor.Token, text string) []editor.Token {
-	out, _ := markdownInlineTokens(toks, text, nil, nil)
-	return out
-}
-
-// markdownInlineTokens combines the base Markdown tokens with nested
-// inline styles so bold, italic, links and code can stack.
 func markdownInlineTokens(toks []editor.Token, text string, styles []markdownInlineStyle, out []editor.Token) ([]editor.Token, []markdownInlineStyle) {
 	if cap(styles) < len(text) {
 		styles = make([]markdownInlineStyle, len(text))

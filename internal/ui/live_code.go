@@ -220,7 +220,7 @@ func (l *liveReader) liveCodeHeader(code liveCode, block editor.Block) {
 			return snap.Slice(snap.LineStart(current.body.first), snap.LineStart(current.body.last+1))
 		}, language, func(next string) {
 			current, ok := currentCode()
-			if ok && !l.st.ReadOnly && current.lines.first < current.body.first && l.changeCodeLanguage(current.lines.first+1, next) {
+			if ok && !l.st.ReadOnly && current.lines.first < current.body.first && l.ctx.onChangeLang(current.lines.first+1, next) {
 				language.Set(next)
 			}
 		})

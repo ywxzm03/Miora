@@ -935,12 +935,18 @@ func (st *State) SetLineStyles(styles []LineStyle) {
 
 // LineStyles returns the styles shown, where the edits since moved them.
 func (st *State) LineStyles() []LineStyle {
+	return st.AppendLineStyles(nil)
+}
+
+// AppendLineStyles appends the current line styles to dst.
+func (st *State) AppendLineStyles(dst []LineStyle) []LineStyle {
 	st.ensure()
-	out := make([]LineStyle, len(st.ed.view.lineStyles))
-	for i, s := range st.ed.view.lineStyles {
-		out[i] = s.LineStyle
+	styles := st.ed.view.lineStyles
+	dst = slices.Grow(dst, len(styles))
+	for _, style := range styles {
+		dst = append(dst, style.LineStyle)
 	}
-	return out
+	return dst
 }
 
 // TextWidth returns the effective width available to text.

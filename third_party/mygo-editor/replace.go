@@ -86,10 +86,30 @@ func (r *Replacement) object() bool { return r.Content != nil || r.Editable != n
 // objectChar stands for an element in a line's displayed text.
 const objectChar = "￼"
 
+// samePlainReplacement can skip replacing data that the buffer already moved.
+func samePlainReplacement(a, b Replacement) bool {
+	return a.Content == nil && b.Content == nil && a.Background == nil && b.Background == nil &&
+		a.Editable == b.Editable && a.MatchLayout == b.MatchLayout &&
+		a.sameLayout(b) && a.KeepContentOnMove == b.KeepContentOnMove &&
+		a.Interactive == b.Interactive && a.CaretAfter == b.CaretAfter &&
+		a.ClickAfter == b.ClickAfter && a.Label == b.Label
+}
+
 // setReplacements shows rs in place of their ranges, kept sorted and
 // apart, and lays out again the lines whose replacements changed.
 func (ed *editor) setReplacements(rs []Replacement) {
 	v := &ed.view
+	if slices.EqualFunc(v.repls, rs, samePlainReplacement) {
+		return
+	}
+	const bulkRemoval = 512
+	if len(rs) == 0 && len(v.repls) >= bulkRemoval {
+		v.forgetLines(0, v.text.Len())
+		v.repls, v.replScratch = nil, nil
+		v.replCross, v.crossScratch = nil, nil
+		v.replsChanged()
+		return
+	}
 	n := v.text.Len()
 	in := v.replScratch[:0]
 	for _, r := range rs {
@@ -120,6 +140,7 @@ func (ed *editor) setReplacements(rs []Replacement) {
 		cross[k] = true
 	}
 	// The lines of the replacements that are not in both, or not alike.
+	v.indexOffsets(max(len(old), len(out)))
 	changed := false
 	for i, j := 0, 0; i < len(old) || j < len(out); {
 		switch {
@@ -148,6 +169,10 @@ func (ed *editor) setReplacements(rs []Replacement) {
 	clear(old)
 	v.repls, v.replScratch = out, old[:0]
 	v.replCross, v.crossScratch = cross, oldCross[:0]
+	if len(out) == 0 {
+		v.repls, v.replScratch = nil, nil
+		v.replCross, v.crossScratch = nil, nil
+	}
 	if changed {
 		v.replsChanged()
 	}
@@ -159,7 +184,11 @@ func (v *view) forgetLines(a, b int) {
 	for _, child := range v.styleViews {
 		child.forgetLines(a, b)
 	}
-	from, to := v.text.LineOf(a), v.text.LineOf(b)
+	from := v.offsetLine(a)
+	to := from
+	if b != a {
+		to = v.offsetLine(b)
+	}
 	if v.lines.m != nil {
 		if to-from > len(v.lines.m) {
 			for k := range v.lines.m {
@@ -245,20 +274,20 @@ func (v *view) replacedLines() []lineSpan {
 	}
 	v.replHiddenOK = true
 	v.replHidden = v.replHidden[:0]
-	t := &v.text
+	v.indexOffsets(len(v.repls))
 	for i := range v.repls {
 		// Most stay within a line, known without looking in the text.
 		if !v.replCross[i] {
 			continue
 		}
 		r := &v.repls[i]
-		a, b := t.LineOf(r.Start), t.LineOf(r.End)
+		a, b := v.offsetLine(r.Start), v.offsetLine(r.End)
 		if b == a {
 			v.replCross[i] = false
 			continue
 		}
 		first := a
-		if r.Start > t.LineStart(a) || r.shown() != "" {
+		if r.Start > v.lineOffset(a) || r.shown() != "" {
 			first++
 		}
 		last := b - 1

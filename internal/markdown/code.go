@@ -53,20 +53,6 @@ var codeLanguageOptions = []CodeLanguageOption{
 	{ID: "svelte", Label: "svelte", Aliases: ""},
 }
 
-func CodeLanguages() []CodeLanguageOption {
-	return codeLanguageOptions
-}
-
-func (opt CodeLanguageOption) MatchesFilter(query string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return true
-	}
-	return strings.Contains(strings.ToLower(opt.ID), q) ||
-		strings.Contains(strings.ToLower(opt.Label), q) ||
-		strings.Contains(opt.Aliases, q)
-}
-
 // FilterCodeLanguages returns language options matching query, ranking exact
 // matches before prefix matches before substring matches while keeping
 // curated order within each tier.

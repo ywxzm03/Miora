@@ -368,7 +368,6 @@ func parseInlineCellPieces(content string, base richStyle, ctx *previewRenderCtx
 	// collapsing them prevents CommonMark HTML block type-7 from swallowing multi-line inline tags.
 	singleLine := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(trimmed)
 	src := mdxmd.NormalizePreviewMarkdown(singleLine)
-	src = mdxmd.LinkInheritedFootnotes(src, ctx.footnoteNumber)
 	if ctx.refDefs != "" && strings.Contains(src, "[") {
 		src += "\n\n" + ctx.refDefs
 	}

@@ -47,3 +47,32 @@ func testWrapView(lines int) *view {
 	v.heights.wraps.reset(text.LineCount(), true)
 	return v
 }
+
+func TestBulkLineOffsetsFollowBufferEdits(t *testing.T) {
+	buf := NewBuffer(strings.Repeat("中🙂\n\n", 550) + "最后一行")
+	var v view
+	v.setBuffer(buf)
+	checkOffsets := func() {
+		t.Helper()
+		v.indexOffsets(600)
+		for i := 0; i < v.text.LineCount(); i++ {
+			start, end := v.text.LineStart(i), v.text.LineEnd(i)
+			if got := v.lineOffset(i); got != start {
+				t.Fatalf("line %d starts at %d, want %d", i, got, start)
+			}
+			for _, off := range []int{start, end} {
+				if got := v.offsetLine(off); got != i {
+					t.Fatalf("byte %d is on line %d, want %d", off, got, i)
+				}
+			}
+		}
+	}
+	checkOffsets()
+	at := buf.Snapshot().LineStart(500)
+	buf.Edit(Edit{Start: at, End: at + len("中🙂\n"), Text: "两\n行\n"})
+	v.sync(func([]change) {})
+	checkOffsets()
+	buf.Undo()
+	v.sync(func([]change) {})
+	checkOffsets()
+}

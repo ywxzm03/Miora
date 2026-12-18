@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,22 +20,18 @@ import (
 
 // previewRenderCtx 在顶层视图、列表和 details 内容之间共享 Markdown 渲染依赖。
 type previewRenderCtx struct {
-	th             *markdown.Theme
-	images         *media.Loader
-	math           *media.MathRenderer
-	mermaid        *media.MermaidRenderer
-	baseDir        string
-	refDefs        string
-	refSource      string
-	sourcePrepared bool
-	ownsSource     bool
-	doc            *parser.Document
-	docSource      string
-	lineIndex      *mdxmd.SourceIndex
-	onLink         func(dest string)
-	footnoteNumber func(label string) int
-	onChangeLang   func(sourceLine int, newLang string) bool
-	onMediaLoad    func()
+	th           *markdown.Theme
+	images       *media.Loader
+	math         *media.MathRenderer
+	mermaid      *media.MermaidRenderer
+	baseDir      string
+	refDefs      string
+	doc          *parser.Document
+	docSource    string
+	lineIndex    *mdxmd.SourceIndex
+	onLink       func(dest string)
+	onChangeLang func(sourceLine int, newLang string) bool
+	onMediaLoad  func()
 }
 
 const (
@@ -83,7 +80,6 @@ func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, imme
 		ui.DynamicOn(a.ActiveTabID.Get, func(tabID string) {
 			tab := a.TabByID(tabID)
 			if tab == nil {
-				workspaceEmptyView()
 				return
 			}
 
@@ -263,6 +259,7 @@ func readerTabView(
 ) {
 	c := ui.Current()
 	initialGeneral := a.Settings.Peek().General
+	baseDefinition, baseLinkRange := tab.Editor.OnDefinition, tab.Editor.LinkRange
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
 	applyEditorTypography(tab.Editor, initialGeneral)
 	tab.Editor.Typewriter = a.TypewriterMode.Peek() && a.ImmersiveMode.Peek()
@@ -286,10 +283,15 @@ func readerTabView(
 		urlCtrl = newMarkdownURLController(tab.Editor, c.OpenURL)
 		urlCtrl.attach()
 		tab.Editor.LinkRange = urlCtrl.linkRange
-		live = newLiveReader(tab, vb, c.OpenURL, func(line int, language string) bool {
-			return a.SetCodeBlockLanguage(tab, line, language)
+		live = newLiveReader(tab.Editor, &previewRenderCtx{
+			th:     markdownThemeFor(initialGeneral),
+			images: vb.images, math: vb.math, mermaid: vb.mermaid,
+			baseDir: filepath.Dir(tab.Path), onLink: c.OpenURL,
+			onChangeLang: func(line int, language string) bool {
+				return a.SetCodeBlockLanguage(tab, line, language)
+			},
 		})
-		live.ctx.th = markdownThemeFor(initialGeneral)
+		tab.Editor.OnDefinition = live.followLink
 		live.getSettings = a.Settings.Peek
 	}
 	baseInput := tab.Editor.OnInput
@@ -334,7 +336,7 @@ func readerTabView(
 		tab.Editor.OnScroll = baseOnScroll
 		tab.Editor.Typewriter = false
 		if urlCtrl != nil {
-			tab.Editor.LinkRange = nil
+			tab.Editor.OnDefinition, tab.Editor.LinkRange = baseDefinition, baseLinkRange
 			urlCtrl.detach()
 		}
 	})
@@ -471,7 +473,7 @@ func readerTabView(
 				edEl.Relayout()
 			})
 			if live != nil {
-				live.mountReaderMenus(wrap, edEl, func() bool { return true }, func() {
+				live.mountReaderMenus(wrap, edEl, func() {
 					stopOutlineScroll()
 					c.Post(func() { editScroll.Set(float32(tab.Editor.ScrollY())) })
 				})
@@ -522,16 +524,17 @@ func readerTabView(
 				edEl.Focus()
 			}
 			if urlCtrl != nil {
-				urlCtrl.el = edEl
+				urlCtrl.refreshView = func() {
+					edEl.Relayout()
+					edEl.Repaint()
+				}
 				edEl.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
 					urlCtrl.drawUnderlines(p, bounds)
-					if live != nil {
-						live.drawTableBorders(p, bounds)
-						live.drawCodeFrames(p, bounds)
-						live.drawQuoteRails(p, bounds)
-						live.drawStrikes(p, bounds)
-						live.drawDragLine(p, bounds)
-					}
+					live.drawTableBorders(p, bounds)
+					live.drawCodeFrames(p, bounds)
+					live.drawQuoteRails(p, bounds)
+					live.drawStrikes(p, bounds)
+					live.drawDragLine(p, bounds)
 				})
 			}
 		})
@@ -540,7 +543,6 @@ func readerTabView(
 
 // nestedPreviewMarkdownView keeps document-wide links resolved in the fragment.
 func nestedPreviewMarkdownView(src string, ctx *previewRenderCtx) {
-	src = mdxmd.LinkInheritedFootnotes(src, ctx.footnoteNumber)
 	if ctx.refDefs != "" && strings.Contains(src, "[") {
 		src += "\n\n" + ctx.refDefs
 	}
@@ -630,7 +632,7 @@ func buildPreviewMarkdownOptions(ctx *previewRenderCtx) *markdown.Options {
 	}
 }
 
-// prepareDocument 为当前解析文档建立行与标题索引，并只从顶层文档提取引用定义
+// prepareDocument 缓存当前片段到源码行的映射
 func (ctx *previewRenderCtx) prepareDocument(d *parser.Document) {
 	src := d.Source()
 	if ctx.doc == d && ctx.docSource == src {
@@ -639,12 +641,6 @@ func (ctx *previewRenderCtx) prepareDocument(d *parser.Document) {
 	ctx.doc = d
 	ctx.docSource = src
 	ctx.lineIndex = mdxmd.NewSourceIndex(ctx.docSource)
-	if !ctx.ownsSource || (ctx.sourcePrepared && ctx.refSource == ctx.docSource) {
-		return
-	}
-	ctx.refDefs = mdxmd.ExtractLinkRefDefs(ctx.docSource)
-	ctx.refSource = ctx.docSource
-	ctx.sourcePrepared = true
 }
 
 func (ctx *previewRenderCtx) sourceLineAt(off int) int {
@@ -656,7 +652,6 @@ func (ctx *previewRenderCtx) sourceLineAt(off int) int {
 
 func (ctx *previewRenderCtx) nestedDocument() previewRenderCtx {
 	child := *ctx
-	child.ownsSource = false
 	child.doc = nil
 	child.docSource = ""
 	child.lineIndex = nil

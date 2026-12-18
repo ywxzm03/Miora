@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -339,14 +338,8 @@ func (rb *richBuilder) walk(in []parser.Inline, from, to int, cur richStyle, act
 			cs := rb.effectiveStyle(cur)
 			cs.sub = true
 			cs.color = rb.th.Link
-			label := n.Text
-			if rb.ctx.footnoteNumber != nil {
-				if num := rb.ctx.footnoteNumber(n.Text); num > 0 {
-					label = strconv.Itoa(num)
-				}
-			}
 			noteLink := &richLink{note: n.Text}
-			rb.emitText("["+label+"]", n.Start, n.End, cs, noteLink)
+			rb.emitText("["+n.Text+"]", n.Start, n.End, cs, noteLink)
 		case parser.HTML:
 			rb.handleHTML(n.Text, n.Start, n.End, cur, activeLink)
 		}

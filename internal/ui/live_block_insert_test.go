@@ -419,6 +419,7 @@ func TestLiveBlockInsertCompositionAndPasteThenDeleteRestoreBlock(t *testing.T) 
 				if got := st.Buffer.String(); got != block.source {
 					t.Fatalf("source after deleting = %q, want %q", got, block.source)
 				}
+				waitApp(t, tt, func() bool { _, ok := block.bounds(tt); return ok })
 				if after, ok := block.bounds(tt); !ok || abs(after.Y-initial.Y) > 1 {
 					t.Fatalf("deleting text moved the %s from y %.1f to %.1f", block.name, initial.Y, after.Y)
 				}
@@ -505,9 +506,7 @@ func TestLiveBlockInsertTypingBelowHTMLImageKeepsImage(t *testing.T) {
 			if got, want := st.Buffer.String(), image+"\n\n你"; got != want {
 				t.Errorf("typing below image = %q, want %q", got, want)
 			}
-			if !tt.HasText("图片加载失败 · 图") {
-				t.Error("image stopped rendering")
-			}
+			waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
 			if afterY := float32(st.LineTop(st.CursorPos().Line)); abs(afterY-beforeY) > 1 {
 				t.Errorf("typing below the image moved the caret row from %.1f to %.1f", beforeY, afterY)
 			}
@@ -519,10 +518,10 @@ func TestLiveBlockInsertTypingBelowHTMLImageKeepsImage(t *testing.T) {
 			if got := st.Buffer.String(); got != source || st.Cursor() != len(source) {
 				t.Fatalf("deleting text below image left %q with caret %d, want %q at %d", got, st.Cursor(), source, len(source))
 			}
+			waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
 			if after, ok := st.Rect(st.Cursor()); !ok || abs(after.Y-beforeCaret.Y) > 1 || abs(after.H-beforeCaret.H) > 1 {
 				t.Errorf("deleting did not restore the original caret row and height: before %+v, after %+v", beforeCaret, after)
 			}
-			waitApp(t, tt, func() bool { return tt.HasText("图片加载失败 · 图") })
 		})
 	}
 }

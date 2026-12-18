@@ -111,12 +111,3 @@ func FuzzNormalizePreviewMarkdown(f *testing.F) {
 		}
 	})
 }
-
-func TestLinkInheritedFootnotesRewritesOnlyResolvedReferences(t *testing.T) {
-	src := "正文[^标签]，代码 `[^标签]`，转义 \\[^标签]，未定义[^missing]，本地[^local]。\n\n[^local]: 本地脚注。"
-	want := "正文<a href=\"#mdx-fn:%E6%A0%87%E7%AD%BE\">&#91;4&#93;</a>，代码 `[^标签]`，转义 \\[^标签]，未定义[^missing]，本地[^local]。\n\n[^local]: 本地脚注。"
-	numbers := map[string]int{"标签": 4, "local": 7}
-	if got := LinkInheritedFootnotes(src, func(label string) int { return numbers[label] }); got != want {
-		t.Fatalf("inherited reference rewrite = %q, want %q", got, want)
-	}
-}

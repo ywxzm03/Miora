@@ -70,10 +70,11 @@ type lineStyleKey struct {
 func (ed *editor) setLineStyles(styles []LineStyle) {
 	v := &ed.view
 	n := v.text.LineCount()
-	next := make([]appLineStyle, 0, len(styles))
+	v.indexOffsets(len(styles))
+	next := slices.Grow(v.styleScratch[:0], len(styles))
 	for _, s := range styles {
 		if s.Line >= 0 && s.Line < n {
-			next = append(next, appLineStyle{s, v.text.LineStart(s.Line)})
+			next = append(next, appLineStyle{s, v.lineOffset(s.Line)})
 		}
 	}
 	slices.SortStableFunc(next, func(a, b appLineStyle) int { return a.Line - b.Line })
@@ -86,6 +87,7 @@ func (ed *editor) setLineStyles(styles []LineStyle) {
 		out = append(out, s)
 	}
 	if slices.Equal(v.lineStyles, out) {
+		v.styleScratch = out[:0]
 		return
 	}
 	old := v.lineStyles
@@ -105,7 +107,10 @@ func (ed *editor) setLineStyles(styles []LineStyle) {
 			j++
 		}
 	}
-	v.lineStyles = out
+	v.lineStyles, v.styleScratch = out, old[:0]
+	if len(out) == 0 {
+		v.lineStyles, v.styleScratch = nil, nil
+	}
 	v.stylesDirty = true
 }
 
@@ -238,10 +243,11 @@ func (v *view) moveLineStyles(cs []change) {
 // settleLineStyles finds the lines of the styles after edits moved them,
 // keeping the first of those that came to one line.
 func (v *view) settleLineStyles() {
+	v.indexOffsets(len(v.lineStyles))
 	for i := range v.lineStyles {
 		s := &v.lineStyles[i]
-		s.Line = v.text.LineOf(s.at)
-		s.at = v.text.LineStart(s.Line)
+		s.Line = v.offsetLine(s.at)
+		s.at = v.lineOffset(s.Line)
 	}
 	v.lineStyles = slices.CompactFunc(v.lineStyles, func(a, b appLineStyle) bool { return a.Line == b.Line })
 }

@@ -96,11 +96,11 @@ type Options struct {
 	// containers around the view, as a browser does. The view follows it, scrolling to it as
 	// the document first shows it, as another document replaces it, and
 	// as Anchor's value changes: a docs reader opens guide.md#install at
-	// its heading. ViewElement.ScrollToAnchor scrolls to one at any time.
+	// its heading.
 	Anchor func() string
 	// AnchorBlock, when set, finds the block an anchor names, given the
 	// view's document and the anchor without its "#", for Anchor,
-	// ScrollToAnchor and the links to #an-anchor the view follows itself:
+	// and the links to #an-anchor the view follows itself:
 	// a notes app finds the paragraph that ends in ^block-id. It returns
 	// the block's index, or -1 to look for the heading of that slug, as
 	// without it. A row or a cell of a table scrolls the table into view.
@@ -182,19 +182,6 @@ type InlineObject struct {
 type ViewElement struct {
 	ui.Element
 	st *viewState
-}
-
-// VisibleSeq changes as the rows near the viewport come or go.
-func (v *ViewElement) VisibleSeq() ui.Reader[int] {
-	return v.st.visibleSeq
-}
-
-// ScrollToAnchor scrolls the scroll containers around the view to bring
-// to their top the heading of the slug name, with or without its "#", or to the block
-// Options.AnchorBlock finds for it, and reports whether the document has
-// one.
-func (v *ViewElement) ScrollToAnchor(name string, a ...ui.Animation) bool {
-	return v.st.scrollToAnchor(name, a...)
 }
 
 // View shows src, finished Markdown, as it reads: CommonMark and what
@@ -283,8 +270,6 @@ type viewState struct {
 	keptRows     []int
 	virtualJump  *virtualJump
 	vlist        *ui.ListElement[virtualBlock, blockKey]
-	visibleSeq   *ui.Signal[int]
-	visibleDirty bool
 	// copySentinel is the invisible first text of a virtualized view:
 	// Select All includes it, and copying then uses the whole document
 	// rather than only the blocks near the viewport.
@@ -332,7 +317,6 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 	if st.virtualized {
 		st.docSeq = ui.NewSignal(0)
 		st.virtualItems = ui.NewSignalFunc[[]virtualBlock](nil, slices.Equal)
-		st.visibleSeq = ui.NewSignal(0)
 	}
 	// The theme as the view is made: its colors are the palette's, which
 	// follow the window's theme.
@@ -634,11 +618,9 @@ func (st *viewState) virtualBlocks(c *ui.Context, root ui.Element) {
 				}
 			})
 		}
-		st.noteVisibleChange()
 		ui.OnCleanup(func() {
 			if st.virtualRows[v.key] == row {
 				delete(st.virtualRows, v.key)
-				st.noteVisibleChange()
 			}
 		})
 	}).
@@ -692,17 +674,6 @@ type virtualRowInput struct {
 	i, end, next, pass int
 	rev                uint32
 	top                float32
-}
-
-func (st *viewState) noteVisibleChange() {
-	if st.visibleSeq == nil || st.visibleDirty {
-		return
-	}
-	st.visibleDirty = true
-	st.c.After(0, func() {
-		st.visibleDirty = false
-		st.visibleSeq.Update(func(n int) int { return n + 1 })
-	})
 }
 
 // syncVirtualRow follows a mounted top-level block and keeps its top

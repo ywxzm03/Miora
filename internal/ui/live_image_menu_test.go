@@ -400,7 +400,7 @@ func TestLiveImageInputDeletesFromSourceStart(t *testing.T) {
 		ctx:        &previewRenderCtx{th: markdownTheme()},
 	}
 	snap := live.st.Buffer.Snapshot()
-	live.projection.read(snap, live.ctx.th)
+	live.projection.read(snap)
 	live.version, live.ready = snap.Version(), true
 	live.st.Select(0, 0)
 	if !live.imageInput(editor.InputEvent{Kind: editor.InputKeyDown, Key: ui.KeyDelete}) {
@@ -421,7 +421,7 @@ func TestLiveInlineImageDeleteRemovesWholeMarker(t *testing.T) {
 		ctx:        &previewRenderCtx{th: markdownTheme()},
 	}
 	snap := live.st.Buffer.Snapshot()
-	live.projection.read(snap, live.ctx.th)
+	live.projection.read(snap)
 	start := strings.Index(before+source+after, source)
 	live.st.Select(start, start)
 	if !live.moveAcrossInlineMarker(editor.InputEvent{Kind: editor.InputKeyDown, Key: ui.KeyDelete}) {

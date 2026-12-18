@@ -581,10 +581,10 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 	})
 	t.Cleanup(a.Shutdown)
 
-	// 1. 欢迎页深色模式渲染
-	welcomeTT := ui.NewTester(NewView(a), 1160, 760)
+	// 1. 空工作区深色模式渲染
+	mainTT := ui.NewTester(NewView(a), 1160, 760)
 	settingsTT := ui.NewTester(NewSettingsView(a), 860, 632)
-	welcomeTT.Frame()
+	mainTT.Frame()
 	settingsTT.Frame()
 
 	if !settingsTT.HasText("主题") || !settingsTT.HasText("跟随系统") {
@@ -599,7 +599,7 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 		t.Fatalf("choose Dark theme: %v", err)
 	}
 	settingsTT.Frame()
-	welcomeTT.Frame()
+	mainTT.Frame()
 
 	if got := a.Settings.Peek().General.Theme; got != settings.ThemeDark {
 		t.Fatalf("theme = %q, want %q", got, settings.ThemeDark)
@@ -610,16 +610,16 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 
 	darkBg := mioraDarkUITheme.Resolve(appPalette.EditorBg)
 	darkSidebarBg := mioraDarkUITheme.Resolve(appPalette.SidebarBg)
-	if px := welcomeTT.Image().RGBAAt(10, 10); px.R != darkSidebarBg.R || px.G != darkSidebarBg.G || px.B != darkSidebarBg.B {
+	if px := mainTT.Image().RGBAAt(10, 10); px.R != darkSidebarBg.R || px.G != darkSidebarBg.G || px.B != darkSidebarBg.B {
 		t.Fatalf("sidebar dark bg = %v, want %v", px, darkSidebarBg)
 	}
-	if px := welcomeTT.Image().RGBAAt(600, 10); px.R != darkBg.R || px.G != darkBg.G || px.B != darkBg.B {
+	if px := mainTT.Image().RGBAAt(600, 10); px.R != darkBg.R || px.G != darkBg.G || px.B != darkBg.B {
 		t.Fatalf("editor canvas dark bg = %v, want %v", px, darkBg)
 	}
 	if px := settingsTT.Image().RGBAAt(600, 20); px.R != darkBg.R || px.G != darkBg.G || px.B != darkBg.B {
 		t.Fatalf("settings dark bg = %v, want %v", px, darkBg)
 	}
-	settingsScreenshot(t, welcomeTT, "dark-01-welcome")
+	settingsScreenshot(t, mainTT, "dark-01-empty-workspace")
 	settingsScreenshot(t, settingsTT, "dark-02-settings-general")
 
 	if err := settingsTT.Click("快捷键"); err != nil {
@@ -697,14 +697,14 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 	}
 	a.OpenFolderPath(dir)
 	a.OpenFile(docPath)
-	waitApp(t, welcomeTT, func() bool {
+	waitApp(t, mainTT, func() bool {
 		tab := a.ActiveTab()
 		return tab != nil && len(tab.Outline.Peek().Items) >= 4
 	})
-	welcomeTT.Advance(240 * time.Millisecond)
+	mainTT.Advance(240 * time.Millisecond)
 
 	// 验证深色阅读区既有深色底也有大量明亮清晰的前景像素
-	topImg := welcomeTT.Image()
+	topImg := mainTT.Image()
 	brightPixels := 0
 	for y := 60; y < 700; y += 2 {
 		for x := 300; x < 1100; x += 2 {
@@ -717,18 +717,18 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 	if brightPixels < 500 {
 		t.Fatalf("dark reader has too few legible foreground pixels: %d", brightPixels)
 	}
-	settingsScreenshot(t, welcomeTT, "dark-04-reader-top")
+	settingsScreenshot(t, mainTT, "dark-04-reader-top")
 
 	// 向下滚动展示代码块、公式、Mermaid 与折叠块
-	welcomeTT.Scroll(ui.Point{X: 700, Y: 400}, 0, 620)
-	welcomeTT.Frame()
-	welcomeTT.Frame()
-	settingsScreenshot(t, welcomeTT, "dark-05-reader-mid")
+	mainTT.Scroll(ui.Point{X: 700, Y: 400}, 0, 620)
+	mainTT.Frame()
+	mainTT.Frame()
+	settingsScreenshot(t, mainTT, "dark-05-reader-mid")
 
-	welcomeTT.Scroll(ui.Point{X: 700, Y: 400}, 0, 700)
-	welcomeTT.Frame()
-	welcomeTT.Frame()
-	settingsScreenshot(t, welcomeTT, "dark-06-reader-bottom")
+	mainTT.Scroll(ui.Point{X: 700, Y: 400}, 0, 700)
+	mainTT.Frame()
+	mainTT.Frame()
+	settingsScreenshot(t, mainTT, "dark-06-reader-bottom")
 
 	// 专门打开以块级公式、Mermaid、提示框与折叠块开头的文档，确保在首屏完整渲染
 	blocksPath := filepath.Join(dir, "dark-blocks.md")
@@ -760,14 +760,14 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.OpenFile(blocksPath)
-	waitApp(t, welcomeTT, func() bool {
+	waitApp(t, mainTT, func() bool {
 		tab := a.ActiveTab()
-		return tab != nil && tab.Title == "dark-blocks.md" && welcomeTT.HasText("Mermaid 图表")
+		return tab != nil && tab.Title == "dark-blocks.md" && mainTT.HasText("Mermaid 图表")
 	})
-	welcomeTT.Advance(240 * time.Millisecond)
-	welcomeTT.Frame()
+	mainTT.Advance(240 * time.Millisecond)
+	mainTT.Frame()
 	var blockHeights []float64
-	for _, n := range welcomeTT.Access().Nodes {
+	for _, n := range mainTT.Access().Nodes {
 		if n.Label == "渲染内容" && n.Bounds.H > 0 {
 			blockHeights = append(blockHeights, n.Bounds.H)
 		}
@@ -775,7 +775,7 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 	if len(blockHeights) < 4 || blockHeights[0] < 50 || blockHeights[1] < 100 {
 		t.Fatalf("expected math & mermaid blocks to measure full height, got %v", blockHeights)
 	}
-	settingsScreenshot(t, welcomeTT, "dark-07-reader-blocks")
+	settingsScreenshot(t, mainTT, "dark-07-reader-blocks")
 
 	// 3. 切回浅色主题验证即时恢复
 	if err := settingsTT.Click("通用"); err != nil {
@@ -789,13 +789,13 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	settingsTT.Frame()
-	welcomeTT.Frame()
+	mainTT.Frame()
 	if got := a.Settings.Peek().General.Theme; got != settings.ThemeLight {
 		t.Fatalf("theme = %q, want %q", got, settings.ThemeLight)
 	}
 	if px := settingsTT.Image().RGBAAt(600, 20); px.R != 255 || px.G != 255 || px.B != 255 {
 		t.Fatalf("settings light bg = %v, want white", px)
 	}
-	assertNoReactiveIssues(t, welcomeTT)
+	assertNoReactiveIssues(t, mainTT)
 	assertNoReactiveIssues(t, settingsTT)
 }

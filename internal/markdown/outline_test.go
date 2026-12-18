@@ -3,11 +3,9 @@ package markdown
 import (
 	"slices"
 	"testing"
-
-	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-func TestParseOutlineHierarchyAndDuplicateSlugs(t *testing.T) {
+func TestParseOutlineHierarchyAndRepeatedHeadings(t *testing.T) {
 	src := "" +
 		"# 程序运行前\n\n" +
 		"## 概念\n\n" +
@@ -30,14 +28,13 @@ func TestParseOutlineHierarchyAndDuplicateSlugs(t *testing.T) {
 	wantTexts := []string{"程序运行前", "概念", "进程与线程", "虚拟内存", "概念"}
 	wantLevels := []int{1, 2, 3, 3, 2}
 	wantLines := []int{1, 3, 5, 11, 13}
-	wantSlugs := []string{"程序运行前", "概念", "进程与线程", "虚拟内存", "概念-1"}
 
 	for i, it := range idx.Items {
 		if it.Ordinal != i {
 			t.Fatalf("item %d Ordinal = %d", i, it.Ordinal)
 		}
-		if it.Text != wantTexts[i] || it.Level != wantLevels[i] || it.SourceLine != wantLines[i] || it.Slug != wantSlugs[i] {
-			t.Fatalf("item %d = %+v, want text=%q level=%d line=%d slug=%q", i, it, wantTexts[i], wantLevels[i], wantLines[i], wantSlugs[i])
+		if it.Text != wantTexts[i] || it.Level != wantLevels[i] || it.SourceLine != wantLines[i] {
+			t.Fatalf("item %d = %+v, want text=%q level=%d line=%d", i, it, wantTexts[i], wantLevels[i], wantLines[i])
 		}
 	}
 
@@ -65,33 +62,6 @@ func TestParseOutlineHierarchyAndDuplicateSlugs(t *testing.T) {
 	}
 	if rows[4].Depth != 1 || !rows[4].IsLast || rows[4].HasChildren || len(rows[4].Guides) != 0 {
 		t.Fatalf("row 4 = %+v", rows[4])
-	}
-}
-
-func TestAnchorBlockResolution(t *testing.T) {
-	src := "# One\n\nParagraph\n\n## Dup\n\n## Dup\n"
-	idx := ParseOutline(src, 1)
-	doc := parser.New(parser.GFM)
-	doc.Set(src)
-
-	gotOrd := ResolveAnchorBlock(doc, idx, OutlineAnchor(2))
-	if gotOrd < 0 || gotOrd >= doc.Len() || doc.Block(gotOrd).Kind != parser.Heading {
-		t.Fatalf("ResolveAnchorBlock(mdx-h:2) = %d, want a heading block", gotOrd)
-	}
-	ordinal := 0
-	for i := 1; i < gotOrd; i++ {
-		if doc.Block(i).Kind == parser.Heading {
-			ordinal++
-		}
-	}
-	if ordinal != 2 {
-		t.Fatalf("ResolveAnchorBlock(mdx-h:2) = %d (ordinal %d), want ordinal 2", gotOrd, ordinal)
-	}
-	if gotSlug := ResolveAnchorBlock(doc, idx, "dup-1"); gotSlug != gotOrd {
-		t.Fatalf("ResolveAnchorBlock(dup-1) = %d, want %d", gotSlug, gotOrd)
-	}
-	if got := ResolveAnchorBlock(doc, idx, "missing"); got != -1 {
-		t.Fatalf("ResolveAnchorBlock(missing) = %d, want -1", got)
 	}
 }
 

@@ -2065,7 +2065,7 @@ func TestLiveReaderTableUsesLiveGridMetrics(t *testing.T) {
 func TestLiveReaderTablePreservesColumnAlignment(t *testing.T) {
 	const source = "| 左 | 中 | 右 |\n| :--- | :---: | ---: |\n| A | B | C |\n"
 	p := liveProjection{doc: parser.New(mdxmd.PreviewExtensions)}
-	p.read(editor.NewBuffer(source).Snapshot(), markdownTheme())
+	p.read(editor.NewBuffer(source).Snapshot())
 	if len(p.tables) != 1 || len(p.tables[0]) != 2 {
 		t.Fatalf("table projection = %+v, want one table with two rows", p.tables)
 	}
@@ -2672,30 +2672,12 @@ func abs(v float32) float32 {
 	return v
 }
 
-func TestLiveReaderNestedCodeBlockLanguageCallback(t *testing.T) {
-	a, _ := openLiveReader(t, "```\n")
-	called := 0
-	live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, func(line int, language string) bool {
-		called++
-		if line != 1 || language != "go" {
-			t.Errorf("callback = (%d, %q), want (1, go)", line, language)
-		}
-		return true
-	})
-	if live.ctx.onChangeLang == nil {
-		t.Fatal("nested code block has no language callback")
-	}
-	if !live.ctx.onChangeLang(1, "go") || called != 1 {
-		t.Fatalf("callback called %d times, want 1", called)
-	}
-}
-
 func TestLiveReaderNestedQuoteDepth(t *testing.T) {
 	const source = "> 一层\n> > 二层\n> > > 三层\n"
 	a, _ := openLiveReader(t, source)
 	st := a.ActiveTab().Editor
-	live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
-	live.projection.read(st.Buffer.Snapshot(), markdownTheme())
+	live := newLiveReader(a.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+	live.projection.read(st.Buffer.Snapshot())
 
 	for line, want := range []int{1, 2, 3} {
 		quote, ok := live.projection.quoteAt(line)
@@ -2873,8 +2855,8 @@ func TestLiveReaderOrderedListTabIndentsAndBackspaceUnindents(t *testing.T) {
 	if got := st.Cursor(); got != at+1 {
 		t.Errorf("caret after Tab = %d, want %d", got, at+1)
 	}
-	live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
-	live.projection.read(st.Buffer.Snapshot(), markdownTheme())
+	live := newLiveReader(a.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+	live.projection.read(st.Buffer.Snapshot())
 	nested := false
 	for _, mark := range live.projection.markers {
 		if mark.ordered && mark.depth == 1 {
@@ -2959,8 +2941,8 @@ func TestLiveReaderListTabCyclesMarkersAndVisualIndent(t *testing.T) {
 		tabLine("五", 4)
 		tt.Frame()
 
-		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
-		live.projection.read(st.Buffer.Snapshot(), markdownTheme())
+		live := newLiveReader(a.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+		live.projection.read(st.Buffer.Snapshot())
 		var depths []int
 		for _, mark := range live.projection.markers {
 			if mark.unordered {
@@ -3008,8 +2990,8 @@ func TestLiveReaderListTabCyclesMarkersAndVisualIndent(t *testing.T) {
 		tabLine("四", 3)
 		tt.Frame()
 
-		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
-		live.projection.read(st.Buffer.Snapshot(), markdownTheme())
+		live := newLiveReader(a.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+		live.projection.read(st.Buffer.Snapshot())
 		var labels []string
 		for _, mark := range live.projection.markers {
 			if mark.ordered {
@@ -3113,8 +3095,8 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		tt.Frame()
 
 		snap := st.Buffer.Snapshot()
-		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
-		live.projection.read(snap, markdownTheme())
+		live := newLiveReader(a.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+		live.projection.read(snap)
 		var mark *liveMarker
 		for i := range live.projection.markers {
 			candidate := &live.projection.markers[i]
@@ -3163,8 +3145,8 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		tt.Frame()
 
 		snap := st.Buffer.Snapshot()
-		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
-		live.projection.read(snap, markdownTheme())
+		live := newLiveReader(a.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+		live.projection.read(snap)
 		var mark *liveMarker
 		for i := range live.projection.markers {
 			candidate := &live.projection.markers[i]
@@ -3205,8 +3187,8 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		tt.Key(0, ui.KeyTab)
 		tt.Frame()
 		snap := st.Buffer.Snapshot()
-		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
-		live.projection.read(snap, markdownTheme())
+		live := newLiveReader(a.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+		live.projection.read(snap)
 		found := false
 		for _, mark := range live.projection.markers {
 			if mark.unordered && snap.LineOf(mark.Start) == 4 {
@@ -3228,8 +3210,8 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		tt2.Key(0, ui.KeyTab)
 		tt2.Frame()
 		snap2 := st2.Buffer.Snapshot()
-		live2 := newLiveReader(a2.ActiveTab(), newViewBridge(nil), nil, nil)
-		live2.projection.read(snap2, markdownTheme())
+		live2 := newLiveReader(a2.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+		live2.projection.read(snap2)
 		found = false
 		for _, mark := range live2.projection.markers {
 			if mark.ordered && snap2.LineOf(mark.Start) == 4 {
@@ -3258,8 +3240,8 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		}
 		tt.Frame()
 		snap := st.Buffer.Snapshot()
-		live := newLiveReader(a.ActiveTab(), newViewBridge(nil), nil, nil)
-		live.projection.read(snap, markdownTheme())
+		live := newLiveReader(a.ActiveTab().Editor, &previewRenderCtx{th: markdownTheme()})
+		live.projection.read(snap)
 		found := false
 		for _, mark := range live.projection.markers {
 			if mark.ordered && snap.LineOf(mark.Start) == 4 {

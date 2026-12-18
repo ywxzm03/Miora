@@ -31,7 +31,7 @@ func TestVirtualViewScrollsToUnmountedBlock(t *testing.T) {
 	tt.Frame()
 
 	animation := ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.EaseOut}
-	if !view.ScrollToAnchor("section-2999", animation) {
+	if !view.st.scrollToAnchor("section-2999", animation) {
 		t.Fatal("virtual view did not find the target heading")
 	}
 	tt.Advance(animation.Duration)

@@ -538,6 +538,9 @@ func TestCloseAllTabsKeepsStandaloneTempFileInSidebar(t *testing.T) {
 	if _, ok := tt.Find("切换侧边栏"); ok {
 		t.Fatalf("collapse icon must be hidden when no file is selected")
 	}
+	if tt.HasExactText("打开文件") || tt.HasExactText("打开文件夹") {
+		t.Fatalf("empty reader shows welcome shortcuts: %q", tt.Texts())
+	}
 	if !tt.HasText("Chapter-01.md") {
 		t.Fatalf("closing tab should keep standalone temp file in sidebar, got %q", tt.Texts())
 	}

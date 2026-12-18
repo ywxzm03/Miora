@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"github.com/ywxzm03/Miora/internal/app"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 	"github.com/ywxzm03/Miora/internal/markdownview"
@@ -60,6 +58,8 @@ type liveReader struct {
 	autoEditMath         liveAutoEditMath
 	blockLine            int
 	replacements         []editor.Replacement
+	lineLayout           liveLineLayout
+	previousStyles       []editor.LineStyle
 	blocks               []editor.Block
 	blankSeparators      []int
 	preserveBlank        bool
@@ -69,7 +69,6 @@ type liveReader struct {
 	flushDeferred        func()
 	drag                 liveBlockDrag
 	dragSignal           *ui.Signal[uint64]
-	changeCodeLanguage   func(int, string) bool
 	getSettings          func() settings.Settings
 	focusEditor          func()
 }
@@ -100,21 +99,13 @@ type liveBlockDrag struct {
 	version    uint64
 }
 
-func newLiveReader(tab *app.Tab, vb *viewBridge, openLink func(string), changeLanguage func(int, string) bool) *liveReader {
-	var dir string
-	if tab.Path != "" {
-		dir = filepath.Dir(tab.Path)
-	}
-	l := &liveReader{
-		st:         tab.Editor,
+func newLiveReader(st *editor.State, ctx *previewRenderCtx) *liveReader {
+	ctx.onMediaLoad = st.Refresh
+	return &liveReader{
+		st:         st,
 		projection: liveProjection{doc: parser.New(mdxmd.PreviewExtensions)},
-		ctx:        &previewRenderCtx{th: markdownTheme(), images: vb.images, math: vb.math, mermaid: vb.mermaid, baseDir: dir, onLink: openLink},
+		ctx:        ctx,
 	}
-	l.changeCodeLanguage = changeLanguage
-	l.ctx.onChangeLang = changeLanguage
-	l.ctx.onMediaLoad = l.st.Refresh
-	l.st.OnDefinition = l.followLink
-	return l
 }
 
 func (l *liveReader) applyTypography(c *ui.Context, gen settings.GeneralConfig) {
@@ -178,9 +169,7 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 	}
 	head := sel.Head
 	snap := l.st.Buffer.Snapshot()
-	if snap.Version() != l.version {
-		l.projection.read(snap, l.ctx.th)
-	}
+	l.projection.read(snap)
 	caretLine := snap.LineOf(head)
 	for _, mark := range l.projection.markers {
 		if !mark.CaretAfter || (!mark.ordered && !mark.unordered && mark.task == parser.NoTask) {
@@ -317,7 +306,7 @@ func (l *liveReader) headingHashRange(snap editor.Snapshot, line int) (start, pr
 		advanced := false
 		for _, mark := range l.projection.markers {
 			if mark.Start == visible && mark.End > mark.Start &&
-				mark.Text == "" && mark.Content == nil && mark.Editable == nil {
+				mark.Text == "" {
 				visible = mark.End
 				advanced = true
 				break
@@ -430,9 +419,7 @@ func (l *liveReader) deleteInlineSyntax(ev editor.InputEvent) bool {
 }
 
 func (l *liveReader) syncProjection() {
-	if snap := l.st.Buffer.Snapshot(); snap.Version() != l.version {
-		l.projection.read(snap, l.ctx.th)
-	}
+	l.projection.read(l.st.Buffer.Snapshot())
 }
 
 func (l *liveReader) expandInlineDeletion(start, end int) (int, int) {
@@ -498,6 +485,7 @@ func (l *liveReader) detach() {
 	l.ready = false
 	l.projection = liveProjection{doc: parser.New(mdxmd.PreviewExtensions)}
 	l.grid, l.blocks, l.replacements = nil, nil, nil
+	l.lineLayout, l.previousStyles = liveLineLayout{}, nil
 	l.blankSeparators = nil
 	l.preserveBlank = false
 	l.codes = nil
@@ -523,7 +511,9 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	l.settleBlockInsert(snap, head)
 	changed := !l.ready || snap.Version() != l.version
 	if changed {
-		l.reconcileBlockSeparators(snap.String())
+		if len(l.blockSeparators) != 0 {
+			l.reconcileBlockSeparators(snap.String())
+		}
 		l.blockDeleteLanding.reconcile(snap)
 	}
 	textWidth := l.st.TextWidth()
@@ -539,7 +529,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		l.preserveBlank = false
 	}
 	if changed {
-		l.projection.read(snap, l.ctx.th)
+		l.projection.read(snap)
 		l.readCodeBlocks(snap)
 		l.st.TextBackgrounds = l.codeBackgrounds()
 		l.version, l.ready = snap.Version(), true
@@ -572,317 +562,9 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	}
 	l.line, l.cell = line, cell
 
-	clear(l.replacements)
-	replacements := l.replacements[:0]
-	for _, mark := range l.projection.markers {
-		if mark.image && l.isEditingImageLine(snap.LineOf(mark.Start)) {
-			continue
-		}
-		rep := mark.Replacement
-		if mark.task != parser.NoTask {
-			rep = l.taskListReplacement(rep, mark.task, mark.taskOffset)
-		} else if mark.definition {
-			rep = l.definitionListReplacement(rep)
-		} else if mark.footnote != "" {
-			rep = l.footnoteLabelReplacement(rep, mark.footnote)
-		} else if mark.ordered {
-			rep = l.orderedListReplacement(rep, mark.dragLine, mark.displayLabel)
-		} else if mark.unordered {
-			rep = l.unorderedListReplacement(rep, mark.dragLine, mark.depth)
-		}
-		if mark.formula != "" {
-			color := l.textColor(snap.LineOf(mark.Start), l.ctx.th.Text)
-			if obj, ok := inlineMathObject(l.ctx.math, color, mark.formula, l.st.Font.Size); ok {
-				rep.Width = obj.Width
-				rep.Content = func(el ui.Element, _ editor.Replacement) {
-					el.Draw(func(p *ui.Painter, r ui.Rect) {
-						height := obj.Height + obj.Depth
-						r.Y += (r.H - height) / 2
-						r.H = height
-						obj.Draw(p, r)
-					})
-				}
-			}
-		}
-		replacements = append(replacements, rep)
-	}
-	replacements = l.tableReplacements(replacements, cell)
-
-	styles := append([]editor.LineStyle(nil), l.projection.headings...)
-	for _, row := range l.grid {
-		font := editor.Font{Size: l.ctx.th.FontSize}
-		if row.header {
-			font.Weight = int(l.ctx.th.StrongWeight)
-		}
-		styles = append(styles, editor.LineStyle{
-			Line:                   row.line,
-			Font:                   font,
-			LineHeight:             row.height / l.ctx.th.FontSize,
-			NoWrap:                 true,
-			NoCompositionUnderline: true,
-		})
-	}
-	styleAt := make(map[int]int, len(styles))
-	for i, style := range styles {
-		styleAt[style.Line] = i
-	}
-	for _, termLine := range l.projection.defTermLines {
-		styleIndex, ok := styleAt[termLine]
-		if !ok {
-			styleIndex = len(styles)
-			styleAt[termLine] = styleIndex
-			styles = append(styles, editor.LineStyle{Line: termLine})
-		}
-		styles[styleIndex].Font = editor.Font{Size: l.ctx.th.FontSize, Weight: int(l.ctx.th.StrongWeight)}
-		styles[styleIndex].LineHeight = l.ctx.th.LineHeight
-	}
-	for _, hiddenLine := range l.projection.hiddenLines {
-		if hiddenLine == line {
-			continue
-		}
-		if hiddenLine+1 < snap.LineCount() {
-			replacements = append(replacements, editor.Replacement{
-				Start: snap.LineStart(hiddenLine),
-				End:   snap.LineStart(hiddenLine + 1),
-			})
-		} else {
-			replacements = append(replacements, editor.Replacement{
-				Start: snap.LineStart(hiddenLine),
-				End:   snap.LineEnd(hiddenLine),
-			})
-		}
-		styleIndex, ok := styleAt[hiddenLine]
-		if !ok {
-			styleIndex = len(styles)
-			styleAt[hiddenLine] = styleIndex
-			styles = append(styles, editor.LineStyle{Line: hiddenLine})
-		}
-		styles[styleIndex].LineHeight = liveCollapsedLineHeight
-		styles[styleIndex].Navigation.Skip = true
-	}
-	quoteInset := liveQuoteInset(l.ctx.th)
-	for quoteIndex, quoteLine := range l.projection.quoteLines {
-		styleIndex, ok := styleAt[quoteLine]
-		if !ok {
-			styleIndex = len(styles)
-			styleAt[quoteLine] = styleIndex
-			styles = append(styles, editor.LineStyle{Line: quoteLine})
-		}
-		styles[styleIndex].Color = l.ctx.th.QuoteText
-		depth := 1
-		if n := len(l.projection.quoteDepths); n == len(l.projection.quoteLines) {
-			depth = l.projection.quoteDepths[quoteIndex]
-		}
-		styles[styleIndex].Inset = quoteInset * float32(depth)
-	}
-	listIndent := l.ctx.th.FontSize * l.ctx.th.ListIndent
-	for _, item := range l.projection.listIndents {
-		styleIndex, ok := styleAt[item.line]
-		if !ok {
-			styleIndex = len(styles)
-			styleAt[item.line] = styleIndex
-			styles = append(styles, editor.LineStyle{Line: item.line})
-		}
-		styles[styleIndex].Inset += listIndent * float32(item.depth)
-	}
-	for index, row := range l.grid {
-		header := l.grid[index-row.index]
-		if header.maxScrollX() >= 1 {
-			style := &styles[styleAt[row.line]]
-			style.ClipLeft, style.ClipWidth = style.Inset, header.viewport
-			style.Inset -= header.scrollX
-		}
-	}
-	blankLines := l.projection.blankLines
-	quoteLines := l.projection.quoteLines
-	insertFirst, insertLast := liveBlockInsertLines(snap, l.blockInsert)
-	compactImageGaps := l.compactImageGapLines(snap)
-	previousStyles := l.st.LineStyles()
-	isEditableBlank := func(style editor.LineStyle) bool {
-		return style.LineHeight == l.st.LineHeight && !style.Navigation.Skip
-	}
-	inPending := func(line int) bool {
-		return pendingFrom >= 0 && pendingFrom <= line && line <= pendingTo
-	}
-	l.blankSeparators = l.blankSeparators[:0]
-	gapEnd := 0
-	separatorHeight := liveBlankLineHeight
-	beforeBlock := false
-	leadingBlockGap := false
-	blockGapHeight := float32(0)
-	for i, blankLine := range blankLines {
-		if i == gapEnd {
-			gapEnd = i + 1
-			for gapEnd < len(blankLines) && blankLines[gapEnd] == blankLines[gapEnd-1]+1 {
-				gapEnd++
-			}
-			blockGapHeight = 0
-			last := blankLines[gapEnd-1]
-			separatorHeight = liveBlankLineHeight
-			quote := sort.SearchInts(quoteLines, blankLine-1)
-			if quote+1 < len(quoteLines) && quoteLines[quote] == blankLine-1 && quoteLines[quote+1] == last+1 {
-				separatorHeight = liveQuoteGapHeight
-			}
-			row := l.tableRowAt(last + 1)
-			beforeTable := row >= 0 && l.grid[row].header
-			beforeImage := l.imageStartsAt(snap, last+1)
-			beforeBlock = beforeTable || beforeImage
-			leadingBlockGap = blankLine == 0 && beforeBlock
-			if beforeBlock && l.projection.contentLines.contains(blankLine) {
-				// 块前跳过的分隔行共享一段间距，正文和正在编辑的空行保留原高度
-				skipped := 0
-				for n := blankLine; n <= last; n++ {
-					if (n == line && !leadingBlockGap) || inPending(n) {
-						continue
-					}
-					at := sort.Search(len(previousStyles), func(i int) bool { return previousStyles[i].Line >= n })
-					if at < len(previousStyles) && previousStyles[at].Line == n && isEditableBlank(previousStyles[at]) {
-						continue
-					}
-					skipped++
-				}
-				height := liveCollapsedLineHeight
-				blockGapHeight = height / float32(max(1, skipped))
-			}
-		}
-		compactImageGap := compactImageGaps[blankLine]
-		deleteGap := l.blockDeleteLanding.gapAt(blankLine)
-		if compactImageGap || blankLine == insertFirst || blankLine == insertLast || deleteGap > 0 && blankLine != line {
-			styleIndex, ok := styleAt[blankLine]
-			if !ok {
-				styleIndex = len(styles)
-				styleAt[blankLine] = styleIndex
-				styles = append(styles, editor.LineStyle{Line: blankLine})
-			}
-			style := &styles[styleIndex]
-			style.Navigation.Skip = true
-			style.LineHeight = 1 / l.st.Font.Size
-			if compactImageGap {
-				style.LineHeight = liveCollapsedLineHeight
-			} else if deleteGap > 0 {
-				style.LineHeight = deleteGap
-			}
-			l.blankSeparators = append(l.blankSeparators, blankLine)
-			continue
-		}
-		for len(previousStyles) > 0 && previousStyles[0].Line < blankLine {
-			previousStyles = previousStyles[1:]
-		}
-		previous := len(previousStyles) > 0 && previousStyles[0].Line == blankLine
-		// 已经可编辑的空行在上方输入正文后依旧是普通空行
-		keepEditable := previous && isEditableBlank(previousStyles[0]) || inPending(blankLine)
-		styleIndex, ok := styleAt[blankLine]
-		if !ok {
-			styleIndex = len(styles)
-			styleAt[blankLine] = styleIndex
-			styles = append(styles, editor.LineStyle{Line: blankLine})
-		}
-		style := &styles[styleIndex]
-		if keepEditable {
-			style.Navigation.Skip = false
-			style.LineHeight = l.st.LineHeight
-			continue
-		}
-		if blankLine == line && !leadingBlockGap {
-			continue
-		}
-		if blankLine != line && l.tableEndsAt(blankLine-1) {
-			// Markdown 分隔行只保留最小间距，正文光标贴近表格
-			style.Navigation.Skip = true
-			style.LineHeight = 1 / l.st.Font.Size
-			l.blankSeparators = append(l.blankSeparators, blankLine)
-			continue
-		}
-		style.Navigation.Skip = l.projection.contentLines.contains(blankLine) && !keepEditable
-		style.LineHeight = l.st.LineHeight
-		if leadingBlockGap && blankLine > 0 && blankLine != line && previous && previousStyles[0].Navigation.Skip {
-			// 清空块前的正文时，原来的分隔行仍保持紧凑
-			style.Navigation.Skip = true
-			style.LineHeight = previousStyles[0].LineHeight
-			l.blankSeparators = append(l.blankSeparators, blankLine)
-			continue
-		}
-		if !style.Navigation.Skip {
-			continue
-		}
-		l.blankSeparators = append(l.blankSeparators, blankLine)
-		if blockGapHeight > 0 {
-			style.LineHeight = blockGapHeight
-			continue
-		}
-		lastInGap := i+1 == gapEnd
-		// An existing full-height blank keeps its height when typing makes it a separator.
-		wasFullHeight := previous && previousStyles[0].LineHeight == l.st.LineHeight
-		if lastInGap && !wasFullHeight {
-			style.LineHeight = separatorHeight
-		}
-	}
-
-	clear(l.blocks)
-	blocks := l.blocks[:0]
-	blockLine := -1
-	for _, block := range l.projection.blocks {
-		startLine, lastLine := snap.LineOf(block.start), snap.LineOf(block.end)
-		if len(block.images.Items) > 0 && l.isEditingImageLine(startLine) && startLine == lastLine {
-			continue
-		}
-		if code, ok := l.codeAtLine(startLine); ok && block.kind == parser.CodeBlock {
-			styles, replacements, blocks = l.layoutCodeBlock(snap, code, styles, replacements, blocks)
-			continue
-		}
-		first, after := snap.LineStart(startLine), snap.LineStart(lastLine+1)
-		if len(block.images.Items) > 0 && lastLine == snap.LineCount()-1 {
-			// 文末没有换行时，编辑器会保留图片源码的最后一行
-			styles = append(styles, editor.LineStyle{Line: lastLine, LineHeight: 1 / l.st.Font.Size})
-		}
-		interactive := len(block.images.Items) > 0 ||
-			block.kind == parser.MathBlock ||
-			block.kind == parser.HTMLBlock ||
-			block.kind == parser.Frontmatter ||
-			block.kind == parser.CodeBlock ||
-			block.kind == parser.ThematicBreak
-		view := editor.Block{Line: startLine, Height: 30, Label: l10n.T("渲染内容"), Interactive: interactive}
-		if startLine <= line && line <= lastLine {
-			blockLine = line
-		}
-		replacements = append(replacements, editor.Replacement{Start: first, End: max(after, block.end)})
-		view.Content = func(el ui.Element, _ editor.Block) {
-			el.Style(s.Width(s.Fill))
-			if interactive && len(block.images.Items) == 0 {
-				el.Focusable().FocusRing(false)
-			}
-			var quotePad float32
-			if quote, quoted := l.projection.quoteAt(startLine); quoted {
-				quotePad = quoteInset * float32(quote.depth)
-				el.Style(s.PaddingLeft(quotePad))
-			}
-			if block.supportsBottomSelect() && l.blockSelectionGen != nil {
-				gen := l.blockSelectionGen
-				radius := l.ctx.th.CodeBlockRadius
-				if block.isHTMLTable() {
-					radius = liveTableRadius
-				} else if block.kind == parser.MathBlock {
-					radius = appPalette.CardRadius
-				}
-				ui.Watch(gen.Get, func(_, _ uint64) { el.Repaint() })
-				el.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
-					if selected, ok := l.activeBlockSelection(l.st.Buffer.Snapshot()); ok && selected.kind == liveSelectBlock && selected.blockStart == block.start {
-						frame := bounds
-						frame.X += quotePad
-						frame.W = max(0, frame.W-quotePad)
-						p.Border(frame, l.ctx.th.Link, 2, radius)
-					}
-				})
-			}
-			el.Children(func() {
-				l.renderBlock(block)
-			})
-		}
-		blocks = append(blocks, view)
-	}
-
-	blocks = l.addTableMargins(snap, blocks)
-	blocks = l.blockDeleteLanding.addSpace(blocks)
+	replacements := l.layoutReplacements(snap, cell)
+	styles, replacements := l.layoutLineStyles(snap, line, pendingFrom, pendingTo, replacements)
+	styles, replacements, blocks, blockLine := l.layoutBlocks(snap, line, styles, replacements)
 	l.blocks = append(blocks, liveBottomPadding(snap.LineCount()-1))
 	l.replacements = replacements
 	l.setTableMotionStyles(styles)
@@ -1394,7 +1076,11 @@ func (l *liveReader) drawQuoteRails(p *ui.Painter, bounds ui.Rect) {
 
 func (l *liveReader) input(ev editor.InputEvent) bool {
 	deferEdit := l.canDeferPlainEdit(ev)
-	if l.deferVersion != 0 && !deferEdit &&
+	command := l.st.InputCommand(ev)
+	// 撤销或重做普通文本时直接刷新到最终版本，避免先排版即将被替换的版本
+	history := (command == editor.Undo || command == editor.Redo) &&
+		len(l.projection.blocks) == 0 && len(l.grid) == 0
+	if l.deferVersion != 0 && !deferEdit && !history &&
 		ev.Kind != editor.InputPointerMove && ev.Kind != editor.InputScroll && l.flushDeferred != nil {
 		l.flushDeferred()
 	}
@@ -1480,7 +1166,7 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		}
 	}
 	if ev.Kind == editor.InputText && strings.TrimSpace(ev.Text) != "" ||
-		l.st.InputCommand(ev) == editor.Paste && strings.TrimSpace(ui.Current().Clipboard().Text()) != "" {
+		command == editor.Paste && strings.TrimSpace(ui.Current().Clipboard().Text()) != "" {
 		sel := l.st.Selection()
 		l.keepBlocksAroundBlankLine(sel.Anchor, sel.Head)
 	}
@@ -1508,9 +1194,9 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 
 func (l *liveReader) headingNavigation(line int) editor.LineNavigation {
 	headings := l.projection.headings
-	i := sort.Search(len(headings), func(i int) bool { return headings[i].Line >= line })
-	if i < len(headings) && headings[i].Line == line {
-		return headings[i].Navigation
+	i := sort.Search(len(headings), func(i int) bool { return headings[i].line >= line })
+	if i < len(headings) && headings[i].line == line {
+		return editor.LineNavigation{Group: headings[i].level, TextStart: headings[i].textStart}
 	}
 	return editor.LineNavigation{}
 }
@@ -1716,10 +1402,6 @@ func quoteLineContent(line string) (start, content string, ok bool) {
 	return prefix, content, ok
 }
 
-func quotePrefixDepth(prefix string) int {
-	return strings.Count(prefix, ">")
-}
-
 func (l *liveReader) deleteEmptyCodeBlock() bool {
 	if !l.ready || len(l.st.Selections()) != 1 {
 		return false
@@ -1757,14 +1439,6 @@ func codeFence(line string, ch byte, fence int, closing bool) bool {
 		i++
 	}
 	return i >= fence && (!closing || i == len(line))
-}
-
-func lineStrings(snap editor.Snapshot, first, last int) []string {
-	lines := make([]string, 0, last-first)
-	for line := first; line < last; line++ {
-		lines = append(lines, snap.Line(line))
-	}
-	return lines
 }
 
 func (l *liveReader) navigateInactiveTableCell(ev editor.InputEvent) bool {
@@ -2290,16 +1964,8 @@ func (l *liveReader) formatActive(kind liveFormatKind, start, end int) bool {
 	if start >= end {
 		return false
 	}
-	vs, ve := l.projection.visibleOffset(start), l.projection.visibleOffset(end)
-	if vs >= ve {
-		return false
-	}
-	for _, span := range l.formatSpans(kind) {
-		if span.visible.start <= vs && ve <= span.visible.end {
-			return true
-		}
-	}
-	return false
+	_, ok := l.formatSpanContaining(kind, start, end)
+	return ok
 }
 
 func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func() float32, immersive *ui.Animated, scroll *ui.Signal[float32]) {

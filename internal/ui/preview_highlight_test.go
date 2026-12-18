@@ -24,7 +24,7 @@ func TestPreviewHighlightAllSelectableLanguages(t *testing.T) {
 		"nix": "let x = true; in x", "hcl": "enabled = true", "svelte": "<script>",
 	}
 	seenAssembly := false
-	for _, option := range mdxmd.CodeLanguages() {
+	for _, option := range mdxmd.FilterCodeLanguages("") {
 		if option.ID == "" {
 			continue
 		}

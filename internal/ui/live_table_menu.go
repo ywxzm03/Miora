@@ -17,7 +17,7 @@ type liveTableMenuTarget struct {
 	row, column int
 }
 
-func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, active func() bool, edited func()) {
+func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, edited func()) {
 	open := ui.NewSignal(false)
 	anchor := ui.NewSignal(ui.Point{})
 	insertOpen := ui.NewSignal(false)
@@ -26,7 +26,7 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, active func() b
 	var insertTarget liveInsertMenuTarget
 	previous := l.st.OnContextMenu
 	l.st.OnContextMenu = func(at ui.Point) bool {
-		if active() && !l.st.ReadOnly {
+		if !l.st.ReadOnly {
 			l.finishTableMotion()
 			x, y, ok := editorEl.WindowToLocal(at.X, at.Y)
 			if ok {
@@ -63,7 +63,7 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, active func() b
 		ui.Box().Style(s.Width(1), s.Height(1)).TabStop(false).AccessHidden(true).
 			PopoverMenuButton(func(m *ui.Menu) {
 				cell := target
-				if !active() || l.st.Buffer.Version() != cell.version || l.version != cell.version {
+				if l.st.Buffer.Version() != cell.version || l.version != cell.version {
 					return
 				}
 				l.buildTableMenu(m, cell, func() {
@@ -80,7 +80,7 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, active func() b
 		ui.Box().Style(s.Width(1), s.Height(1)).TabStop(false).AccessHidden(true).
 			PopoverMenuButton(func(m *ui.Menu) {
 				target := insertTarget
-				if !active() || l.st.Buffer.Version() != target.version || l.version != target.version {
+				if l.st.Buffer.Version() != target.version || l.version != target.version {
 					return
 				}
 				l.buildInsertMenu(m, target, func() {

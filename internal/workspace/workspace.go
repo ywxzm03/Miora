@@ -100,10 +100,6 @@ func (idx *Index) HasNotes() bool {
 	return len(idx.notes) > 0
 }
 
-func (idx *Index) HasTemps() bool {
-	return len(idx.temps) > 0
-}
-
 // NoteEntries 返回需要持久化的常驻笔记原位挂载列表。
 func (idx *Index) NoteEntries() []fileio.MountedEntry {
 	out := make([]fileio.MountedEntry, 0, len(idx.notes))
@@ -616,12 +612,6 @@ func (idx *Index) VisibleSections(query string) (notes, temps, all []FileTreeRow
 	all = append(all, notes...)
 	all = append(all, temps...)
 	return notes, temps, all
-}
-
-// VisibleRows 返回合并后的可见行列表。
-func (idx *Index) VisibleRows(query string) []FileTreeRow {
-	_, _, all := idx.VisibleSections(query)
-	return all
 }
 
 func (idx *Index) sectionRows(roots []*mountedRoot) []FileTreeRow {

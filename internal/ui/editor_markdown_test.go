@@ -25,7 +25,7 @@ func TestMarkdownBoldLinkTokens(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			toks, _ := base.Tokenize(tc.line, 0, nil)
-			toks = markdownBoldLinkTokens(toks, tc.line)
+			toks, _ = markdownInlineTokens(toks, tc.line, nil, nil)
 			pos := 0
 			for _, tok := range toks {
 				if tok.End <= pos {

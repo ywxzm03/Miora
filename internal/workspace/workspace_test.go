@@ -41,7 +41,7 @@ func TestTreeGuideBitmask(t *testing.T) {
 		t.Fatalf("ToggleDir failed: %v", err)
 	}
 
-	rows := idx.VisibleRows("")
+	_, _, rows := idx.VisibleSections("")
 	if len(rows) != 6 {
 		t.Fatalf("len(rows) = %d, want 6: %+v", len(rows), rows)
 	}
@@ -95,7 +95,7 @@ func TestSearchMatchesAcrossNotesAndTemps(t *testing.T) {
 		idx.ApplyScan(task.RootPath, task.Gen, scan)
 	}
 
-	hits := idx.VisibleRows("chapter-08")
+	_, _, hits := idx.VisibleSections("chapter-08")
 	if len(hits) != 2 {
 		t.Fatalf("search hits = %+v, want 2", hits)
 	}
@@ -133,8 +133,9 @@ func TestNotesAndTempDedupMergeAndMissing(t *testing.T) {
 
 	// 已在笔记区的子路径调用 AddTemp 不重复加入临时区
 	_, inNotes, added, err := idx.AddTemp(doc)
-	if err != nil || !inNotes || added || idx.HasTemps() {
-		t.Fatalf("AddTemp for note descendant = (inNotes=%v added=%v err=%v hasTemps=%v)", inNotes, added, err, idx.HasTemps())
+	_, temps, _ := idx.VisibleSections("")
+	if err != nil || !inNotes || added || len(temps) != 0 {
+		t.Fatalf("AddTemp for note descendant = (inNotes=%v added=%v err=%v hasTemps=%v)", inNotes, added, err, len(temps) != 0)
 	}
 
 	// 临时区路径导入笔记区后自动从临时区迁出
@@ -145,13 +146,13 @@ func TestNotesAndTempDedupMergeAndMissing(t *testing.T) {
 	if _, _, _, err := idx.AddTemp(other); err != nil {
 		t.Fatal(err)
 	}
-	if !idx.HasTemps() {
+	if _, temps, _ := idx.VisibleSections(""); len(temps) == 0 {
 		t.Fatal("expected temp entry")
 	}
 	if _, _, err := idx.AddNote(other, true); err != nil {
 		t.Fatal(err)
 	}
-	if idx.HasTemps() {
+	if _, temps, _ := idx.VisibleSections(""); len(temps) != 0 {
 		t.Fatal("importing temp item should move it out of temp section")
 	}
 
@@ -191,14 +192,15 @@ func TestSearchMatchesAllLiteralFilenameKeywords(t *testing.T) {
 		{"文档内容", nil},
 	} {
 		var got []string
-		for _, row := range idx.VisibleRows(tc.query) {
+		_, _, rows := idx.VisibleSections(tc.query)
+		for _, row := range rows {
 			got = append(got, row.Name)
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("search %q = %v, want %v", tc.query, got, tc.want)
 		}
 	}
-	if rows := idx.VisibleRows(" \t "); len(rows) != 4 || !rows[0].IsDir {
+	if _, _, rows := idx.VisibleSections(" \t "); len(rows) != 4 || !rows[0].IsDir {
 		t.Fatalf("blank search should restore the tree: %+v", rows)
 	}
 }

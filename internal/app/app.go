@@ -223,6 +223,7 @@ func (a *App) post(fn func()) {
 // Shutdown cancels background work, stops timers, and closes active directory watchers.
 func (a *App) Shutdown() {
 	a.cancel()
+	a.SetPost(nil)
 	for _, tab := range a.Tabs.Peek() {
 		if tab.outlineTimer != nil {
 			tab.outlineTimer.Stop()

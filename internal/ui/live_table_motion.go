@@ -172,7 +172,7 @@ func (l *liveReader) finishTableMotion() {
 
 func (l *liveReader) setTableMotionStyles(styles []editor.LineStyle) {
 	if motion := l.tableMotion; motion != nil && motion.transition != nil && len(motion.transition.lineTrack) > 0 {
-		motion.styles = styles
+		motion.styles = slices.Clone(styles)
 		motion.motionStyles = slices.Clone(styles)
 		motion.applyHeights(motion.progress.Peek(), l.ctx.th.FontSize)
 		styles = motion.motionStyles

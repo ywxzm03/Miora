@@ -709,6 +709,9 @@ func (l *liveReader) cellAt(at int) liveRange {
 }
 
 func (l *liveReader) tableReplacements(existing []editor.Replacement, active liveRange) []editor.Replacement {
+	if len(l.grid) == 0 {
+		return existing
+	}
 	replacements := make([]editor.Replacement, 0, len(existing)+len(l.grid)*4)
 	for _, row := range l.grid {
 		if len(row.cells) == 0 {

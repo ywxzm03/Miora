@@ -214,7 +214,7 @@ func (l *liveReader) applyImageDeleteStyles(styles []editor.LineStyle) []editor.
 		return styles
 	}
 	del := &motion.del
-	del.styles = styles
+	del.styles = slices.Clone(styles)
 	del.lineNewHeight = lineStyleHeightAt(styles, del.line, l.st.LineHeight)
 	del.prevNewHeight = l.st.LineHeight
 	if del.prevLine >= 0 {

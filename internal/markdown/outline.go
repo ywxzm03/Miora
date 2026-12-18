@@ -2,29 +2,23 @@ package markdown
 
 import (
 	"sort"
-	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
-
-const anchorPrefix = "mdx-h:"
 
 // HeadingItem 表示从文档解析出的单个标题扁平记录。
 type HeadingItem struct {
 	Ordinal    int
 	Level      int
 	Text       string
-	Slug       string
 	SourceLine int
 }
 
-// OutlineIndex 表示某版本文档的大纲索引与锚点查表。
+// OutlineIndex 表示某版本文档的大纲索引。
 type OutlineIndex struct {
-	Version   uint64
-	Items     []HeadingItem
-	SlugToOrd map[string]int
+	Version uint64
+	Items   []HeadingItem
 }
 
 // OutlineRow 表示大纲面板渲染用的一行（含树形圆角引导线元数据）。
@@ -36,36 +30,13 @@ type OutlineRow struct {
 	HasChildren bool
 }
 
-// OutlineAnchor builds the reserved AnchorBlock name for heading ordinal.
-func OutlineAnchor(ordinal int) string {
-	return anchorPrefix + strconv.Itoa(ordinal)
-}
-
-// headingSlug 生成与 MyGo、GitHub 一致的标题 slug。
-func headingSlug(text string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(text)) {
-		switch {
-		case r == ' ':
-			b.WriteByte('-')
-		case r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r):
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// ParseOutline parses Markdown with PreviewExtensions and extracts headings with deduplicated GitHub slugs.
+// ParseOutline parses Markdown with PreviewExtensions and extracts heading text and source lines.
 func ParseOutline(src string, version uint64) OutlineIndex {
 	src = NormalizePreviewMarkdown(src)
 	doc := parser.New(PreviewExtensions)
 	doc.Set(src)
 
-	idx := OutlineIndex{
-		Version:   version,
-		SlugToOrd: make(map[string]int),
-	}
-	seen := make(map[string]int)
+	idx := OutlineIndex{Version: version}
 
 	// Track line numbers incrementally in a single forward scan across src.
 	line := 1
@@ -80,56 +51,15 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 			cursor = b.Start
 		}
 		text := strings.TrimSpace(parser.PlainText(doc.Inlines(i)))
-		base := headingSlug(text)
-		slug := base
-		for _, taken := seen[slug]; taken; _, taken = seen[slug] {
-			seen[base]++
-			slug = base + "-" + strconv.Itoa(seen[base])
-		}
-		seen[slug] = 0
-
 		ord := len(idx.Items)
 		idx.Items = append(idx.Items, HeadingItem{
 			Ordinal:    ord,
 			Level:      b.Level,
 			Text:       text,
-			Slug:       slug,
 			SourceLine: line,
 		})
-		if slug != "" {
-			idx.SlugToOrd[slug] = ord
-		}
 	}
 	return idx
-}
-
-// ResolveAnchorBlock resolves internal outline anchors ("mdx-h:<ord>") and deduplicated slugs against doc.
-func ResolveAnchorBlock(doc *parser.Document, idx OutlineIndex, name string) int {
-	if raw, ok := strings.CutPrefix(name, anchorPrefix); ok {
-		ord, err := strconv.Atoi(raw)
-		if err != nil || ord < 0 {
-			return -1
-		}
-		return nthHeadingBlock(doc, ord)
-	}
-	if ord, ok := idx.SlugToOrd[strings.ToLower(name)]; ok {
-		return nthHeadingBlock(doc, ord)
-	}
-	return -1
-}
-
-func nthHeadingBlock(doc *parser.Document, ord int) int {
-	seen := 0
-	for i := 1; i < doc.Len(); i++ {
-		if doc.Block(i).Kind != parser.Heading {
-			continue
-		}
-		if seen == ord {
-			return i
-		}
-		seen++
-	}
-	return -1
 }
 
 // HeadingAtLine returns the ordinal of the last heading at or above 1-based line, or -1 if none.

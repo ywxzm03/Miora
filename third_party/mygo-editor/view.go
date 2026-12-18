@@ -21,12 +21,13 @@ import (
 // with the colors of their tokens, in the bold and italic faces their
 // styles ask for. An editor has one; a diff one per side.
 type view struct {
-	buf      *Buffer
-	text     rope.Text
-	version  uint64
-	hl       Highlighter // the buffer's, as of the last frame
-	hlGen    int         // counts the highlighters the view had
-	readOnly bool
+	buf        *Buffer
+	text       rope.Text
+	version    uint64
+	hl         Highlighter // the buffer's, as of the last frame
+	hlGen      int         // counts the highlighters the view had
+	readOnly   bool
+	lineStarts []int
 
 	font       Font
 	style      text.Style
@@ -113,10 +114,10 @@ type view struct {
 	// (State.SetLineStyles), laid out by the views of styleViews, one per
 	// font and line height, which styleGen marks in use; stylesDirty asks
 	// for the heights of their rows again (refreshLineHeights).
-	lineStyles  []appLineStyle
-	styleViews  map[lineStyleKey]*view
-	styleGen    int
-	stylesDirty bool
+	lineStyles, styleScratch []appLineStyle
+	styleViews               map[lineStyleKey]*view
+	styleGen                 int
+	stylesDirty              bool
 }
 
 // inlay is text shown in a line at an offset, as an inlay hint or a
@@ -536,6 +537,7 @@ func (v *view) setBuffer(b *Buffer) {
 		return
 	}
 	v.buf = b
+	v.lineStarts = nil
 	v.text, v.version = b.snapshot()
 	v.hl = nil
 	v.lines.m = nil
@@ -559,6 +561,7 @@ func (v *view) sync(moved func(cs []change)) {
 	}
 	old := v.text
 	v.text, v.version = text, version
+	v.lineStarts = v.lineStarts[:0]
 	if !ok || len(v.inlays) > 0 || len(v.repls) > 0 || len(v.lineStyles) > 0 {
 		// What moves with the text in the lines laid out: lay them out anew.
 		v.lines.m = nil
@@ -1003,6 +1006,7 @@ func (v *view) display(l *lineLayout) {
 		l.disp, l.segs = s, nil
 		return
 	}
+	l.segs = slices.Grow(l.segs, 2*(len(l.reps)+len(inl))+1)
 	var b strings.Builder
 	b.Grow(len(s) + 8)
 	col := 0
@@ -1055,8 +1059,7 @@ func (v *view) display(l *lineLayout) {
 		if i >= len(s) {
 			break
 		}
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == '\t' {
+		if s[i] == '\t' {
 			flush(i)
 			w := v.tabSize - col%v.tabSize
 			if col >= maxTabColumn {
@@ -1066,9 +1069,11 @@ func (v *view) display(l *lineLayout) {
 			b.WriteString(spaces(w))
 			col += w
 			textFrom = i + 1
-		} else {
-			col++
+			i++
+			continue
 		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		col++
 		i += size
 	}
 	flush(len(s))
@@ -1104,7 +1109,8 @@ func (l *lineLayout) toDisp(col int, after bool) int {
 		return col
 	}
 	out := len(l.disp)
-	for i := len(l.segs) - 1; i >= 0; i-- {
+	end := sort.Search(len(l.segs), func(i int) bool { return l.segs[i].from > col })
+	for i := end - 1; i >= 0; i-- {
 		s := l.segs[i]
 		switch s.kind {
 		case segText:
