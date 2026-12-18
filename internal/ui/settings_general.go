@@ -609,7 +609,7 @@ func settingsTypographyPreview(a *app.App) {
 		s.Overflow(s.Clip),
 	).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			ui.Text(l10n.T("简约克制，专注于文字本身。")).Unselectable().Style(s.Dynamic(func() s.Attr {
+			ui.Text(l10n.T("以微笑之名，天使的请柬")).Unselectable().Style(s.Dynamic(func() s.Attr {
 				gen := a.Settings.Get().General.Normalized()
 				return s.Of(
 					s.Font(editorFontFamily(gen.FontFamily)),
@@ -621,7 +621,7 @@ func settingsTypographyPreview(a *app.App) {
 					s.Ellipsis("…"),
 				)
 			}))
-			ui.Text(l10n.T("适合长时间沉浸阅读与写作的黑白灰视觉节奏。")).Unselectable().Style(s.Dynamic(func() s.Attr {
+			ui.Text(l10n.T("愿你能够驱散所有不愿")).Unselectable().Style(s.Dynamic(func() s.Attr {
 				gen := a.Settings.Get().General.Normalized()
 				return s.Of(
 					s.Font(editorFontFamily(gen.FontFamily)),
