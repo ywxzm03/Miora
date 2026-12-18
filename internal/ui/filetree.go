@@ -204,16 +204,9 @@ func tempSectionDivider(a *app.App) {
 		s.Align(s.Center),
 	).OnHover(hovered.Set).Children(func() {
 		ui.Row().Label(l10n.T("临时打开 · 重启后清空")).Tooltip(l10n.T("临时打开 · 重启后清空")).Style(
-			s.Align(s.Center), s.Gap(4), s.NoShrink(true),
+			s.Align(s.Center), s.NoShrink(true),
 		).Children(func() {
 			ui.Icon(iconHourglass).Style(s.Width(11), s.Height(11), s.TextColor(appPalette.TextMuted))
-			ui.Text(l10n.T("临时打开")).Style(
-				s.FontSize(11),
-				s.FontWeight(s.Weight(500)),
-				s.LetterSpacing(0.2),
-				s.TextColor(appPalette.TextMuted),
-				s.NoWrap(true),
-			).Unselectable()
 		})
 		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(appPalette.Hairline))
 		ui.Show(hovered, func() {

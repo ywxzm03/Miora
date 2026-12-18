@@ -34,7 +34,7 @@ const modeChangeToast = "mode-change"
 func renderWorkspaceToast(t ui.ToastParts) {
 	background, foreground := s.Palette.Inverse, s.Palette.InverseText
 	border := s.LightDark(s.RGBA(255, 255, 255, 0.10), s.RGBA(0, 0, 0, 0.14))
-	if t.Type == modeChangeToast {
+	if t.Type == modeChangeToast || t.Title == l10n.T("已保存") {
 		background = ld("#FFFFFF", "#343438")
 		foreground = ld("#1D1D1F", "#F5F5F7")
 		border = appPalette.PopoverBorder

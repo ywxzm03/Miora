@@ -132,7 +132,6 @@ var enCatalog = map[string]string{
 	"从列表移除":              "Remove from List",
 	"从临时打开移除 %s":         "Remove %s from Temporary",
 	"清空临时打开":             "Clear Temporary",
-	"临时打开":               "Temporary",
 	"临时打开 · 重启后清空":       "Temporary · Cleared on restart",
 	"原路径已失效":             "Original path unavailable",
 	"选择新建文件夹位置":          "Choose New Folder Location",

@@ -570,7 +570,8 @@ func TestModeSwitchToastsKeepLightBackground(t *testing.T) {
 		{a.ToggleTypewriterMode, "已开启打字机模式", light},
 		{a.ToggleImmersiveMode, "已退出沉浸模式", light},
 		{a.ToggleTypewriterMode, "已关闭打字机模式", light},
-		{func() { a.NotifyStatus("已保存") }, "已保存", color.RGBA{R: 29, G: 29, B: 31, A: 255}},
+		{func() { a.NotifyStatus("已保存") }, "已保存", light},
+		{func() { a.NotifyStatus("保存失败") }, "保存失败", color.RGBA{R: 29, G: 29, B: 31, A: 255}},
 	} {
 		step.change()
 		tt.Frame()
