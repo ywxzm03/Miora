@@ -80,6 +80,7 @@ func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, imme
 		ui.DynamicOn(a.ActiveTabID.Get, func(tabID string) {
 			tab := a.TabByID(tabID)
 			if tab == nil {
+				workspaceEmptyView()
 				return
 			}
 
