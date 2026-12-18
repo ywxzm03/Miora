@@ -325,7 +325,7 @@ func main() {
 
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Miora",
-			Width:           1160,
+			Width:           mdxui.DefaultWindowWidth,
 			Height:          760,
 			MinWidth:        680,
 			MinHeight:       460,

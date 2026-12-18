@@ -24,7 +24,7 @@ const (
 var (
 	generalFontSizeOptions     = []int{13, 14, 15, 16, 17, 18, 19, 20, 22, 24}
 	generalLineHeightOptions   = []float32{1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.2}
-	generalReadingWidthOptions = []int{680, 760, 820, 900, 980, 1060, 1140, 1220}
+	generalReadingWidthOptions = []int{600, 640, 680, 720, settings.DefaultReadingWidth, 820, 900, 980, 1060}
 
 	loadSystemFontFamilies = ui.FontFamilies
 )

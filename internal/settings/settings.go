@@ -171,7 +171,7 @@ const (
 	DefaultLineHeight   = float32(1.7)
 	MinLineHeight       = float32(1.2)
 	MaxLineHeight       = float32(2.4)
-	DefaultReadingWidth = 900
+	DefaultReadingWidth = 760
 	MinReadingWidth     = 600
 	MaxReadingWidth     = 1400
 

@@ -39,8 +39,6 @@ const (
 	readerImmersiveTopPaddingRatio float32 = 0.08
 	readerTopFadeOverlap           float32 = 32
 	editorHorizontalPadding        float32 = 28
-	readerNormalTextMaxWidth       float32 = 820
-	readerImmersiveTextMaxWidth    float32 = 900
 	previewVirtualizeAfterBytes            = 128 << 10
 	previewVirtualizeListItems             = 200
 )
@@ -64,15 +62,6 @@ func readerTopFadeOpacity(immersive, windowHeight, scrollY float32) float32 {
 
 func readerEdgeFadeOpacity(distance, padding, fadeHeight float32) float32 {
 	return min(1, max(0, distance-padding)/fadeHeight)
-}
-
-func readerTextMaxWidth(readerWidth, immersive, horizontalPadding, immersiveCap float32) float32 {
-	if immersiveCap <= 0 {
-		immersiveCap = readerImmersiveTextMaxWidth
-	}
-	normalCap := max(float32(480), immersiveCap-(readerImmersiveTextMaxWidth-readerNormalTextMaxWidth))
-	capWidth := normalCap + (immersiveCap-normalCap)*immersive
-	return min(max(0, readerWidth-2*horizontalPadding), capWidth)
 }
 
 func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, immersive *ui.Animated) {
@@ -399,12 +388,9 @@ func readerTabView(
 		wrap := ui.Box().Style(
 			s.Width(s.Fill),
 			s.MaxWidth(func() float32 {
-				immersiveCap := float32(a.Settings.Get().General.ReadingWidth)
-				return min(
-					readerWidth(),
-					readerTextMaxWidth(readerWidth(), immersive.Get(), editorHorizontalPadding, immersiveCap)+
-						2*editorHorizontalPadding,
-				)
+				base := float32(a.Settings.Get().General.ReadingWidth)
+				textWidth := base * (c.Size().Get().Width / DefaultWindowWidth)
+				return min(readerWidth(), textWidth+2*editorHorizontalPadding)
 			}),
 			s.Height(s.Fill),
 			s.Padding(readerTopPadding, editorHorizontalPadding, 0, editorHorizontalPadding),

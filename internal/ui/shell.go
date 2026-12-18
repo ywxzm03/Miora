@@ -29,6 +29,9 @@ var (
 	)
 )
 
+// DefaultWindowWidth is also the reference width for document layout.
+const DefaultWindowWidth = 1160
+
 const modeChangeToast = "mode-change"
 
 func renderWorkspaceToast(t ui.ToastParts) {

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 func TestSidebarModeTransition(t *testing.T) {
@@ -215,7 +216,7 @@ func TestWorkspaceTransitionsKeepReaderMounted(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
-func TestImmersiveModeExpandsReaderWidth(t *testing.T) {
+func TestReaderWidthScalesWithWindow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "width.md")
 	source := "# 标题\n\n" + strings.Repeat("甲", 50) + "[终点](https://example.com)\n"
 	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
@@ -224,37 +225,46 @@ func TestImmersiveModeExpandsReaderWidth(t *testing.T) {
 
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)
-	tt := ui.NewTester(NewView(a), 1080, 700)
+	tt := ui.NewTester(NewView(a), DefaultWindowWidth, 700)
 	a.OpenFile(path)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 
-	editor, ok := tt.AccessByRole(ui.RoleTextField, "")
-	if !ok {
-		t.Fatal("missing editor")
+	checkEditor := func(wantWidth, wantCenter float32) ui.Rect {
+		t.Helper()
+		editor, ok := tt.AccessByRole(ui.RoleTextField, "")
+		if !ok {
+			t.Fatal("missing editor")
+		}
+		bounds := editor.Bounds
+		if abs(bounds.W-wantWidth) > 1 || abs(bounds.Center().X-wantCenter) > 0.5 {
+			t.Fatalf("editor bounds = %+v, want width %g and center X %g", bounds, wantWidth, wantCenter)
+		}
+		return bounds
 	}
-	if want := readerHeaderMinHeight + readerTopPadding; editor.Bounds.Y != want {
-		t.Fatalf("normal editor top = %g, want %g", editor.Bounds.Y, want)
+	if bounds := checkEditor(760, 710); bounds.Y != readerHeaderMinHeight+readerTopPadding {
+		t.Fatalf("normal editor top = %g, want %g", bounds.Y, readerHeaderMinHeight+readerTopPadding)
 	}
-	normalEditorWidth := editor.Bounds.W
+
+	tt.Resize(700, 700)
+	checkEditor(384, 480)
+
+	tt.Resize(1740, 700)
+	checkEditor(1140, 1000)
 
 	a.ToggleImmersiveMode()
 	tt.Advance(workspaceMotion.Duration)
 	immersiveTop := readerImmersiveTopPaddingForHeight(700)
-	editor, ok = tt.AccessByRole(ui.RoleTextField, "")
-	if !ok {
-		t.Fatal("missing immersive editor")
+	if bounds := checkEditor(1140, 870); bounds.Y != immersiveTop {
+		t.Fatalf("immersive editor top = %g, want %g", bounds.Y, immersiveTop)
 	}
-	if editor.Bounds.Y != immersiveTop {
-		t.Fatalf("immersive editor top = %g, want %g", editor.Bounds.Y, immersiveTop)
-	}
-	if editor.Bounds.W <= normalEditorWidth+100 {
-		t.Fatalf("immersive editor width = %g, want more than %g", editor.Bounds.W, normalEditorWidth+100)
-	}
-	if delta := editor.Bounds.W - readerImmersiveTextMaxWidth; delta < -0.5 || delta > 0.5 {
-		t.Fatalf("immersive editor width = %g, want %g", editor.Bounds.W, readerImmersiveTextMaxWidth)
-	}
-	if center := editor.Bounds.X + editor.Bounds.W/2; center < 539.5 || center > 540.5 {
-		t.Fatalf("immersive editor center = %g, want 540", center)
-	}
+
+	tt.Resize(DefaultWindowWidth, 700)
+	checkEditor(760, 580)
+
+	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.ReadingWidth = 820 })
+	tt.Frame()
+	checkEditor(820, 580)
+	tt.Resize(1740, 700)
+	checkEditor(1230, 870)
 	assertNoReactiveIssues(t, tt)
 }
