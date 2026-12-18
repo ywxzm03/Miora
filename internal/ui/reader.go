@@ -187,11 +187,13 @@ func bannerButton(label string, onClick func()) {
 		s.Background(appPalette.ControlBg),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(appPalette.BorderSubtle),
+		s.BorderColor(appPalette.ButtonBorder),
+		controlElevation(),
 		s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(appPalette.HoverBg)),
+		s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
+		s.Pressed(s.Background(appPalette.ControlPressedBg), s.Scale(0.97)),
 	).OnClick(onClick).Children(func() {
-		ui.Text(label).Style(s.FontSize(12), s.TextColor(appPalette.TextPrimary))
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Weight(500)), s.TextColor(appPalette.TextPrimary))
 	})
 }
 

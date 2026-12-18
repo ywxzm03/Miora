@@ -193,14 +193,14 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 	in.Label(l10n.T("重命名")).Style(
 		s.Grow(1),
 		s.MinWidth(0),
-		s.Height(24),
-		s.Padding(2, 6),
+		s.Height(22),
+		s.Padding(1, 6),
 		s.Radius(5),
 		s.Overflow(s.Clip),
 		s.Background(appPalette.SurfaceElevated),
 		s.BorderWidth(1.5),
 		s.BorderColor(popoverMenuAccentBlue),
-		s.FontSize(14),
+		s.FontSize(13),
 		s.FontWeight(s.Weight(400)),
 		s.TextColor(appPalette.TextPrimary),
 		s.CaretColor(appPalette.TextPrimary),
@@ -263,18 +263,38 @@ func workspaceDeleteDialog(a *app.App, deleting *ui.Signal[fileActionTarget], ta
 		})
 	}
 
-	panel.Label(title).Style(s.Width(360), s.Padding(18), s.Gap(12)).Children(func() {
-		ui.Text(title).Style(s.FontSize(16), s.FontWeight(s.Semibold))
-		ui.Text(message).Style(s.FontSize(13.5), s.TextColor(appPalette.TextSecondary), s.LineHeight(1.5))
+	panel.Label(title).Style(
+		s.Width(360),
+		s.Padding(20),
+		s.Gap(12),
+		s.Radius(14),
+		s.Background(appPalette.SurfaceElevated),
+		s.BorderWidth(1),
+		s.BorderStyle(s.Solid),
+		s.BorderColor(appPalette.PopoverBorder),
+		popoverElevation(),
+	).Children(func() {
+		ui.Text(title).Style(s.FontSize(15.5), s.FontWeight(s.Semibold), s.TextColor(appPalette.TextPrimary))
+		ui.Text(message).Style(s.FontSize(13), s.TextColor(appPalette.TextSecondary), s.LineHeight(1.5))
 		ui.Show(func() bool { return failure.Get() != "" }, func() {
 			ui.Text(failure).Style(s.TextColor(appPalette.DangerText), s.FontSize(12))
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button(l10n.T("取消")).Disabled(busy).OnClick(func() { deleting.Set(fileActionTarget{}) })
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.MarginTop(4)).Children(func() {
+			ui.Button(l10n.T("取消")).Disabled(busy).Style(
+				s.Radius(appPalette.CardRadius),
+				s.Background(appPalette.ControlBg),
+				s.BorderWidth(1),
+				s.BorderColor(appPalette.ButtonBorder),
+				s.TextColor(appPalette.TextPrimary),
+				s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
+				s.Pressed(s.Background(appPalette.ControlPressedBg), s.Scale(0.97)),
+			).OnClick(func() { deleting.Set(fileActionTarget{}) })
 			ui.Button(l10n.T("确认删除")).Disabled(busy).Style(
+				s.Radius(appPalette.CardRadius),
 				s.Background(s.Hex("#DC2626")),
 				s.TextColor(s.RGB(255, 255, 255)),
 				s.Hover(s.Background(s.Hex("#B91C1C"))),
+				s.Pressed(s.Background(s.Hex("#991B1B")), s.Scale(0.97)),
 			).OnClick(confirm).Focus()
 		})
 	})

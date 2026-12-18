@@ -21,7 +21,7 @@ const (
 	liveTableMinColumn   = 32
 	liveTableColumnSlack = 2
 	liveTableReadColumns = 4
-	liveTableRadius      = 6
+	liveTableRadius      = 8
 	liveTableMargin      = 8
 )
 

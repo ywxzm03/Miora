@@ -31,7 +31,9 @@ func (l *liveReader) renderLiveImages(block liveBlock) {
 		loadImageItem(l.ctx.images, l.ctx.baseDir, item, l.ctx.onMediaLoad, func(result imageLoadResult, retry func()) {
 			styles := l.imageZoomStyles(block.start, itemIndex, item, width, result)
 			styles.wrapper = append(l.imageAlignPose(block, itemIndex), styles.wrapper...)
-			l.liveImageItem(item, source, width, result, retry, openLiveImageWindow, styles,
+			l.liveImageItem(item, source, width, result, retry, func(title string, src ui.ImageSource) {
+				openLiveImageWindowWithTheme(title, src, l.shortcutSettings().General.Theme)
+			}, styles,
 				block.start, itemIndex == 0, itemIndex == len(block.images.Items)-1)
 		})
 	})
@@ -620,10 +622,10 @@ func (l *liveReader) liveImageBlockTarget(item mdxmd.ImageItem) (liveBlock, int,
 func liveImagePanelStyle(panel ui.Element, width float32) {
 	const exitTime = 110 * time.Millisecond
 	panel.Style(
-		s.Width(width), s.Padding(6), s.Gap(4), s.Radius(10),
+		s.Width(width), s.Padding(6), s.Gap(4), s.Radius(appPalette.PopoverRadius),
 		s.Background(appPalette.SurfaceElevated), s.BorderWidth(1), s.BorderStyle(s.Solid),
-		s.BorderColor(appPalette.BorderSubtle),
-		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: appPalette.PopoverShadow2}),
+		s.BorderColor(appPalette.PopoverBorder),
+		popoverElevation(),
 		ui.Animate(&ui.Transition{
 			Animation:    ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut},
 			ExitDuration: exitTime, ExitEase: ui.EaseOut,
@@ -669,7 +671,7 @@ func copyLiveImage(c *ui.Context, src ui.ImageSource) {
 	})
 }
 
-func openLiveImageWindow(title string, src ui.ImageSource) {
+func openLiveImageWindowWithTheme(title string, src ui.ImageSource, themeMode string) {
 	if !mygo.App.IsReady() {
 		return
 	}
@@ -682,8 +684,9 @@ func openLiveImageWindow(title string, src ui.ImageSource) {
 		Title:           title,
 		Width:           1100,
 		Height:          760,
-		BackgroundColor: "#FFFFFF",
+		BackgroundColor: "light-dark(#FFFFFF, #1C1C1E)",
 		Content: ui.View(func() {
+			applyWindowTheme(ui.Current(), themeMode)
 			ui.Shortcut(ui.Cmd, ui.KeyW, closeWindow)
 			ui.Shortcut(0, ui.KeyEscape, closeWindow)
 			liveImageViewer(title, src)

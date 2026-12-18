@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	outlineRowHeight  = 36
-	outlinePillHeight = 32
+	outlineRowHeight  = 30
+	outlinePillHeight = 28
 )
 
 var outlinePillSlide = ui.Animate(&ui.Transition{
@@ -49,7 +49,7 @@ func outlineTreeView(a *app.App, vb *viewBridge) {
 			ui.ScrollView().Style(
 				s.Width(s.Fill),
 				s.Height(s.Fill),
-				s.Padding(6, 10, 16, 12),
+				s.Padding(4, 8, 14, 10),
 			).Children(func() {
 				ui.Column().Style(s.Width(s.Fill)).Children(func() {
 					outlineSelectionPill(tab, rowsMemo.Get)
@@ -85,7 +85,7 @@ func outlineSelectionPill(tab *app.Tab, rows func() []mdxmd.OutlineRow) {
 			s.Left(func() float32 { return float32(selected.Get().depth) * outlineGuideSpec.indent }),
 			s.Right(0),
 			s.Height(outlinePillHeight),
-			s.Radius(appPalette.PillRadius),
+			s.Radius(appPalette.RowRadius),
 			s.Background(appPalette.SelectionBg),
 			outlinePillSlide,
 		)
@@ -108,9 +108,9 @@ func outlineRowView(a *app.App, vb *viewBridge, row mdxmd.OutlineRow, isActive *
 			s.Grow(1),
 			s.MinWidth(0),
 			s.Height(outlinePillHeight),
-			s.Padding(0, 14, 0, 10),
+			s.Padding(0, 10, 0, 9),
 			s.Align(s.Center),
-			s.Radius(appPalette.PillRadius),
+			s.Radius(appPalette.RowRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		ui.Row().Role(ui.RoleButton).Label(row.Item.Text).AccessSelected(func() bool {

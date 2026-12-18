@@ -343,77 +343,78 @@ func settingsGeneralView(a *app.App) {
 	ui.ScrollView().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-		s.Padding(16, 26, 24, 26),
+		s.Padding(10, 26, 16, 26),
 	).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
-			settingsGeneralGroupView(l10n.T("外观与语言"), func() {
-				settingsGeneralRow(l10n.T("主题"), false, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			settingsCardGroup(l10n.T("外观与语言"), false, func() {
+				settingsRow(l10n.T("主题"), "", false, func() {
 					ui.Select(themeSignal, generalThemeOptions()).Label(l10n.T("主题")).Style(
 						s.MinWidth(0),
 						s.Width(settingsControlWidth),
 						s.Height(30),
-						s.Radius(8),
+						s.Radius(appPalette.CardRadius),
 						s.FontSize(12.5),
 					)
 				})
-				settingsGeneralRow(l10n.T("语言"), true, func() {
+				settingsRow(l10n.T("语言"), "", true, func() {
 					ui.Select(languageSignal, generalLanguageOptions()).Label(l10n.T("语言")).Style(
 						s.MinWidth(0),
 						s.Width(settingsControlWidth),
 						s.Height(30),
-						s.Radius(8),
+						s.Radius(appPalette.CardRadius),
 						s.FontSize(12.5),
 					)
 				})
 			})
 
-			settingsGeneralGroupView(l10n.T("阅读与排版"), func() {
-				settingsGeneralRow(l10n.T("字体风格"), false, func() {
+			settingsCardGroup(l10n.T("阅读与排版"), false, func() {
+				settingsTypographyPreview(a)
+				settingsRow(l10n.T("字体风格"), "", true, func() {
 					settingsFontPicker(fontFamilySignal, fontOptionsSignal)
 				})
-				settingsGeneralRow(l10n.T("字体大小"), true, func() {
+				settingsRow(l10n.T("字体大小"), "", true, func() {
 					ui.Select(fontSizeSignal, func() []string {
 						return intPxOptionLabels(generalFontSizeOptions, a.Settings.Peek().General.FontSize)
 					}).Label(l10n.T("字体大小")).Style(
 						s.MinWidth(0),
 						s.Width(settingsControlWidth),
 						s.Height(30),
-						s.Radius(8),
+						s.Radius(appPalette.CardRadius),
 						s.FontSize(12.5),
 					)
 				})
-				settingsGeneralRow(l10n.T("行高"), true, func() {
+				settingsRow(l10n.T("行高"), "", true, func() {
 					ui.Select(lineHeightSignal, func() []string {
 						return lineHeightOptionLabels(generalLineHeightOptions, a.Settings.Peek().General.LineHeight)
 					}).Label(l10n.T("行高")).Style(
 						s.MinWidth(0),
 						s.Width(settingsControlWidth),
 						s.Height(30),
-						s.Radius(8),
+						s.Radius(appPalette.CardRadius),
 						s.FontSize(12.5),
 					)
 				})
-				settingsGeneralRow(l10n.T("阅读宽度"), true, func() {
+				settingsRow(l10n.T("阅读宽度"), "", true, func() {
 					ui.Select(readingWidthSignal, func() []string {
 						return intPxOptionLabels(generalReadingWidthOptions, a.Settings.Peek().General.ReadingWidth)
 					}).Label(l10n.T("阅读宽度")).Style(
 						s.MinWidth(0),
 						s.Width(settingsControlWidth),
 						s.Height(30),
-						s.Radius(8),
+						s.Radius(appPalette.CardRadius),
 						s.FontSize(12.5),
 					)
 				})
 			})
 
-			settingsGeneralGroupView(l10n.T("编辑"), func() {
-				settingsGeneralRow(l10n.T("光标动效"), false, func() {
+			settingsCardGroup(l10n.T("编辑"), false, func() {
+				settingsRow(l10n.T("光标动效"), l10n.T("移动光标时使用平滑过渡动效"), false, func() {
 					ui.Switch(cursorMotionSignal, "").Label(l10n.T("光标动效"))
 				})
-				settingsGeneralRow(l10n.T("自动保存"), true, func() {
+				settingsRow(l10n.T("自动保存"), l10n.T("编辑停顿后自动将更改写入磁盘"), true, func() {
 					ui.Switch(autoSaveSignal, "").Label(l10n.T("自动保存"))
 				})
-				settingsGeneralRow(l10n.T("新建项常驻"), true, func() {
+				settingsRow(l10n.T("新建项常驻"), l10n.T("新建的文件和文件夹直接加入笔记区"), true, func() {
 					ui.Switch(persistNewItemsSignal, "").Label(l10n.T("新建项常驻"))
 				})
 			})
@@ -456,13 +457,15 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 			s.Gap(6),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
-			s.Radius(8),
+			s.Radius(appPalette.CardRadius),
 			s.Background(appPalette.ControlBg),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
 			s.BorderColor(appPalette.ButtonBorder),
+			controlElevation(),
 			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(appPalette.HoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
+			s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
+			s.Pressed(s.Background(appPalette.ControlPressedBg), s.Scale(0.98)),
 		).
 		OnClick(func() {
 			open.Set(!open.Peek())
@@ -485,12 +488,12 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 			s.Width(settingsFontPickerMenuWidth),
 			s.Padding(6),
 			s.Gap(6),
-			s.Radius(10),
+			s.Radius(appPalette.PopoverRadius),
 			s.Background(appPalette.SurfaceElevated),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(appPalette.BorderSubtle),
-			s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: appPalette.PopoverShadow2}),
+			s.BorderColor(appPalette.PopoverBorder),
+			popoverElevation(),
 		)
 
 		ui.Box().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
@@ -502,11 +505,12 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 					s.Width(s.Fill),
 					s.Height(30),
 					s.Padding(0, 26, 0, 28),
-					s.Radius(7),
-					s.Background(appPalette.SidebarBg),
+					s.Radius(6),
+					s.Background(appPalette.HoverBg),
 					s.BorderWidth(1),
 					s.BorderStyle(s.Solid),
 					s.BorderColor(appPalette.BorderSubtle),
+					s.Focused(s.Background(appPalette.ControlBg), s.BorderColor(appPalette.FocusBorder)),
 					s.TextColor(appPalette.TextPrimary),
 					s.CaretColor(appPalette.TextPrimary),
 					s.FontSize(12.5),
@@ -596,51 +600,38 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4})
 }
 
-func settingsGeneralGroupView(title string, rows func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Text(title).Style(
-			s.Padding(0, 4),
-			s.FontSize(12),
-			s.FontWeight(s.Weight(600)),
-			s.TextColor(appPalette.TextMuted),
-		)
-
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Radius(12),
-			s.Background(appPalette.CardBg),
-			s.BorderWidth(1),
-			s.BorderStyle(s.Solid),
-			s.BorderColor(appPalette.BorderSubtle),
-		).Children(rows)
-	})
-}
-
-func settingsGeneralRow(title string, divider bool, control func()) {
-	rowStyle := s.Of(
+func settingsTypographyPreview(a *app.App) {
+	ui.Box().Label(l10n.T("排版预览")).Style(
 		s.Width(s.Fill),
-		s.Height(46),
-		s.Padding(0, 14),
-		s.Gap(12),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-	)
-	if divider {
-		rowStyle = s.Of(
-			rowStyle,
-			s.BorderWidth(1, 0, 0, 0),
-			s.BorderStyle(s.Solid),
-			s.BorderColor(appPalette.BorderSubtle),
-		)
-	}
-	ui.Row().Style(rowStyle).Children(func() {
-		ui.Text(title).Style(
-			s.Grow(1),
-			s.MinWidth(0),
-			s.FontSize(13.5),
-			s.FontWeight(s.Weight(500)),
-			s.TextColor(appPalette.TextPrimary),
-		)
-		ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(control)
+		s.Padding(10, 16),
+		s.Background(appPalette.EditorBg),
+		s.Radius(11, 11, 0, 0),
+		s.Overflow(s.Clip),
+	).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			ui.Text(l10n.T("简约克制，专注于文字本身。")).Unselectable().Style(s.Dynamic(func() s.Attr {
+				gen := a.Settings.Get().General.Normalized()
+				return s.Of(
+					s.Font(editorFontFamily(gen.FontFamily)),
+					s.FontSize(min(18, float32(gen.FontSize))),
+					s.LineHeight(min(1.5, gen.LineHeight)),
+					s.FontWeight(s.Weight(600)),
+					s.TextColor(appPalette.TextPrimary),
+					s.SingleLine(true),
+					s.Ellipsis("…"),
+				)
+			}))
+			ui.Text(l10n.T("适合长时间沉浸阅读与写作的黑白灰视觉节奏。")).Unselectable().Style(s.Dynamic(func() s.Attr {
+				gen := a.Settings.Get().General.Normalized()
+				return s.Of(
+					s.Font(editorFontFamily(gen.FontFamily)),
+					s.FontSize(max(11.5, min(14, float32(gen.FontSize)-3))),
+					s.LineHeight(min(1.45, gen.LineHeight)),
+					s.TextColor(appPalette.TextSecondary),
+					s.SingleLine(true),
+					s.Ellipsis("…"),
+				)
+			}))
+		})
 	})
 }

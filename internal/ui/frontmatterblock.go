@@ -49,7 +49,7 @@ func frontmatterBlockView(format, body string, th *markdown.Theme) {
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
 			s.BorderColor(th.CodeBlockBorder),
-			s.Radius(6),
+			s.Radius(appPalette.CardRadius),
 			s.Overflow(s.Clip),
 			s.LetterSpacing(0),
 			s.Cursor(s.CursorDefault),

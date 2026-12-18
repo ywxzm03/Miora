@@ -17,22 +17,22 @@ type guideSpec struct {
 var (
 	// 文件树引导线
 	fileGuideSpec = guideSpec{
-		indent:      22,
-		railOffset:  8,
-		tailEnd:     22,
-		curveRadius: 7,
-		strokeWidth: 1.25,
-		stubStartY:  10.5,
+		indent:      18,
+		railOffset:  7,
+		tailEnd:     18,
+		curveRadius: 6,
+		strokeWidth: 1,
+		stubStartY:  9,
 	}
 
 	// 大纲引导线
 	outlineGuideSpec = guideSpec{
-		indent:      24,
-		railOffset:  12,
-		tailEnd:     22.5,
-		curveRadius: 6.5,
-		strokeWidth: 1.25,
-		stubStartY:  13,
+		indent:      18,
+		railOffset:  10,
+		tailEnd:     17,
+		curveRadius: 5.5,
+		strokeWidth: 1,
+		stubStartY:  10,
 	}
 )
 
@@ -106,7 +106,7 @@ func selectableRowTextStyle(active bool) s.Attr {
 		w = s.Weight(500)
 	}
 	return s.Of(
-		s.FontSize(14),
+		s.FontSize(13),
 		s.FontWeight(w),
 		s.SingleLine(true),
 		s.Ellipsis("..."),

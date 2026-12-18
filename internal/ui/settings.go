@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	settingsNavRowHeight  = 38
-	settingsNavPillHeight = 34
-	settingsNavGap        = 4
+	settingsNavRowHeight  = 34
+	settingsNavPillHeight = 32
+	settingsNavGap        = 3
 )
 
 var (
@@ -75,30 +75,45 @@ func NewSettingsView(a *app.App) func() {
 
 		ui.Shortcut(ui.Cmd, ui.KeyW, a.CloseSettings)
 
-		ui.ToastViewport(func(v ui.Element) {
+		ui.ToastViewportBase(func(v ui.Element) {
 			v.Style(s.AlignSelf(s.Center), s.Margin(s.AutoMargin, 16, 22, 16))
-		})
+		}, renderWorkspaceToast)
+		initialStatusSeq := a.StatusSeq.Peek()
 		ui.Watch(a.StatusSeq.Get, func(seq, prev uint64) {
-			if seq == 0 || seq == prev {
+			if seq == 0 || seq == prev || seq == initialStatusSeq {
 				return
 			}
+			initialStatusSeq = 0
 			msg := a.StatusMessage.Peek()
 			if msg == "" {
 				return
 			}
-			c.AddToast(ui.Toast{
+			toast := ui.Toast{
 				ID:      "mdx-settings-status",
 				Title:   msg,
 				Timeout: 2200 * time.Millisecond,
-			})
+			}
+			if a.StatusModeChange.Peek() {
+				toast.Type = modeChangeToast
+			}
+			c.AddToast(toast)
 		})
 
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(appPalette.EditorBg)).Children(func() {
+		vibrant := c.Vibrancy()
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Height(s.Fill),
+			s.Background(func() s.Color {
+				if vibrant.Get() {
+					return s.Transparent
+				}
+				return appPalette.EditorBg
+			}),
+		).Children(func() {
 			ui.DynamicOn(a.Lang.Get, func(_ l10n.Lang) {
 				ui.Row().Style(
 					s.Width(s.Fill),
 					s.Height(s.Fill),
-					s.Background(appPalette.EditorBg),
 				).Children(func() {
 					settingsSidebarView(a)
 					settingsContentPaneView(a)
@@ -109,15 +124,16 @@ func NewSettingsView(a *app.App) func() {
 }
 
 func settingsSidebarView(a *app.App) {
-	bar := ui.Current().TitleBar()
+	c := ui.Current()
+	bar := c.TitleBar()
 	ui.Column().Style(
 		s.Width(196),
 		s.Height(s.Fill),
 		s.NoShrink(true),
-		s.Background(appPalette.SidebarBg),
+		s.Background(sidebarSurfaceBackground(c)),
 		s.BorderWidth(0, 1, 0, 0),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(appPalette.BorderSubtle),
+		s.BorderColor(appPalette.Hairline),
 	).Children(func() {
 		// macOS 隐藏标题栏时为红绿灯预留占位；设置窗口固定居中，不开启拖拽
 		ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
@@ -170,7 +186,7 @@ func settingsSidebarView(a *app.App) {
 						return float32(idx*(settingsNavRowHeight+settingsNavGap) + (settingsNavRowHeight-settingsNavPillHeight)/2)
 					}),
 					s.Height(settingsNavPillHeight),
-					s.Radius(10),
+					s.Radius(appPalette.RowRadius),
 					s.Background(appPalette.SelectionBg),
 					settingsNavPillMotion,
 				)
@@ -183,11 +199,12 @@ func settingsSidebarView(a *app.App) {
 						ui.Row().Role(ui.RoleTab).Label(label).AccessSelected(active).Style(
 							s.Width(s.Fill),
 							s.Height(settingsNavRowHeight),
-							s.Padding(0, 12),
-							s.Gap(10),
+							s.Padding(0, 10),
+							s.Gap(9),
 							s.Align(s.Center),
-							s.Radius(10),
+							s.Radius(appPalette.RowRadius),
 							s.Cursor(s.CursorPointer),
+							s.Pressed(s.Background(appPalette.PressedBg)),
 							s.Dynamic(func() s.Attr {
 								if active() {
 									return s.TextColor(appPalette.TextPrimary)
@@ -197,13 +214,13 @@ func settingsSidebarView(a *app.App) {
 						).OnClick(func() {
 							a.SelectSettingsSection(it.section)
 						}).Children(func() {
-							ui.Icon(it.icon).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+							ui.Icon(it.icon).Style(s.Width(15), s.Height(15), s.NoShrink(true))
 							ui.Text(label).Style(s.Dynamic(func() s.Attr {
 								w := s.Weight(450)
 								if active() {
 									w = s.Weight(600)
 								}
-								return s.Of(s.FontSize(13.5), s.FontWeight(w), s.NoWrap(true))
+								return s.Of(s.FontSize(13), s.FontWeight(w), s.NoWrap(true))
 							}))
 						})
 					}
@@ -273,6 +290,78 @@ func settingsContentPaneView(a *app.App) {
 	})
 }
 
+func settingsCardGroup(title string, clip bool, rows func()) {
+	cardStyle := s.Of(
+		s.Width(s.Fill),
+		s.Radius(12),
+		s.Background(appPalette.CardBg),
+		s.BorderWidth(1),
+		s.BorderStyle(s.Solid),
+		s.BorderColor(appPalette.BorderSubtle),
+		cardElevation(),
+	)
+	if clip {
+		cardStyle = s.Of(cardStyle, s.Overflow(s.Clip))
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Text(title).Style(
+			s.Padding(0, 4),
+			s.FontSize(12),
+			s.FontWeight(s.Weight(600)),
+			s.LetterSpacing(0.2),
+			s.TextColor(appPalette.TextMuted),
+		)
+		ui.Column().Style(cardStyle).Children(rows)
+	})
+}
+
+func settingsRow(title, subtitle string, divider bool, control func()) {
+	rowStyle := s.Of(
+		s.Width(s.Fill),
+		s.Padding(0, 16),
+		s.Gap(14),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+	)
+	if subtitle != "" {
+		rowStyle = s.Of(rowStyle, s.MinHeight(46), s.Padding(7, 16))
+	} else {
+		rowStyle = s.Of(rowStyle, s.Height(40))
+	}
+	if divider {
+		rowStyle = s.Of(
+			rowStyle,
+			s.BorderWidth(1, 0, 0, 0),
+			s.BorderStyle(s.Solid),
+			s.BorderColor(appPalette.Hairline),
+		)
+	}
+	ui.Row().Style(rowStyle).Children(func() {
+		if subtitle != "" {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(title).Style(
+					s.FontSize(13.5),
+					s.FontWeight(s.Weight(500)),
+					s.TextColor(appPalette.TextPrimary),
+				)
+				ui.Text(subtitle).Style(
+					s.FontSize(12),
+					s.TextColor(appPalette.TextMuted),
+				)
+			})
+		} else {
+			ui.Text(title).Style(
+				s.Grow(1),
+				s.MinWidth(0),
+				s.FontSize(13.5),
+				s.FontWeight(s.Weight(500)),
+				s.TextColor(appPalette.TextPrimary),
+			)
+		}
+		ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(control)
+	})
+}
+
 func settingsSecondaryButton(label string, icon *ui.SVG, onClick func()) {
 	ui.Row().Label(label).Role(ui.RoleButton).Style(
 		s.Height(30),
@@ -280,15 +369,17 @@ func settingsSecondaryButton(label string, icon *ui.SVG, onClick func()) {
 		s.Gap(6),
 		s.Align(s.Center),
 		s.Justify(s.Center),
-		s.Radius(8),
+		s.Radius(appPalette.CardRadius),
 		s.Background(appPalette.ControlBg),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
 		s.BorderColor(appPalette.ButtonBorder),
-		s.TextColor(appPalette.TextSecondary),
+		controlElevation(),
+		s.TextColor(appPalette.TextPrimary),
 		s.Cursor(s.CursorPointer),
 		s.NoShrink(true),
-		s.Hover(s.Background(appPalette.HoverBg), s.BorderColor(appPalette.ButtonBorderHover), s.TextColor(appPalette.TextPrimary)),
+		s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
+		s.Pressed(s.Background(appPalette.ControlPressedBg), s.Scale(0.97)),
 	).OnClick(onClick).Children(func() {
 		if icon != nil {
 			ui.Icon(icon).Style(s.Width(13), s.Height(13))

@@ -79,6 +79,7 @@ func immersiveExitControl(a *app.App, controlsHovered func() bool) {
 			s.Gap(headerControlGap),
 			s.Align(s.Center),
 			s.ZIndex(2),
+			hoverRevealMotion,
 		).Children(func() {
 			typewriterToggleButton(a)
 			immersiveToggleButton(a, true)
@@ -115,18 +116,30 @@ var headerControlsMotion = s.Of(
 func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func() float32) {
 	isActive := ui.NewSelector(a.ActiveTabID)
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(headerGap), s.Align(s.Center), headerControlsMotion).Children(func() {
-		ui.Row().Role(ui.RoleTabList).Style(
-			s.Grow(1),
-			s.MinWidth(0),
-			s.Height(s.Fill),
-			s.Gap(4),
-			s.Align(s.Center),
-			s.Overflow(s.ScrollX),
-		).Children(func() {
-			ui.For(a.Tabs, func(tab *app.Tab) string { return tab.ID }, func(tab *app.Tab) {
-				tabItemView(a, tab, isActive, tabWidth)
+		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if len(a.Tabs.Peek()) <= 1 || p.Preferences().ReduceTransparency {
+				return
+			}
+			const fadeW float32 = 16
+			if r.W <= fadeW*2 {
+				return
+			}
+			p.FillGradient(ui.Rect{X: r.X + r.W - fadeW, Y: r.Y, W: fadeW, H: r.H}, ui.LinearGradient{
+				From: appPalette.EditorBg.Alpha(0), To: appPalette.EditorBg, Angle: 90,
+			}, 0)
+		}).Children(func() {
+			ui.Row().Role(ui.RoleTabList).Scrollbars(false).Style(
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+				s.Gap(3),
+				s.Align(s.Center),
+				s.Overflow(s.ScrollX),
+			).Children(func() {
+				ui.For(a.Tabs, func(tab *app.Tab) string { return tab.ID }, func(tab *app.Tab) {
+					tabItemView(a, tab, isActive, tabWidth)
+				})
+				ui.Box().DragWindow().Style(s.Grow(1), s.MinWidth(24), s.Height(s.Fill))
 			})
-			ui.Box().DragWindow().Style(s.Grow(1), s.MinWidth(24), s.Height(s.Fill))
 		})
 
 		// 预留控件宽度，避免悬停时标签栏位移
@@ -134,14 +147,16 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 			ui.Row().Style(s.Width(headerControlWidth), s.Gap(headerControlGap), s.Align(s.Center), s.NoShrink(true)).
 				Children(func() {
 					ui.Show(controlsHovered, func() {
-						ui.Box().Label(l10n.T("切换侧边栏")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
-							a.ToggleSidebarOpen()
-						}).Children(func() {
-							ui.Icon(iconSidebarToggle).Style(s.Width(17), s.Height(17))
-						})
+						ui.Row().Style(s.Gap(headerControlGap), s.Align(s.Center), hoverRevealMotion).Children(func() {
+							ui.Box().Label(l10n.T("切换侧边栏")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
+								a.ToggleSidebarOpen()
+							}).Children(func() {
+								ui.Icon(iconSidebarToggle).Style(s.Width(16), s.Height(16))
+							})
 
-						typewriterToggleButton(a)
-						immersiveToggleButton(a, false)
+							typewriterToggleButton(a)
+							immersiveToggleButton(a, false)
+						})
 					})
 				})
 		})
@@ -158,10 +173,10 @@ func typewriterToggleButton(a *app.App) {
 	})).OnClick(a.ToggleTypewriterMode).Children(func() {
 		ui.DynamicOn(a.TypewriterMode.Get, func(on bool) {
 			if on {
-				ui.Icon(iconTypewriterOn).Style(s.Width(17), s.Height(17))
+				ui.Icon(iconTypewriterOn).Style(s.Width(16), s.Height(16))
 				return
 			}
-			ui.Icon(iconTypewriterOff).Style(s.Width(17), s.Height(17))
+			ui.Icon(iconTypewriterOff).Style(s.Width(16), s.Height(16))
 		})
 	})
 }
@@ -172,7 +187,7 @@ func immersiveToggleButton(a *app.App, exit bool) {
 		icon = iconImmersiveExit
 	}
 	ui.Box().Label(l10n.T("切换沉浸模式")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleImmersiveMode).Children(func() {
-		ui.Icon(icon).Style(s.Width(17), s.Height(17))
+		ui.Icon(icon).Style(s.Width(16), s.Height(16))
 	})
 }
 
@@ -183,21 +198,23 @@ var tabSlide = ui.Animate(&ui.Transition{
 
 func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWidth func() float32) {
 	c := ui.Current()
+	hovered := ui.NewSignal(false)
+	closeHovered := ui.NewSignal(false)
 	displayTitle := ui.NewMemo(func() string {
 		return fitTabTitle(c, tab.Title, max(1, tabWidth()-tabChromeWidth))
 	})
 	ui.Row().Role(ui.RoleTab).Label(l10n.F("标签 %s", tab.Title)).Style(tabSlide, s.Dynamic(func() s.Attr {
 		base := s.Of(
-			s.Height(30),
+			s.Height(28),
 			s.Padding(0, tabPaddingRight, 0, tabPaddingLeft),
 			s.Gap(tabItemGap),
 			s.Align(s.Center),
-			s.Radius(appPalette.CardRadius),
+			s.Radius(appPalette.RowRadius),
 			s.NoShrink(true),
 			s.Cursor(s.CursorPointer),
 		)
 		return selectablePillStyle(isActive.Is(tab.ID), base)
-	})).PopoverMenu(func(m *ui.Menu) {
+	})).OnHover(hovered.Set).PopoverMenu(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		if !a.IsNotePath(tab.Path) {
 			m.Item(l10n.T("导入到笔记")).OnClick(func() { a.ImportPath(tab.Path) })
@@ -269,15 +286,29 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 		ui.Box().Label(l10n.F("关闭 %s", tab.Title)).Role(ui.RoleButton).Style(
 			s.Width(tabCloseWidth),
 			s.Height(18),
-			s.Radius(4),
+			s.Radius(5),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.TextColor(appPalette.TextMuted),
 			s.Hover(s.Background(appPalette.BorderSubtle), s.TextColor(appPalette.TextPrimary)),
-		).OnClick(func() {
+			s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.92)),
+		).OnHover(closeHovered.Set).OnClick(func() {
 			a.RequestCloseTab(tab.ID)
 		}).Children(func() {
-			ui.Icon(iconClose).Style(s.Width(11), s.Height(11))
+			showCloseIcon := func() bool {
+				return hovered.Get() || closeHovered.Get() || isActive.Is(tab.ID)
+			}
+			ui.Icon(iconClose).Style(
+				s.Width(11),
+				s.Height(11),
+				ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}}),
+				s.Opacity(func() float32 {
+					if showCloseIcon() {
+						return 1
+					}
+					return 0
+				}),
+			)
 		})
 	})
 }

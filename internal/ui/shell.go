@@ -13,8 +13,12 @@ import (
 )
 
 var (
-	workspaceMotion        = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
-	outlineScrollMotion    = ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.EaseOut}
+	workspaceMotion     = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
+	outlineScrollMotion = ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.EaseOut}
+	hoverRevealMotion   = s.Of(
+		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}}),
+		s.Enter(s.Opacity(0)),
+	)
 	settingsBackdropMotion = s.Of(
 		ui.Animate(&ui.Transition{
 			Opacity:   true,
@@ -29,15 +33,19 @@ const modeChangeToast = "mode-change"
 
 func renderWorkspaceToast(t ui.ToastParts) {
 	background, foreground := s.Palette.Inverse, s.Palette.InverseText
+	border := s.LightDark(s.RGBA(255, 255, 255, 0.10), s.RGBA(0, 0, 0, 0.14))
 	if t.Type == modeChangeToast {
-		background, foreground = s.Hex("#F4F4F5"), s.Hex("#18181B")
+		background = ld("#FFFFFF", "#343438")
+		foreground = ld("#1D1D1F", "#F5F5F7")
+		border = appPalette.PopoverBorder
 	}
 	t.Root.Style(
-		s.Padding(8, 14), s.Radius(8), s.MaxWidth(480),
+		s.Padding(7, 16), s.Radius(appPalette.PillRadius), s.MaxWidth(480),
 		s.Background(background), s.TextColor(foreground),
-		s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.2)}),
+		s.BorderWidth(1), s.BorderStyle(s.Solid), s.BorderColor(border),
+		popoverElevation(),
 	)
-	ui.Text(t.Title).Style(s.FontWeight(s.Medium))
+	ui.Text(t.Title).Style(s.FontSize(13), s.FontWeight(s.Weight(500)))
 }
 
 // viewBridge coordinates reader and sidebar actions and shared document renderers.
@@ -173,10 +181,16 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 			}
 		})
 
+		vibrant := c.Vibrancy()
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
-			s.Background(appPalette.EditorBg),
+			s.Background(func() s.Color {
+				if vibrant.Get() {
+					return s.Transparent
+				}
+				return appPalette.EditorBg
+			}),
 		).Children(func() {
 			ui.DynamicOn(a.Lang.Get, func(_ l10n.Lang) {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -238,7 +252,15 @@ func workspaceView(a *app.App, vb *viewBridge) {
 					Children(func() { sidebarView(a, vb) })
 			})
 		})
-		reader := ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0))
+		reader := ui.Column().Style(
+			s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.Background(appPalette.EditorBg),
+			s.Dynamic(func() s.Attr {
+				if reveal.Get() > 0 {
+					return s.Of(s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.Hairline))
+				}
+				return s.Attr{}
+			}),
+		)
 		reader.OnHover(pointerInReader.Set).OnPointerMove(func(x, y float32) {
 			wx, wy := reader.LocalToWindow(x, y)
 			pointer.Set(ui.Point{X: wx, Y: wy})

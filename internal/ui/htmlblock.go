@@ -45,7 +45,7 @@ func detailsBlockView(det mdxmd.DetailsBlock, blockStartLine int, ctx *previewRe
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
 			s.BorderColor(appPalette.BorderSubtle),
-			s.Radius(6),
+			s.Radius(appPalette.CardRadius),
 			s.Overflow(s.Clip),
 			s.Cursor(s.CursorDefault),
 		).
@@ -298,7 +298,7 @@ func previewTableView(tbl mdxmd.HTMLTable, inlines [][]parser.Inline, ctx *previ
 				s.BorderWidth(1),
 				s.BorderStyle(s.Solid),
 				s.BorderColor(border),
-				s.Radius(th.FontSize*0.3),
+				s.Radius(appPalette.CardRadius),
 				s.Overflow(s.Clip),
 				s.NoShrink(true),
 			).

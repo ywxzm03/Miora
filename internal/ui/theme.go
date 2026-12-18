@@ -16,111 +16,163 @@ func ld(light, dark string) s.Color {
 
 // palette 定义应用浅色与深色双主题的语义配色与尺寸常量。
 type palette struct {
-	SidebarBg          s.Color
-	EditorBg           s.Color
-	CardBg             s.Color
-	SurfaceElevated    s.Color
-	ControlBg          s.Color
-	ControlHoverBg     s.Color
-	PillBg             s.Color
-	SelectionBg        s.Color
-	HoverBg            s.Color
-	RowHoverBg         s.Color
-	TextPrimary        s.Color
-	TextSecondary      s.Color
-	TextMuted          s.Color
-	HeaderIcon         s.Color
-	OutlineToggleIcon  s.Color
-	Chevron            s.Color
-	FolderIcon         s.Color
-	GuideLine          s.Color
-	DirtyDot           s.Color
-	BorderSubtle       s.Color
-	ButtonBorder       s.Color
-	ButtonBorderHover  s.Color
-	BrandTileBg        s.Color
-	PrimaryButtonHover s.Color
-	PrimaryText        s.Color
-	CodeBlockHeaderBg  s.Color
-	ConflictBg         s.Color
-	ConflictBorder     s.Color
-	DangerBg           s.Color
-	DangerBorder       s.Color
-	DangerText         s.Color
-	SuccessIcon        s.Color
-	BackdropOverlay    s.Color
-	PopoverBorder      s.Color
-	PopoverShadow1     s.Color
-	PopoverShadow2     s.Color
-	PopoverSeparator   s.Color
-	PillRadius         float32
-	CardRadius         float32
-	TopBarMinHeight    float32
+	SidebarBg            s.Color
+	EditorBg             s.Color
+	CardBg               s.Color
+	SurfaceElevated      s.Color
+	ControlBg            s.Color
+	ControlHoverBg       s.Color
+	ControlPressedBg     s.Color
+	PillBg               s.Color
+	SelectionBg          s.Color
+	HoverBg              s.Color
+	PressedBg            s.Color
+	RowHoverBg           s.Color
+	TextPrimary          s.Color
+	TextSecondary        s.Color
+	TextMuted            s.Color
+	HeaderIcon           s.Color
+	OutlineToggleIcon    s.Color
+	Chevron              s.Color
+	FolderIcon           s.Color
+	GuideLine            s.Color
+	DirtyDot             s.Color
+	BorderSubtle         s.Color
+	Hairline             s.Color
+	ButtonBorder         s.Color
+	ButtonBorderHover    s.Color
+	FocusBorder          s.Color
+	BrandTileBg          s.Color
+	PrimaryButtonHover   s.Color
+	PrimaryButtonPressed s.Color
+	PrimaryText          s.Color
+	CodeBlockHeaderBg    s.Color
+	ConflictBg           s.Color
+	ConflictBorder       s.Color
+	DangerBg             s.Color
+	DangerBorder         s.Color
+	DangerText           s.Color
+	SuccessIcon          s.Color
+	BackdropOverlay      s.Color
+	PopoverBorder        s.Color
+	PopoverShadow1       s.Color
+	PopoverShadow2       s.Color
+	InnerRimHighlight    s.Color
+	ControlShadow        s.Color
+	PopoverSeparator     s.Color
+	PillRadius           float32
+	CardRadius           float32
+	RowRadius            float32
+	PopoverRadius        float32
+	TopBarMinHeight      float32
 }
 
 var appPalette = palette{
-	SidebarBg:          ld("#F8F8FA", "#151619"),
-	EditorBg:           ld("#FFFFFF", "#1B1C1F"),
-	CardBg:             ld("#FBFBFC", "#202125"),
-	SurfaceElevated:    ld("#FFFFFF", "#232428"),
-	ControlBg:          ld("#FFFFFF", "#24252A"),
-	ControlHoverBg:     ld("#FAFAFC", "#2B2D34"),
-	PillBg:             ld("#EAEAEF", "#2A2C32"),
-	SelectionBg:        ld("#E4E4E9", "#2F3138"),
-	HoverBg:            ld("#F1F1F4", "#26272C"),
-	RowHoverBg:         ld("#F4F4F7", "#272930"),
-	TextPrimary:        ld("#2C2C31", "#ECEEF2"),
-	TextSecondary:      ld("#55555B", "#A8ACB6"),
-	TextMuted:          ld("#84848A", "#7C808B"),
-	HeaderIcon:         ld("#3C3C40", "#C8CCD5"),
-	OutlineToggleIcon:  ld("#828288", "#8B909C"),
-	Chevron:            ld("#3A3A3E", "#B4B8C2"),
-	FolderIcon:         ld("#9CA1AF", "#7D8596"),
-	GuideLine:          ld("#C8C7CC", "#383A42"),
-	DirtyDot:           ld("#3B82F6", "#60A5FA"),
-	BorderSubtle:       ld("#EAEAEF", "#2B2D33"),
-	ButtonBorder:       ld("#E2E2E8", "#35373F"),
-	ButtonBorderHover:  ld("#D4D4DC", "#474A54"),
-	BrandTileBg:        ld("#2C2C31", "#ECEEF2"),
-	PrimaryButtonHover: ld("#45454B", "#FFFFFF"),
-	PrimaryText:        ld("#FFFFFF", "#1B1C1F"),
-	CodeBlockHeaderBg:  ld("#F2F2F5", "#1F2026"),
-	ConflictBg:         ld("#FEF9E7", "#2D2514"),
-	ConflictBorder:     ld("#F3DF99", "#5C481C"),
-	DangerBg:           ld("#FEF2F2", "#2D1A1C"),
-	DangerBorder:       ld("#FECACA", "#6B262B"),
-	DangerText:         ld("#B91C1C", "#FCA5A5"),
-	SuccessIcon:        ld("#16A34A", "#4ADE80"),
-	BackdropOverlay:    s.LightDark(s.RGBA(18, 18, 24, 0.22), s.RGBA(0, 0, 0, 0.52)),
-	PopoverBorder:      s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(255, 255, 255, 0.12)),
-	PopoverShadow1:     s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(0, 0, 0, 0.30)),
-	PopoverShadow2:     s.LightDark(s.RGBA(0, 0, 0, 0.11), s.RGBA(0, 0, 0, 0.48)),
-	PopoverSeparator:   ld("#E5E5E7", "#32343D"),
-	PillRadius:         999,
-	CardRadius:         8,
-	TopBarMinHeight:    44,
+	SidebarBg:            ld("#F8F8FA", "#161618"),
+	EditorBg:             ld("#FFFFFF", "#1C1C1E"),
+	CardBg:               ld("#FBFBFC", "#222224"),
+	SurfaceElevated:      ld("#FFFFFF", "#262629"),
+	ControlBg:            ld("#FFFFFF", "#2C2C2E"),
+	ControlHoverBg:       ld("#FAFAFC", "#343437"),
+	ControlPressedBg:     ld("#EFEFF3", "#3D3D41"),
+	PillBg:               ld("#EAEAEF", "#2A2A2E"),
+	SelectionBg:          ld("#E4E4E9", "#303034"),
+	HoverBg:              ld("#F1F1F4", "#28282C"),
+	PressedBg:            ld("#E4E4E9", "#36363B"),
+	RowHoverBg:           ld("#F4F4F7", "#26262A"),
+	TextPrimary:          ld("#2C2C31", "#F5F5F7"),
+	TextSecondary:        ld("#55555B", "#A1A1A6"),
+	TextMuted:            ld("#84848A", "#78787D"),
+	HeaderIcon:           ld("#3C3C40", "#C7C7CC"),
+	OutlineToggleIcon:    ld("#828288", "#8B909C"),
+	Chevron:              ld("#3A3A3E", "#8E8E93"),
+	FolderIcon:           ld("#9CA1AF", "#8E8E93"),
+	GuideLine:            ld("#C8C7CC", "#383A42"),
+	DirtyDot:             ld("#3B82F6", "#60A5FA"),
+	BorderSubtle:         ld("#EAEAEF", "#2E2E33"),
+	Hairline:             ld("#EAEAEF", "#2A2A2F"),
+	ButtonBorder:         ld("#E2E2E8", "#3A3A40"),
+	ButtonBorderHover:    ld("#D4D4DC", "#4B4B52"),
+	FocusBorder:          ld("#D4D4DC", "#AEAEB2"),
+	BrandTileBg:          ld("#2C2C31", "#F5F5F7"),
+	PrimaryButtonHover:   ld("#45454B", "#FFFFFF"),
+	PrimaryButtonPressed: ld("#1F1F24", "#D1D1D6"),
+	PrimaryText:          ld("#FFFFFF", "#1C1C1E"),
+	CodeBlockHeaderBg:    ld("#F2F2F5", "#202023"),
+	ConflictBg:           ld("#FEF9E7", "#2D2514"),
+	ConflictBorder:       ld("#F3DF99", "#5C481C"),
+	DangerBg:             ld("#FEF2F2", "#2D1A1C"),
+	DangerBorder:         ld("#FECACA", "#6B262B"),
+	DangerText:           ld("#B91C1C", "#FCA5A5"),
+	SuccessIcon:          ld("#16A34A", "#4ADE80"),
+	BackdropOverlay:      s.LightDark(s.RGBA(18, 18, 24, 0.22), s.RGBA(0, 0, 0, 0.50)),
+	PopoverBorder:        s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(255, 255, 255, 0.12)),
+	PopoverShadow1:       s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(0, 0, 0, 0.32)),
+	PopoverShadow2:       s.LightDark(s.RGBA(0, 0, 0, 0.11), s.RGBA(0, 0, 0, 0.52)),
+	InnerRimHighlight:    s.LightDark(s.RGBA(255, 255, 255, 0.72), s.RGBA(255, 255, 255, 0.08)),
+	ControlShadow:        s.LightDark(s.RGBA(0, 0, 0, 0.04), s.RGBA(0, 0, 0, 0.26)),
+	PopoverSeparator:     ld("#E5E5E7", "#323238"),
+	PillRadius:           999,
+	CardRadius:           8,
+	RowRadius:            7,
+	PopoverRadius:        12,
+	TopBarMinHeight:      40,
 }
 
-var selectionHoverBackground = s.Hover(s.Background(appPalette.HoverBg))
+var (
+	selectionHoverBackground = s.Hover(s.Background(appPalette.HoverBg))
+	selectionPressBackground = s.Pressed(s.Background(appPalette.PressedBg))
+)
 
 func selectablePillStyle(active bool, base s.Attr) s.Attr {
 	if active {
-		return s.Of(base, s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary))
+		return s.Of(base, s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary), selectionPressBackground)
 	}
-	return s.Of(base, selectionHoverBackground, s.TextColor(appPalette.TextSecondary))
+	return s.Of(base, selectionHoverBackground, selectionPressBackground, s.TextColor(appPalette.TextSecondary))
+}
+
+func popoverElevation() s.Attr {
+	return s.Shadow(
+		s.BoxShadow{Y: 1, Blur: 0, Color: appPalette.InnerRimHighlight, Inset: true},
+		s.BoxShadow{Y: 2, Blur: 8, Color: appPalette.PopoverShadow1},
+		s.BoxShadow{Y: 10, Blur: 26, Color: appPalette.PopoverShadow2},
+	)
+}
+
+func controlElevation() s.Attr {
+	return s.Shadow(
+		s.BoxShadow{Y: 1, Blur: 0, Color: appPalette.InnerRimHighlight, Inset: true},
+		s.BoxShadow{Y: 1, Blur: 2, Color: appPalette.ControlShadow},
+	)
+}
+
+func cardElevation() s.Attr {
+	return s.Shadow(
+		s.BoxShadow{Y: 1, Blur: 0, Color: appPalette.InnerRimHighlight, Inset: true},
+	)
+}
+
+func sidebarSurfaceBackground(c *ui.Context) func() s.Color {
+	vibrant := c.Vibrancy()
+	return func() s.Color {
+		if vibrant.Get() && c.Theme().Dark {
+			return s.Transparent
+		}
+		return appPalette.SidebarBg
+	}
 }
 
 const (
-	markdownLetterSpacing float32 = 0.4
+	markdownLetterSpacing float32 = 0.15
 	listLineHeight        float32 = 1.58
 	listLooseSpacing      float32 = 0.62
 	listBulletSize        float32 = 8
 )
 
 var (
-	listMarkerColor     = ld("#787878", "#9EA3B0")
+	listMarkerColor     = ld("#787878", "#8E8E93")
 	editorDarkBlue      = ld("#1554B3", "#7CB7FF")
-	editorURLColor      = ld("#000000", "#E6E8EE")
+	editorURLColor      = ld("#000000", "#E5E5EA")
 	editorURLHoverColor = ld("#389BFF", "#60A5FA")
 )
 
@@ -158,18 +210,18 @@ func markdownCodeColors() *markdown.CodeColors {
 }
 
 func markdownTheme() *markdown.Theme {
-	headingInk := ld("#2C2C32", "#F2F3F6")
+	headingInk := ld("#2C2C32", "#F5F5F7")
 	return &markdown.Theme{
 		FontSize:       17,
 		LineHeight:     1.7,
 		CodeFont:       "monospace",
 		CodeLineHeight: 1.55,
-		Text:           ld("#44444A", "#D8DBE2"),
+		Text:           ld("#44444A", "#E5E5EA"),
 		Muted:          appPalette.TextMuted,
 		Link:           ld("#2563EB", "#60A5FA"),
-		Strong:         ld("#29292E", "#F4F5F7"),
+		Strong:         ld("#29292E", "#FFFFFF"),
 		StrongWeight:   s.Bold,
-		Code:           ld("#3A3A40", "#E6E8EE"),
+		Code:           ld("#3A3A40", "#EAEAEF"),
 		CodeBackground: ld("#E6E6EB", "#2B2D35"),
 		CodeSize:       0.875,
 		InlineCodeSize: 0.88,
@@ -177,7 +229,7 @@ func markdownTheme() *markdown.Theme {
 		ItemSpacing:    0.22,
 		ListIndent:     1.6,
 		QuoteBar:       ld("#DCDCE0", "#434652"),
-		QuoteText:      ld("#6B6B72", "#A5AAB6"),
+		QuoteText:      ld("#6B6B72", "#A1A1A6"),
 		QuoteBarWidth:  3.5,
 		Alerts: [5]markdown.Color{
 			ld("#0969DA", "#58A6FF"),
@@ -187,23 +239,23 @@ func markdownTheme() *markdown.Theme {
 			ld("#D1242F", "#F85149"),
 		},
 		Rule:                ld("#EAEAEF", "#30323B"),
-		CodeBlockBackground: ld("#F7F7F9", "#16171B"),
-		CodeBlockBorder:     ld("#EAEAEF", "#2B2D33"),
+		CodeBlockBackground: ld("#F7F7F9", "#171719"),
+		CodeBlockBorder:     ld("#EAEAEF", "#2E2E33"),
 		CodeBlockRadius:     8,
 		CodeBlockPadding:    0.9,
 		CodeColors:          markdownCodeColors(),
 		TableBorder:         ld("#E5E5EA", "#33353E"),
-		TableHeader:         ld("#F7F7F8", "#23252B"),
+		TableHeader:         ld("#F7F7F8", "#232326"),
 		TableCellPadding:    [2]float32{0.75, 0.5},
-		Mark:                s.LightDark(s.RGBA(250, 204, 21, 0.35), s.RGBA(234, 179, 8, 0.28)),
+		Mark:                s.LightDark(s.RGBA(250, 204, 21, 0.35), s.RGBA(234, 179, 8, 0.26)),
 		Checkbox:            ld("#2563EB", "#3B82F6"),
 		Headings: [6]markdown.HeadingStyle{
-			{Size: 2.75, Weight: s.Bold, Color: headingInk, Top: 0.9, Bottom: 0.65},
-			{Size: 2.15, Weight: s.Bold, Color: headingInk, Top: 1.4, Bottom: 0.55},
-			{Size: 1.75, Weight: s.Bold, Color: headingInk, Top: 1.25, Bottom: 0.45},
-			{Size: 1.55, Weight: s.Bold, Color: headingInk, Top: 1.15, Bottom: 0.4},
-			{Size: 1.34, Weight: s.Weight(650), Color: ld("#45454B", "#DCDFE6"), Top: 1.05, Bottom: 0.34},
-			{Size: 1.16, Weight: s.Weight(600), Color: appPalette.TextSecondary, Top: 0.98, Bottom: 0.3},
+			{Size: 2.15, Weight: s.Bold, Color: headingInk, Top: 0.85, Bottom: 0.55},
+			{Size: 1.60, Weight: s.Bold, Color: headingInk, Top: 1.3, Bottom: 0.45},
+			{Size: 1.34, Weight: s.Weight(650), Color: headingInk, Top: 1.15, Bottom: 0.38},
+			{Size: 1.18, Weight: s.Weight(620), Color: headingInk, Top: 1.05, Bottom: 0.34},
+			{Size: 1.10, Weight: s.Weight(600), Color: ld("#45454B", "#E5E5EA"), Top: 0.95, Bottom: 0.28},
+			{Size: 1.04, Weight: s.Weight(600), Color: appPalette.TextSecondary, Top: 0.9, Bottom: 0.26},
 		},
 	}
 }
@@ -289,7 +341,7 @@ func topBarHeight(bar ui.TitleBar) float32 {
 	return max(appPalette.TopBarMinHeight, bar.Height, bar.Bottom)
 }
 
-const readerHeaderMinHeight float32 = 32
+const readerHeaderMinHeight float32 = 38
 
 func readerHeaderHeight(bar ui.TitleBar) float32 {
 	return max(readerHeaderMinHeight, bar.Height, bar.Bottom)
@@ -301,13 +353,14 @@ func iconButtonStyle() s.Attr {
 	return s.Of(
 		s.Width(iconButtonSize),
 		s.Height(iconButtonSize),
-		s.Radius(8),
+		s.Radius(appPalette.RowRadius),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.NoShrink(true),
 		s.Cursor(s.CursorPointer),
 		s.TextColor(appPalette.TextSecondary),
 		s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary)),
+		s.Pressed(s.Background(appPalette.PressedBg), s.TextColor(appPalette.TextPrimary), s.Scale(0.95)),
 	)
 }
 
@@ -337,13 +390,13 @@ func newMioraLightTheme() *ui.Theme {
 
 func newMioraDarkTheme() *ui.Theme {
 	t := ui.DarkTheme()
-	t.Background = s.Hex("#1B1C1F")
-	t.Surface = s.Hex("#24252A")
-	t.SurfaceHover = s.Hex("#2C2E35")
-	t.SurfacePressed = s.Hex("#353841")
-	t.Border = s.Hex("#35373F")
-	t.Text = s.Hex("#ECEEF2")
-	t.TextMuted = s.Hex("#888C98")
+	t.Background = s.Hex("#1C1C1E")
+	t.Surface = s.Hex("#262629")
+	t.SurfaceHover = s.Hex("#303034")
+	t.SurfacePressed = s.Hex("#3A3A3F")
+	t.Border = s.Hex("#38383D")
+	t.Text = s.Hex("#F5F5F7")
+	t.TextMuted = s.Hex("#8E8E93")
 	t.Accent = popoverMenuAccentBlue
 	t.AccentHover = s.Hex("#1E88FF")
 	t.AccentPressed = s.Hex("#0066D6")
@@ -352,7 +405,9 @@ func newMioraDarkTheme() *ui.Theme {
 	t.Danger = s.Hex("#F87171")
 	t.Selection = s.RGBA(96, 165, 250, 0.32)
 	t.Focus = s.RGBA(59, 130, 246, 0.6)
-	t.Scrollbar = s.RGBA(255, 255, 255, 0.28)
+	t.Scrollbar = s.RGBA(255, 255, 255, 0.24)
+	t.Inverse = s.Hex("#F5F5F7")
+	t.InverseText = s.Hex("#1C1C1E")
 	return t
 }
 
@@ -367,11 +422,22 @@ func applyWindowTheme(c *ui.Context, mode string) {
 }
 
 func bindWindowTheme(c *ui.Context, a *app.App) {
+	vibrant := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vibrant.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Attr{}
+	}))
 	c.SetTooltipStyle(s.Of(
-		s.Background(ld("#FFFFFF", "#383838")),
+		s.Background(ld("#FFFFFF", "#343438")),
 		s.TextColor(appPalette.TextPrimary),
+		s.Radius(7),
 		s.BorderWidth(1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.PopoverBorder),
-		s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: appPalette.PopoverShadow2}),
+		s.Shadow(
+			s.BoxShadow{Y: 1, Blur: 0, Color: appPalette.InnerRimHighlight, Inset: true},
+			s.BoxShadow{Y: 3, Blur: 10, Color: appPalette.PopoverShadow2},
+		),
 	))
 	applyWindowTheme(c, a.Settings.Peek().General.Theme)
 	ui.Watch(func() string { return a.Settings.Get().General.Theme }, func(mode, prev string) {
@@ -386,25 +452,22 @@ func stylePopoverMenu(m *ui.Menu) {
 	m.Style(
 		s.MinWidth(176),
 		s.Padding(5),
-		s.Radius(12),
+		s.Radius(appPalette.PopoverRadius),
 		s.Background(appPalette.SurfaceElevated),
 		s.BorderWidth(1),
 		s.BorderColor(appPalette.PopoverBorder),
-		s.Shadow(
-			s.BoxShadow{Y: 2, Blur: 8, Color: appPalette.PopoverShadow1},
-			s.BoxShadow{Y: 10, Blur: 24, Color: appPalette.PopoverShadow2},
-		),
+		popoverElevation(),
 	)
 	m.ItemStyle(
 		s.Padding(3, 12),
-		s.MinHeight(25),
-		s.Radius(7),
+		s.MinHeight(26),
+		s.Radius(appPalette.RowRadius),
 		s.FontSize(13),
 		s.FontWeight(s.Weight(400)),
 	)
 	m.SeparatorStyle(
 		s.Height(1),
-		s.Margin(5, 12),
+		s.Margin(5, 10),
 		s.Background(appPalette.PopoverSeparator),
 	)
 }

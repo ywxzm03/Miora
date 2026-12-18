@@ -19,7 +19,10 @@ const (
 	createFolder     = "新建文件夹"
 )
 
-var fileFooterHover = s.Hover(s.Background(appPalette.SelectionBg))
+var (
+	fileFooterHover = s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary))
+	fileFooterPress = s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.96))
+)
 
 // fileFooterView 在文件页底部显示导入/新建、最近打开和文件操作三段工具栏。
 // 当侧栏为空时常驻显示，有条目后仅在悬停侧栏下部或菜单展开时显示。
@@ -49,8 +52,10 @@ func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 			return !a.HasRoots.Get() || hovered() || addMenu.Get() || recentMenu.Get() || actionsMenu.Get()
 		}, func() {
 			ui.Row().Style(
-				s.Width(s.Fill), s.Height(s.Fill), s.Background(appPalette.SidebarBg),
-				s.BorderWidth(1, 0, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(appPalette.BorderSubtle),
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 8), s.Gap(4), s.Align(s.Center),
+				s.Background(sidebarSurfaceBackground(c)),
+				s.BorderWidth(1, 0, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(appPalette.Hairline),
+				hoverRevealMotion,
 			).Children(func() {
 				fileAddMenu(a, addMenu)
 				fileRecentMenu(a, recentMenu)
@@ -62,25 +67,26 @@ func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 
 func fileAddMenu(a *app.App, open *ui.Signal[bool]) {
 	ui.Box().Label(l10n.T("导入与新建")).Tooltip(l10n.T("导入与新建")).Style(
-		s.Width(fileFooterHeight), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
-		s.BorderWidth(0, 1, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(appPalette.BorderSubtle),
-		s.TextColor(appPalette.TextSecondary), s.Cursor(s.CursorPointer), fileFooterHover,
+		s.Width(30), s.Height(30), s.Radius(appPalette.RowRadius), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.TextColor(appPalette.TextSecondary), s.Cursor(s.CursorPointer),
+		fileFooterHover, fileFooterPress,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		fileImportAndCreateMenuItems(m, a, fileFooterCreateBaseDir(a))
 	}, ui.PopoverMenuButtonOptions{
-		Open: open, Placement: ui.Placement{Side: ui.SideTop, Align: s.Start},
+		Open: open, Placement: ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 4},
 	}).Children(func() {
-		ui.Icon(iconPlus).Style(s.Width(16), s.Height(16))
+		ui.Icon(iconPlus).Style(s.Width(15), s.Height(15))
 	})
 }
 
 func fileRecentMenu(a *app.App, open *ui.Signal[bool]) {
 	c := ui.Current()
 	ui.Box().Label(l10n.T("最近打开")).Style(
-		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, 12),
+		s.Grow(1), s.MinWidth(0), s.Height(30), s.Padding(0, 10), s.Radius(appPalette.RowRadius),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		fileFooterHover,
+		s.TextColor(appPalette.TextSecondary), fileFooterHover, fileFooterPress,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		m.MaxWidth(folderMenuWidth).Style(s.Width(folderMenuWidth))
@@ -129,11 +135,11 @@ func fileRecentMenu(a *app.App, open *ui.Signal[bool]) {
 			})
 		}
 	}, ui.PopoverMenuButtonOptions{
-		Open: open, Placement: ui.Placement{Side: ui.SideTop},
+		Open: open, Placement: ui.Placement{Side: ui.SideTop, Offset: 4},
 	}).Children(func() {
 		ui.Text(l10n.T("最近打开")).Style(
-			s.Width(s.Fill), s.FontSize(13), s.TextAlign(s.Center),
-			s.SingleLine(true), s.Ellipsis("..."), s.TextColor(appPalette.TextSecondary),
+			s.Width(s.Fill), s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.TextAlign(s.Center),
+			s.SingleLine(true), s.Ellipsis("..."),
 		)
 	})
 }
@@ -154,9 +160,10 @@ func recentRemoveButton(path string, color func() s.Color, onRemove func()) {
 
 func fileActionsMenu(a *app.App, open *ui.Signal[bool]) {
 	ui.Box().Label(l10n.T("文件操作")).Style(
-		s.Width(fileFooterHeight), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
-		s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.BorderSubtle),
-		s.TextColor(appPalette.TextSecondary), s.Cursor(s.CursorPointer), fileFooterHover,
+		s.Width(30), s.Height(30), s.Radius(appPalette.RowRadius), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.TextColor(appPalette.TextSecondary), s.Cursor(s.CursorPointer),
+		fileFooterHover, fileFooterPress,
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		m.Item(l10n.T("打开文件")).Shortcut(ui.Cmd, ui.KeyO).OnClick(a.OpenFilesDialog)
@@ -176,9 +183,9 @@ func fileActionsMenu(a *app.App, open *ui.Signal[bool]) {
 			a.OpenSettings(settings.SectionGeneral)
 		})
 	}, ui.PopoverMenuButtonOptions{
-		Open: open, Placement: ui.Placement{Side: ui.SideTop, Align: s.End},
+		Open: open, Placement: ui.Placement{Side: ui.SideTop, Align: s.End, Offset: 4},
 	}).Children(func() {
-		ui.Icon(iconFileActions).Style(s.Width(16), s.Height(16))
+		ui.Icon(iconFileActions).Style(s.Width(15), s.Height(15))
 	})
 }
 

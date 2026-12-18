@@ -40,16 +40,13 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 	bar.Style(
 		s.Direction(s.Vertical),
 		s.Gap(6),
-		s.Padding(7, 8),
-		s.Radius(13),
+		s.Padding(6, 7),
+		s.Radius(appPalette.PopoverRadius),
 		s.Background(appPalette.SurfaceElevated),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
 		s.BorderColor(appPalette.PopoverBorder),
-		s.Shadow(
-			s.BoxShadow{Y: 2, Blur: 8, Color: appPalette.PopoverShadow1},
-			s.BoxShadow{Y: 8, Blur: 22, Color: appPalette.PopoverShadow2},
-		),
+		popoverElevation(),
 		findBarEnterMotion,
 	)
 
@@ -188,7 +185,7 @@ func findBarFieldStyle(focused *ui.Signal[bool], padLeft, padRight float32) s.At
 		s.MinWidth(0),
 		s.Height(findBarInputHeight),
 		s.Padding(0, padRight, 0, padLeft),
-		s.Radius(8),
+		s.Radius(6),
 		s.Background(appPalette.HoverBg),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
@@ -197,7 +194,7 @@ func findBarFieldStyle(focused *ui.Signal[bool], padLeft, padRight float32) s.At
 		s.FontSize(13),
 		s.Dynamic(func() s.Attr {
 			if focused.Get() {
-				return s.Of(s.Background(appPalette.ControlBg), s.BorderColor(appPalette.ButtonBorderHover))
+				return s.Of(s.Background(appPalette.ControlBg), s.BorderColor(appPalette.FocusBorder))
 			}
 			return s.BorderColor(appPalette.BorderSubtle)
 		}),
@@ -213,7 +210,7 @@ func findBarIconButton(label, tip string, enabled func() bool, onClick func(), i
 		Style(
 			s.Width(findBarIconBtnSize),
 			s.Height(findBarIconBtnSize),
-			s.Radius(7),
+			s.Radius(6),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.NoShrink(true),
@@ -228,7 +225,7 @@ func findBarIconButton(label, tip string, enabled func() bool, onClick func(), i
 				return s.Of(
 					s.TextColor(appPalette.TextSecondary),
 					s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary)),
-					s.Pressed(s.Background(appPalette.SelectionBg)),
+					s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.94)),
 				)
 			}),
 		).
@@ -249,7 +246,7 @@ func findBarActionButton(label, tip string, primary bool, enabled func() bool, o
 		Style(
 			s.Height(28),
 			s.Padding(0, 10),
-			s.Radius(7),
+			s.Radius(6),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.NoShrink(true),
@@ -277,6 +274,7 @@ func findBarActionButton(label, tip string, primary bool, enabled func() bool, o
 						s.Background(appPalette.BrandTileBg),
 						s.TextColor(appPalette.PrimaryText),
 						s.Hover(s.Background(appPalette.PrimaryButtonHover)),
+						s.Pressed(s.Background(appPalette.PrimaryButtonPressed), s.Scale(0.97)),
 					)
 				}
 				return s.Of(
@@ -285,8 +283,9 @@ func findBarActionButton(label, tip string, primary bool, enabled func() bool, o
 					s.BorderStyle(s.Solid),
 					s.BorderColor(appPalette.ButtonBorder),
 					s.TextColor(appPalette.TextPrimary),
+					controlElevation(),
 					s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
-					s.Pressed(s.Background(appPalette.SelectionBg)),
+					s.Pressed(s.Background(appPalette.ControlPressedBg), s.Scale(0.97)),
 				)
 			}),
 		).

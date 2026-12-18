@@ -557,7 +557,7 @@ func TestModeSwitchToastsKeepLightBackground(t *testing.T) {
 	a.OpenFile(path)
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
 
-	light := color.RGBA{R: 244, G: 244, B: 245, A: 255}
+	light := color.RGBA{R: 255, G: 255, B: 255, A: 255}
 	for _, step := range []struct {
 		change func()
 		title  string

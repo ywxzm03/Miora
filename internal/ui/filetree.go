@@ -14,8 +14,8 @@ import (
 
 const (
 	fileRowDoubleClickWindow = 200 * time.Millisecond
-	fileFolderRowHeight      = float32(36)
-	fileDocumentRowHeight    = float32(38)
+	fileFolderRowHeight      = float32(30)
+	fileDocumentRowHeight    = float32(30)
 )
 
 var fileTreeFoldTransition = &ui.Transition{
@@ -168,7 +168,7 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 					s.Width(s.Fill),
 					s.Grow(1),
 					s.MinHeight(0),
-					s.Padding(6, 10, 16, 12),
+					s.Padding(4, 8, 14, 10),
 				).PopoverMenu(blankMenu).Children(func() {
 					ui.Show(searching, func() {
 						ui.ForStore(a.FileRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
@@ -193,30 +193,38 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 	})
 }
 
-// tempSectionDivider 在笔记区与临时区并存时渲染极简分割线与线性沙漏标识。
+// tempSectionDivider 在笔记区与临时区并存时渲染极简分割线与临时区提示。
 func tempSectionDivider(a *app.App) {
 	hovered := ui.NewSignal(false)
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(26),
-		s.Padding(6, 4, 2, 4),
+		s.Height(28),
+		s.Padding(8, 4, 2, 4),
 		s.Gap(6),
 		s.Align(s.Center),
 	).OnHover(hovered.Set).Children(func() {
-		ui.Box().Style(s.Width(8), s.Height(1), s.Background(appPalette.BorderSubtle), s.NoShrink(true))
-		ui.Box().Label(l10n.T("临时打开 · 重启后清空")).Tooltip(l10n.T("临时打开 · 重启后清空")).Style(
-			s.Width(16), s.Height(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		ui.Row().Label(l10n.T("临时打开 · 重启后清空")).Tooltip(l10n.T("临时打开 · 重启后清空")).Style(
+			s.Align(s.Center), s.Gap(4), s.NoShrink(true),
 		).Children(func() {
-			ui.Icon(iconHourglass).Style(s.Width(12), s.Height(12), s.TextColor(appPalette.TextMuted))
+			ui.Icon(iconHourglass).Style(s.Width(11), s.Height(11), s.TextColor(appPalette.TextMuted))
+			ui.Text(l10n.T("临时打开")).Style(
+				s.FontSize(11),
+				s.FontWeight(s.Weight(500)),
+				s.LetterSpacing(0.2),
+				s.TextColor(appPalette.TextMuted),
+				s.NoWrap(true),
+			).Unselectable()
 		})
-		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(appPalette.BorderSubtle))
+		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(appPalette.Hairline))
 		ui.Show(hovered, func() {
 			ui.Box().Role(ui.RoleButton).Label(l10n.T("清空临时打开")).Tooltip(l10n.T("清空临时打开")).Style(
 				s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
 				s.NoShrink(true), s.Cursor(s.CursorPointer), s.TextColor(appPalette.TextMuted),
 				s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary)),
+				s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.92)),
+				hoverRevealMotion,
 			).OnClick(a.ClearTempRoots).Children(func() {
-				ui.Icon(iconClose).Style(s.Width(11), s.Height(11))
+				ui.Icon(iconClose).Style(s.Width(10), s.Height(10))
 			})
 		})
 	})
@@ -289,6 +297,8 @@ func fileRowActionButton(label, tip string, icon *ui.SVG, iconSize float32, onCl
 		s.Width(20), s.Height(20), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
 		s.NoShrink(true), s.Cursor(s.CursorPointer), s.TextColor(appPalette.TextMuted),
 		s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
+		s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.92)),
+		hoverRevealMotion,
 	).OnClick(onClick).Children(func() {
 		ui.Icon(icon).Style(s.Width(iconSize), s.Height(iconSize))
 	})
@@ -360,10 +370,10 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 		base := s.Of(
 			s.Grow(1),
 			s.MinWidth(0),
-			s.Height(32),
-			s.Padding(0, 8, 0, 0),
+			s.Height(28),
+			s.Padding(0, 6, 0, 2),
 			s.Align(s.Center),
-			s.Radius(appPalette.PillRadius),
+			s.Radius(appPalette.RowRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		el := ui.Row().Style(
@@ -419,32 +429,33 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 					}
 				}).Children(func() {
 					ui.Show(hasChildren, func() {
-						ui.Show(expanded, func() {
-							ui.Icon(iconChevronDown).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.Chevron))
-						}, func() {
-							ui.Icon(iconChevronRight).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.Chevron))
-						})
+						ui.Icon(iconChevronRight).Style(
+							s.Width(13),
+							s.Height(13),
+							s.TextColor(appPalette.Chevron),
+							ui.Animate(disclosureChevronTransition),
+							s.Rotate(func() float32 {
+								if expanded.Get() {
+									return 90
+								}
+								return 0
+							}),
+						)
 					})
 				})
-				ui.Box().Style(s.Width(4), s.Height(1), s.NoShrink(true))
+				ui.Box().Style(s.Width(3), s.Height(1), s.NoShrink(true))
 				if rowData.Section == workspace.SectionTemp {
-					ui.Icon(iconFolderOutline).Style(s.Width(19), s.Height(19), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
+					ui.Icon(iconFolderOutline).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
 				} else {
-					ui.Icon(iconFolder).Style(s.Width(19), s.Height(19), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
+					ui.Icon(iconFolder).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
 				}
-				ui.Box().Style(s.Width(7), s.Height(1), s.NoShrink(true))
+				ui.Box().Style(s.Width(6), s.Height(1), s.NoShrink(true))
 				ui.Show(func() bool { return isRenaming.Is(rowPath) }, func() {
 					fileInlineRenameInput(a, rowData)
 				}, func() {
-					ui.Text(rowData.Name).Style(
-						s.FontSize(14),
-						s.FontWeight(s.Weight(400)),
-						s.TextColor(appPalette.TextSecondary),
-						s.SingleLine(true),
-						s.Ellipsis("..."),
-						s.Grow(1),
-						s.MinWidth(0),
-					)
+					ui.Text(rowData.Name).Style(s.Dynamic(func() s.Attr {
+						return selectableRowTextStyle(isSelected(rowPath))
+					}))
 				})
 				fileRowActions(a, rowData, rowHovered, isRenaming)
 			})
@@ -471,11 +482,11 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 		base := s.Of(
 			s.Grow(1),
 			s.MinWidth(0),
-			s.Height(34),
-			s.Padding(0, 8, 0, 11),
-			s.Gap(9),
+			s.Height(28),
+			s.Padding(0, 6, 0, 9),
+			s.Gap(7),
 			s.Align(s.Center),
-			s.Radius(appPalette.PillRadius),
+			s.Radius(appPalette.RowRadius),
 			s.Cursor(s.CursorPointer),
 		)
 		var pill ui.Element
@@ -505,7 +516,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			pillEl.Tooltip(l10n.T("原路径已失效"))
 		}
 		pillEl.Children(func() {
-			docIconStyle := s.Of(s.Width(16), s.Height(16), s.NoShrink(true))
+			docIconStyle := s.Of(s.Width(15), s.Height(15), s.NoShrink(true))
 			if rowData.Section == workspace.SectionTemp {
 				docIconStyle = s.Of(docIconStyle, s.TextColor(appPalette.TextMuted))
 			}

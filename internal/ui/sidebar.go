@@ -9,7 +9,8 @@ import (
 )
 
 func sidebarView(a *app.App, vb *viewBridge) {
-	bar := ui.Current().TitleBar()
+	c := ui.Current()
+	bar := c.TitleBar()
 	modeProgress := ui.AnimateTo(func() float32 {
 		if a.SidebarMode.Get() == app.SidebarOutline {
 			return 1
@@ -21,7 +22,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.MinWidth(0),
-		s.Background(appPalette.SidebarBg),
+		s.Background(sidebarSurfaceBackground(c)),
 	)
 	size := sidebar.Size()
 	pointerY := ui.NewSignal[float32](-1)
@@ -48,7 +49,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 
 		ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
-			h := float32(40)
+			h := float32(38)
 			if b.Left == 0 {
 				h = topBarHeight(b)
 			}
@@ -110,15 +111,15 @@ func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Anim
 		sidebarModeLayers(a, modeProgress, 0, func() { sidebarTitle(filesTitle) }, func() { sidebarTitle(l10n.T("大纲")) })
 
 		ui.Show(hovered, func() {
-			sidebarHeaderButton(s.Left(12), l10n.T("切换侧栏视图"), a.ToggleSidebarMode, func() {
+			sidebarHeaderButton(s.Left(10), l10n.T("切换侧栏视图"), a.ToggleSidebarMode, func() {
 				ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
-					ui.Icon(iconSwitchToOutline).Style(s.Width(18), s.Height(18), s.TextColor(appPalette.HeaderIcon))
+					ui.Icon(iconSwitchToOutline).Style(s.Width(17), s.Height(17), s.TextColor(appPalette.HeaderIcon))
 				}, func() {
 					ui.Icon(iconSwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(appPalette.OutlineToggleIcon))
 				})
 			})
-			sidebarHeaderButton(s.Right(12), l10n.T("搜索"), a.ToggleSearchOpen, func() {
-				ui.Icon(iconSearch).Style(s.Width(18), s.Height(18), s.TextColor(appPalette.HeaderIcon))
+			sidebarHeaderButton(s.Right(10), l10n.T("搜索"), a.ToggleSearchOpen, func() {
+				ui.Icon(iconSearch).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.HeaderIcon))
 			})
 		})
 	})
@@ -126,7 +127,13 @@ func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Anim
 
 func sidebarTitle(label string) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-		ui.Text(label).Style(s.FontSize(14.5), s.FontWeight(s.Weight(400)), s.TextColor(appPalette.TextPrimary), s.NoWrap(true))
+		ui.Text(label).Style(
+			s.FontSize(13),
+			s.FontWeight(s.Weight(600)),
+			s.LetterSpacing(0.2),
+			s.TextColor(appPalette.TextPrimary),
+			s.NoWrap(true),
+		)
 	})
 }
 
@@ -138,9 +145,10 @@ var sidebarSearchMotion = s.Of(
 
 // sidebarSearchView 从右向左滑入展开并覆盖侧栏标题与左侧图标
 func sidebarSearchView(a *app.App) {
+	c := ui.Current()
 	ui.Row().Style(
-		s.Position(s.Absolute), s.Insets(0), s.Padding(0, 12), s.ZIndex(1),
-		s.Align(s.Center), s.Gap(4), s.Background(appPalette.SidebarBg), sidebarSearchMotion,
+		s.Position(s.Absolute), s.Insets(0), s.Padding(0, 10), s.ZIndex(1),
+		s.Align(s.Center), s.Gap(4), s.Background(sidebarSurfaceBackground(c)), sidebarSearchMotion,
 	).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.TextInput(a.SearchQuery).
@@ -160,17 +168,17 @@ func sidebarSearchView(a *app.App) {
 			}).Focus()
 			ui.Row().Style(s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Align(s.Center)).
 				IgnoreInput(true).Children(func() {
-				ui.Icon(iconSearch).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted))
+				ui.Icon(iconSearch).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.TextMuted))
 			})
 		})
 		ui.Box().Label(l10n.T("取消搜索")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleSearchOpen).Children(func() {
-			ui.Icon(iconClose).Style(s.Width(17), s.Height(17))
+			ui.Icon(iconClose).Style(s.Width(15), s.Height(15))
 		})
 	})
 }
 
 func sidebarHeaderButton(edge s.Attr, label string, click, icon func()) {
-	ui.Row().Style(s.Position(s.Absolute), edge, s.Top(0), s.Bottom(0), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.Position(s.Absolute), edge, s.Top(0), s.Bottom(0), s.Align(s.Center), hoverRevealMotion).Children(func() {
 		ui.Box().Label(label).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(click).Children(icon)
 	})
 }

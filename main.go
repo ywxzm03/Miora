@@ -253,7 +253,9 @@ func main() {
 				DisableMaximize:   true,
 				DisableFullScreen: true,
 				TitleBarStyle:     mygo.TitleBarHiddenInset,
-				BackgroundColor:   "light-dark(#FFFFFF, #1B1C1F)",
+				Transparent:       true,
+				Vibrancy:          mygo.VibrancySidebar,
+				BackgroundColor:   "light-dark(#FFFFFF, #1C1C1E)",
 				Content:           ui.View(mdxui.NewSettingsView(controller)),
 			})
 			settingsWin = w
@@ -329,7 +331,9 @@ func main() {
 			MinHeight:       460,
 			StateKey:        "main",
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
-			BackgroundColor: "light-dark(#FFFFFF, #1B1C1F)",
+			Transparent:     true,
+			Vibrancy:        mygo.VibrancySidebar,
+			BackgroundColor: "light-dark(#FFFFFF, #1C1C1E)",
 			Content:         ui.View(mdxui.NewView(controller)),
 		})
 		dialogs.SetWindow(win)

@@ -277,14 +277,11 @@ func (l *liveReader) attachLiveSourcePopover(c *ui.Context, anchor ui.Element, s
 			s.BorderStyle(s.Solid),
 			s.BorderColor(func() s.Color {
 				if editingFocused.Get() {
-					return appPalette.ButtonBorderHover
+					return appPalette.FocusBorder
 				}
 				return appPalette.PopoverBorder
 			}),
-			s.Shadow(
-				s.BoxShadow{Y: 2, Blur: 8, Color: appPalette.PopoverShadow1},
-				s.BoxShadow{Y: 12, Blur: 32, Color: appPalette.PopoverShadow2},
-			),
+			popoverElevation(),
 			s.Cursor(s.CursorDefault),
 			ui.Animate(&ui.Transition{
 				Animation:    ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut},
@@ -347,6 +344,7 @@ func (l *liveReader) attachLiveSourcePopover(c *ui.Context, anchor ui.Element, s
 					s.Cursor(s.CursorDefault),
 					s.TextColor(appPalette.TextMuted),
 					s.Hover(s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary)),
+					s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.94)),
 				).
 				OnClick(func() {
 					c.WriteClipboard(sourceText.Peek())

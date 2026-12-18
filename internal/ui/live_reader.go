@@ -23,6 +23,7 @@ import (
 
 const (
 	liveBlankLineHeight float32 = 0.55
+	liveQuoteGapHeight  float32 = 0.42
 	// 压到实际渲染为 0 的极小行高，避免块前输入或删除文字时推动块
 	liveCollapsedLineHeight    float32 = 0.001
 	liveQuoteRailExtend        float32 = 2
@@ -693,6 +694,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		}
 	}
 	blankLines := l.projection.blankLines
+	quoteLines := l.projection.quoteLines
 	insertFirst, insertLast := liveBlockInsertLines(snap, l.blockInsert)
 	compactImageGaps := l.compactImageGapLines(snap)
 	previousStyles := l.st.LineStyles()
@@ -704,6 +706,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	}
 	l.blankSeparators = l.blankSeparators[:0]
 	gapEnd := 0
+	separatorHeight := liveBlankLineHeight
 	beforeBlock := false
 	leadingBlockGap := false
 	blockGapHeight := float32(0)
@@ -715,6 +718,11 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 			}
 			blockGapHeight = 0
 			last := blankLines[gapEnd-1]
+			separatorHeight = liveBlankLineHeight
+			quote := sort.SearchInts(quoteLines, blankLine-1)
+			if quote+1 < len(quoteLines) && quoteLines[quote] == blankLine-1 && quoteLines[quote+1] == last+1 {
+				separatorHeight = liveQuoteGapHeight
+			}
 			row := l.tableRowAt(last + 1)
 			beforeTable := row >= 0 && l.grid[row].header
 			beforeImage := l.imageStartsAt(snap, last+1)
@@ -806,7 +814,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		// An existing full-height blank keeps its height when typing makes it a separator.
 		wasFullHeight := previous && previousStyles[0].LineHeight == l.st.LineHeight
 		if lastInGap && !wasFullHeight {
-			style.LineHeight = liveBlankLineHeight
+			style.LineHeight = separatorHeight
 		}
 	}
 
@@ -854,7 +862,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 				if block.isHTMLTable() {
 					radius = liveTableRadius
 				} else if block.kind == parser.MathBlock {
-					radius = 6
+					radius = appPalette.CardRadius
 				}
 				ui.Watch(gen.Get, func(_, _ uint64) { el.Repaint() })
 				el.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
@@ -2257,15 +2265,23 @@ const (
 )
 
 var (
-	selectionToolbarBackground        = ld("#F3F2EF", "#28292F")
-	selectionToolbarBorder            = ld("#E7E6E3", "#3A3C45")
-	selectionToolbarHoverBackground   = ld("#E6E5E2", "#353740")
-	selectionToolbarPressedBackground = ld("#DFDEDB", "#3F424D")
-	selectionToolbarIcon              = ld("#6E6D68", "#B8BCC6")
-	selectionToolbarActiveBackground  = ld("#45433D", "#E8EAF0")
+	selectionToolbarBackground        = ld("#F3F2EF", "#262629")
+	selectionToolbarBorder            = ld("#E7E6E3", "#38383D")
+	selectionToolbarHoverBackground   = ld("#E6E5E2", "#323237")
+	selectionToolbarPressedBackground = ld("#DFDEDB", "#3C3C42")
+	selectionToolbarIcon              = ld("#6E6D68", "#A1A1A6")
+	selectionToolbarActiveBackground  = ld("#45433D", "#F5F5F7")
 	selectionToolbarActiveHover       = ld("#535248", "#FFFFFF")
-	selectionToolbarActivePressed     = ld("#4F4E48", "#D4D7E0")
-	selectionToolbarActiveIcon        = ld("#F3F2EF", "#1B1C1F")
+	selectionToolbarActivePressed     = ld("#4F4E48", "#D1D1D6")
+	selectionToolbarActiveIcon        = ld("#F3F2EF", "#1C1C1E")
+	selectionToolbarEnterMotion       = s.Of(
+		ui.Animate(&ui.Transition{
+			Pose:      true,
+			Opacity:   true,
+			Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond, Bounce: 0.14}},
+		}),
+		s.Enter(s.Translate(0, 4), s.Opacity(0)),
+	)
 )
 
 // formatActive reports whether the selection is wholly inside one span
@@ -2447,8 +2463,10 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 				}
 				return top - selectionToolbarHeight - 4
 			}),
-			s.Background(selectionToolbarBackground), s.Radius(12),
-			s.BorderWidth(1), s.BorderColor(selectionToolbarBorder),
+			s.Background(selectionToolbarBackground), s.Radius(10),
+			s.BorderWidth(1), s.BorderStyle(s.Solid), s.BorderColor(selectionToolbarBorder),
+			popoverElevation(),
+			selectionToolbarEnterMotion,
 		).KeepFocus().Children(func() {
 			tools := []struct {
 				title, start, end string
@@ -2470,7 +2488,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 				pressed := ui.NewSignal(false)
 				ui.ButtonBase().Label(l10n.T(tool.title)).KeepFocus().Style(
 					s.Width(selectionToolbarButtonSize), s.Height(selectionToolbarButtonSize),
-					s.Padding(0), s.Gap(0), s.Radius(8),
+					s.Padding(0), s.Gap(0), s.Radius(6),
 					s.Background(func() s.Color {
 						switch {
 						case active() && pressed.Get():

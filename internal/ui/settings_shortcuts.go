@@ -66,27 +66,10 @@ func shortcutCategoryGroupView(
 	startRecording func(settings.ActionID),
 	stopRecording func(),
 ) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Text(title).Style(
-			s.Padding(0, 4),
-			s.FontSize(12),
-			s.FontWeight(s.Weight(600)),
-			s.TextColor(appPalette.TextMuted),
-		)
-
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Radius(12),
-			s.Background(appPalette.CardBg),
-			s.BorderWidth(1),
-			s.BorderStyle(s.Solid),
-			s.BorderColor(appPalette.BorderSubtle),
-			s.Overflow(s.Clip),
-		).Children(func() {
-			for i, spec := range items {
-				shortcutRowView(a, spec, i > 0, recordingID, errorMsg, startRecording, stopRecording)
-			}
-		})
+	settingsCardGroup(title, true, func() {
+		for i, spec := range items {
+			shortcutRowView(a, spec, i > 0, recordingID, errorMsg, startRecording, stopRecording)
+		}
 	})
 }
 
@@ -144,6 +127,7 @@ func shortcutRowView(
 					s.TextColor(appPalette.TextMuted),
 					s.Cursor(s.CursorPointer),
 					s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
+					s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.94)),
 				).OnClick(func() {
 					stopRecording()
 					_ = a.ResetShortcut(spec.ID)
@@ -162,6 +146,7 @@ func shortcutRowView(
 					s.Cursor(s.CursorPointer),
 					s.NoShrink(true),
 					s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
+					s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.94)),
 					s.Dynamic(func() s.Attr {
 						if isRecording() {
 							return s.Padding(0, 8)
@@ -237,6 +222,7 @@ func shortcutRecorderPill(
 						s.BorderStyle(s.Solid),
 						s.BorderColor(appPalette.ButtonBorder),
 						s.Hover(s.Background(appPalette.ControlBg), s.BorderColor(appPalette.ButtonBorderHover)),
+						s.Pressed(s.Background(appPalette.ControlPressedBg), s.Scale(0.98)),
 					)
 				default:
 					return s.Of(
@@ -244,8 +230,9 @@ func shortcutRecorderPill(
 						s.BorderWidth(1),
 						s.BorderStyle(s.Solid),
 						s.BorderColor(appPalette.ButtonBorder),
-						s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.LightDark(s.RGBA(0, 0, 0, 0.04), s.RGBA(0, 0, 0, 0.22))}),
+						controlElevation(),
 						s.Hover(s.BorderColor(appPalette.ButtonBorderHover), s.Background(appPalette.ControlHoverBg)),
+						s.Pressed(s.Background(appPalette.ControlPressedBg), s.Scale(0.98)),
 					)
 				}
 			}),

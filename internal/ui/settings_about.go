@@ -50,23 +50,23 @@ func settingsAboutView(a *app.App) {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
 			aboutBrandHero()
 
-			aboutCardGroup(l10n.T("更新"), func() {
-				aboutToggleRow(
+			settingsCardGroup(l10n.T("更新"), true, func() {
+				settingsRow(
 					l10n.T("自动检查更新"),
 					l10n.T("每天检查一次是否有新版本；上次检查：刚刚"),
 					false,
-					autoCheckSignal,
+					func() { ui.Switch(autoCheckSignal, "").Label(l10n.T("自动检查更新")) },
 				)
-				aboutToggleRow(
+				settingsRow(
 					l10n.T("自动下载并安装"),
 					l10n.T("在后台下载新版本，下次打开时生效"),
 					true,
-					autoDownloadSignal,
+					func() { ui.Switch(autoDownloadSignal, "").Label(l10n.T("自动下载并安装")) },
 				)
 				aboutVersionRow(a)
 			})
 
-			aboutCardGroup(l10n.T("相关链接"), func() {
+			settingsCardGroup(l10n.T("相关链接"), true, func() {
 				aboutGitHubRow(func() {
 					c.OpenURL(aboutGitHubURL)
 				})
@@ -122,108 +122,12 @@ func aboutBrandHero() {
 	})
 }
 
-func aboutCardGroup(title string, rows func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Text(title).Style(
-			s.Padding(0, 4),
-			s.FontSize(12),
-			s.FontWeight(s.Weight(600)),
-			s.TextColor(appPalette.TextMuted),
-		)
-
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Radius(12),
-			s.Background(appPalette.CardBg),
-			s.BorderWidth(1),
-			s.BorderStyle(s.Solid),
-			s.BorderColor(appPalette.BorderSubtle),
-			s.Overflow(s.Clip),
-		).Children(rows)
-	})
-}
-
-func aboutToggleRow(title, subtitle string, divider bool, on *ui.Signal[bool]) {
-	rowStyle := s.Of(
-		s.Width(s.Fill),
-		s.MinHeight(62),
-		s.Padding(12, 16),
-		s.Gap(16),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-	)
-	if divider {
-		rowStyle = s.Of(
-			rowStyle,
-			s.BorderWidth(1, 0, 0, 0),
-			s.BorderStyle(s.Solid),
-			s.BorderColor(appPalette.BorderSubtle),
-		)
-	}
-	ui.Row().Style(rowStyle).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-			ui.Text(title).Style(
-				s.FontSize(13.5),
-				s.FontWeight(s.Weight(500)),
-				s.TextColor(appPalette.TextPrimary),
-			)
-			ui.Text(subtitle).Style(
-				s.FontSize(12),
-				s.TextColor(appPalette.TextMuted),
-			)
-		})
-		ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			ui.Switch(on, "").Label(title)
-		})
-	})
-}
-
 func aboutVersionRow(a *app.App) {
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Height(52),
-		s.Padding(0, 16),
-		s.Gap(12),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-		s.BorderWidth(1, 0, 0, 0),
-		s.BorderStyle(s.Solid),
-		s.BorderColor(appPalette.BorderSubtle),
-	).Children(func() {
-		ui.Text(l10n.F("当前版本 %s", aboutAppVersion)).Style(
-			s.Grow(1),
-			s.MinWidth(0),
-			s.FontSize(13.5),
-			s.FontWeight(s.Weight(500)),
-			s.TextColor(appPalette.TextPrimary),
-			s.NoWrap(true),
-		)
-
+	settingsRow(l10n.F("当前版本 %s", aboutAppVersion), "", true, func() {
 		// 自动更新占位交互，后续接入真实更新器时替换回调即可
-		aboutActionButton(l10n.T("检查更新"), func() {
+		settingsSecondaryButton(l10n.T("检查更新"), nil, func() {
 			a.NotifyStatus(l10n.T("当前已是最新版本"))
 		})
-	})
-}
-
-func aboutActionButton(label string, onClick func()) {
-	ui.Row().Label(label).Role(ui.RoleButton).Style(
-		s.Height(30),
-		s.Padding(0, 14),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.Radius(8),
-		s.Background(appPalette.ControlBg),
-		s.BorderWidth(1),
-		s.BorderStyle(s.Solid),
-		s.BorderColor(appPalette.ButtonBorder),
-		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.LightDark(s.RGBA(0, 0, 0, 0.04), s.RGBA(0, 0, 0, 0.22))}),
-		s.TextColor(appPalette.TextPrimary),
-		s.Cursor(s.CursorPointer),
-		s.NoShrink(true),
-		s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
-	).OnClick(onClick).Children(func() {
-		ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(s.Weight(500)), s.NoWrap(true))
 	})
 }
 

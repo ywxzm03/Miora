@@ -111,8 +111,8 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 		s.Background(appPalette.CodeBlockHeaderBg),
 		s.BorderWidth(0, 0, 1, 0),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(appPalette.BorderSubtle),
-	).Children(func() {
+		s.BorderColor(appPalette.Hairline),
+	).OnHover(copyHovered.Set).Children(func() {
 		trigger := ui.Row().
 			Role(ui.RoleButton).
 			Label(l10n.T("切换代码块语言")).
@@ -127,6 +127,7 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 					s.Cursor(s.CursorDefault),
 					s.TextColor(appPalette.TextMuted),
 					s.Hover(s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary)),
+					s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.97)),
 				)
 				if pickerOpen.Get() {
 					return s.Of(base, s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary))
@@ -168,9 +169,6 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 				s.Justify(s.End),
 				s.NoShrink(true),
 			).
-			OnHover(func(in bool) {
-				copyHovered.Set(in)
-			}).
 			Children(func() {
 				ui.Show(func() bool { return copyHovered.Get() || copied.Get() }, func() {
 					ui.Box().
@@ -193,6 +191,8 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 							s.Cursor(s.CursorDefault),
 							s.TextColor(appPalette.TextSecondary),
 							s.Hover(s.Background(appPalette.PillBg), s.TextColor(appPalette.TextPrimary)),
+							s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.94)),
+							hoverRevealMotion,
 						).
 						OnClick(func() {
 							c.WriteClipboard(readCode())
@@ -226,12 +226,12 @@ func codeLanguagePopover(
 			s.Width(176),
 			s.Padding(6),
 			s.Gap(4),
-			s.Radius(10),
+			s.Radius(appPalette.PopoverRadius),
 			s.Background(appPalette.SurfaceElevated),
 			s.BorderWidth(1),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(appPalette.BorderSubtle),
-			s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: appPalette.PopoverShadow2}),
+			s.BorderColor(appPalette.PopoverBorder),
+			popoverElevation(),
 			s.LetterSpacing(0),
 		)
 
