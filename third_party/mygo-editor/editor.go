@@ -67,6 +67,7 @@ type options struct {
 	onInput             func(InputEvent) bool
 	onScroll            func(float64)
 	compositionRange    func(start, end int) (int, int)
+	inputPrefix         func(at int) string
 	noInputMethod       bool
 	// The parts' render functions, nil for the editor's own.
 	renderFindBar     func(ui.Element, *FindBar)
@@ -209,6 +210,7 @@ type editor struct {
 	hiddenScratch []lineSpan
 	marked        []ui.TextInputRange // the composition, in bytes per selection
 	markedActive  bool
+	markedPrefix  int // bytes inserted just before marked text
 	autoclosed    []autoclose
 
 	scrollY    float64

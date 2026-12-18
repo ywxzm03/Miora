@@ -18,7 +18,7 @@ import (
 	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
 
-func (l *liveReader) renderLiveImages(block liveBlock) {
+func (l *liveReader) renderLiveImages(block liveBlock, current editor.Block) {
 	width := l.imageContentWidth(block)
 	index := 0
 	imageBlockLayout(block.images, func(item mdxmd.ImageItem) {
@@ -34,7 +34,7 @@ func (l *liveReader) renderLiveImages(block liveBlock) {
 			l.liveImageItem(item, source, width, result, retry, func(title string, src ui.ImageSource) {
 				openLiveImageWindowWithTheme(title, src, l.shortcutSettings().General.Theme)
 			}, styles,
-				block.start, itemIndex == 0, itemIndex == len(block.images.Items)-1)
+				current, itemIndex, itemIndex == 0, itemIndex == len(block.images.Items)-1)
 		})
 	})
 }
@@ -144,12 +144,12 @@ func (l *liveReader) enterBelowSelectedImage(snap editor.Snapshot, end int) bool
 	at := snap.LineStart(line)
 	switch {
 	case line == snap.LineCount():
-		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n"})
-		at++
+		l.st.ReplaceRange(at, at, "\n", at+1)
 	case strings.TrimSpace(snap.Line(line)) != "":
-		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n"})
+		l.st.ReplaceRange(at, at, "\n", at)
+	default:
+		l.st.Select(at, at)
 	}
-	l.st.Select(at, at)
 	if l.focusEditor != nil {
 		l.focusEditor()
 	}
@@ -331,8 +331,7 @@ func (l *liveReader) removeImage(item mdxmd.ImageItem, block mdxmd.ImageBlock, v
 		l.rememberBlockDeleteLanding(snap, snap.LineStart(line), line, l.lineY(line))
 	}
 	l.planImageDeleteMotion(snap, item)
-	l.st.Buffer.Edit(editor.Edit{Start: start, End: end})
-	l.st.Select(start, start)
+	l.st.ReplaceRange(start, end, "", start)
 	if l.focusEditor != nil {
 		l.focusEditor()
 	}
@@ -356,42 +355,46 @@ func imageRemovalRange(src string, block mdxmd.ImageBlock, item mdxmd.ImageItem)
 	return start, end, true
 }
 
-func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, width float32, result imageLoadResult, retry func(), openImage func(string, ui.ImageSource), styles liveImageStyles, blockStart int, first, last bool) {
+func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, width float32, result imageLoadResult, retry func(), openImage func(string, ui.ImageSource), styles liveImageStyles, blockRef editor.Block, itemIndex int, first, last bool) {
 	c := ui.Current()
 	snap := l.st.Buffer.Snapshot()
+	resolveCurrent := func() (editor.Snapshot, liveBlock, mdxmd.ImageItem, liveRange, bool) {
+		curSnap := l.st.Buffer.Snapshot()
+		if curSnap.Version() != l.version {
+			return curSnap, liveBlock{}, mdxmd.ImageItem{}, liveRange{}, false
+		}
+		lb, ok := l.liveBlockAtLine(curSnap, blockRef.CurrentLine())
+		if !ok || itemIndex < 0 || itemIndex >= len(lb.images.Items) {
+			return curSnap, liveBlock{}, mdxmd.ImageItem{}, liveRange{}, false
+		}
+		curItem := lb.images.Items[itemIndex]
+		curSource := liveRange{curItem.Start, curItem.End}
+		if len(lb.images.Items) == 1 {
+			curSource = lb.liveRange
+		}
+		return curSnap, lb, curItem, curSource, true
+	}
 	setZoom := func(percent float32) {
 		if l.st.ReadOnly {
 			return
 		}
-		current := l.st.Buffer.Snapshot()
-		if current.Version() != snap.Version() {
-			return
-		}
-		src := current.String()
-		liveBlock, target, ok := l.liveImageBlockTarget(item)
+		curSnap, lb, curItem, _, ok := resolveCurrent()
 		if !ok {
 			return
 		}
-		block := liveBlock.images
-		start, end, replacement, ok := mdxmd.RewriteImageZoom(src, block, target, percent)
+		src := curSnap.String()
+		block := lb.images
+		start, end, replacement, ok := mdxmd.RewriteImageZoom(src, block, itemIndex, percent)
 		if !ok || src[start:end] == replacement {
 			return
 		}
-		l.startImageZoomMotion(liveBlock, target, item, imageDisplayScale(mdxmd.ImageItem{Zoom: percent / 100}))
+		l.startImageZoomMotion(lb, itemIndex, curItem, imageDisplayScale(mdxmd.ImageItem{Zoom: percent / 100}))
 		sel := l.st.Selection()
-		l.st.Buffer.Edit(editor.Edit{Start: start, End: end, Text: replacement})
-		delta := len(replacement) - (end - start)
-		mapOffset := func(at int) int {
-			switch {
-			case at <= start:
-				return at
-			case at >= end:
-				return at + delta
-			default:
-				return start + len(replacement)
-			}
-		}
-		l.st.Select(mapOffset(sel.Anchor), mapOffset(sel.Head))
+		l.st.ApplyEdits(
+			[]editor.Edit{{Start: start, End: end, Text: replacement}},
+			mapEditedOffset(sel.Anchor, start, end, len(replacement)),
+			mapEditedOffset(sel.Head, start, end, len(replacement)),
+		)
 		if l.focusEditor != nil {
 			l.focusEditor()
 		}
@@ -400,16 +403,12 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		if l.st.ReadOnly {
 			return
 		}
-		current := l.st.Buffer.Snapshot()
-		if current.Version() != snap.Version() {
-			return
-		}
-		liveBlock, _, ok := l.liveImageBlockTarget(item)
+		curSnap, lb, _, _, ok := resolveCurrent()
 		if !ok {
 			return
 		}
-		block := liveBlock.images
-		src := current.String()
+		block := lb.images
+		src := curSnap.String()
 		edits, ok := mdxmd.RewriteImageAlign(src, block, align)
 		if !ok || len(edits) != 1 {
 			return
@@ -418,21 +417,13 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		if edit.Start < 0 || edit.End < edit.Start || edit.End > len(src) {
 			return
 		}
-		l.startImageAlignMotion(liveBlock, block.Align, align)
+		l.startImageAlignMotion(lb, block.Align, align)
 		sel := l.st.Selection()
-		l.st.Buffer.Edit(editor.Edit{Start: edit.Start, End: edit.End, Text: edit.Text})
-		delta := len(edit.Text) - (edit.End - edit.Start)
-		mapOffset := func(at int) int {
-			switch {
-			case at <= edit.Start:
-				return at
-			case at >= edit.End:
-				return at + delta
-			default:
-				return edit.Start + len(edit.Text)
-			}
-		}
-		l.st.Select(mapOffset(sel.Anchor), mapOffset(sel.Head))
+		l.st.ApplyEdits(
+			[]editor.Edit{{Start: edit.Start, End: edit.End, Text: edit.Text}},
+			mapEditedOffset(sel.Anchor, edit.Start, edit.End, len(edit.Text)),
+			mapEditedOffset(sel.Head, edit.Start, edit.End, len(edit.Text)),
+		)
 		if l.focusEditor != nil {
 			l.focusEditor()
 		}
@@ -447,9 +438,15 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 	sourceText, zoomText := ui.NewSignal(source), ui.NewSignal("")
 	ui.Watch(sourceOpen.Get, func(open, wasOpen bool) {
 		if updated := sourceText.Peek(); wasOpen && !open && updated != source {
-			current := l.st.Buffer.Snapshot()
-			if !l.st.ReadOnly && current.Version() == snap.Version() {
-				l.st.Buffer.Edit(editor.Edit{Start: sourceRange.start, End: sourceRange.end, Text: updated})
+			if !l.st.ReadOnly {
+				if curSnap, _, _, curSource, ok := resolveCurrent(); ok && curSource.end > curSource.start && curSource.end <= curSnap.Len() {
+					sel := l.st.Selection()
+					l.st.ApplyEdits(
+						[]editor.Edit{{Start: curSource.start, End: curSource.end, Text: updated}},
+						mapEditedOffset(sel.Anchor, curSource.start, curSource.end, len(updated)),
+						mapEditedOffset(sel.Head, curSource.start, curSource.end, len(updated)),
+					)
+				}
 			}
 		}
 	})
@@ -463,11 +460,13 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 	if hasItemRange {
 		selected := false
 		ui.Watch(func() bool {
-			if l.st.Version() != snap.Version() {
+			_ = l.st.Version()
+			_, _, curItem, _, ok := resolveCurrent()
+			if !ok {
 				return false
 			}
 			sel := l.st.Selection()
-			return sel.Anchor == item.End && sel.Head == item.End && len(l.st.Selections()) == 1
+			return sel.Anchor == curItem.End && sel.Head == curItem.End && len(l.st.Selections()) == 1
 		}, func(now, _ bool) {
 			selected = now
 			wrapper.Repaint()
@@ -477,7 +476,9 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 				p.Border(bounds, l.ctx.th.Link, 2, 6)
 				return
 			}
-			if l.blockInsert.active && l.blockInsert.blockStart == blockStart {
+			curSnap := l.st.Buffer.Snapshot()
+			curLine := blockRef.CurrentLine()
+			if curLine >= 0 && curLine < curSnap.LineCount() && l.blockInsert.active && l.blockInsert.blockStart == curSnap.LineStart(curLine) {
 				if l.blockInsert.top && first {
 					drawLiveBlockInsertLine(p, ui.Rect{X: bounds.X, Y: bounds.Y - 1, W: bounds.W, H: 3}, l.ctx.th.Link)
 				} else if !l.blockInsert.top && last {
@@ -503,11 +504,13 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 		if ev.Mods != 0 {
 			return
 		}
-		if hasItemRange && l.st.Buffer.Version() == snap.Version() && l.focusEditor != nil {
-			l.focusEditor()
-			scroll := l.st.ScrollY()
-			l.st.Select(item.End, item.End)
-			l.st.SetScrollY(scroll)
+		if hasItemRange && l.focusEditor != nil {
+			if _, _, curItem, _, ok := resolveCurrent(); ok {
+				l.focusEditor()
+				scroll := l.st.ScrollY()
+				l.st.Select(curItem.End, curItem.End)
+				l.st.SetScrollY(scroll)
+			}
 		}
 		if ev.Clicks == 2 {
 			view()
@@ -535,7 +538,7 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 				zoomOpen.Set(true)
 			})
 		}).Disabled(!ready || l.st.ReadOnly)
-		block, _, hasBlock := l.imageBlockTarget(item)
+		curSnap, curLB, curItem, _, hasBlock := resolveCurrent()
 		menu.Submenu(l10n.T("对齐方式"), func(sub *ui.Menu) {
 			stylePopoverMenu(sub)
 			for _, option := range []struct {
@@ -546,7 +549,7 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 				{"居中对齐", mdxmd.ImageAlignCenter},
 				{"右对齐", mdxmd.ImageAlignEnd},
 			} {
-				sub.Item(l10n.T(option.label)).Radio(hasBlock && block.Align == option.align).OnClick(func() {
+				sub.Item(l10n.T(option.label)).Radio(hasBlock && curLB.images.Align == option.align).OnClick(func() {
 					setAlign(option.align)
 				})
 			}
@@ -556,8 +559,8 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 			sourceOpen.Set(true)
 		})
 		menu.Separator()
-		menu.Item(l10n.T("删除图片")).Danger().Disabled(!hasItemRange || l.st.ReadOnly).OnClick(func() {
-			l.removeImage(item, block, snap.Version())
+		menu.Item(l10n.T("删除图片")).Danger().Disabled(!hasItemRange || !hasBlock || l.st.ReadOnly).OnClick(func() {
+			l.removeImage(curItem, curLB.images, curSnap.Version())
 		})
 	}
 	wrapper.PopoverMenu(buildMenu)
@@ -601,11 +604,6 @@ func (l *liveReader) liveImageItem(item mdxmd.ImageItem, sourceRange liveRange, 
 			ui.Text(l10n.T("请输入 5%–400%")).Style(s.FontSize(11), s.TextColor(appPalette.TextMuted))
 		})
 	}, place)
-}
-
-func (l *liveReader) imageBlockTarget(item mdxmd.ImageItem) (mdxmd.ImageBlock, int, bool) {
-	block, index, ok := l.liveImageBlockTarget(item)
-	return block.images, index, ok
 }
 
 func (l *liveReader) liveImageBlockTarget(item mdxmd.ImageItem) (liveBlock, int, bool) {

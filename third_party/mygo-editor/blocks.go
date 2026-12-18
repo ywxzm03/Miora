@@ -32,6 +32,10 @@ type Block struct {
 	Interactive bool
 	// Label names Content's element for assistive technology.
 	Label string
+	// ContentKey identifies the rendered output of Content. When SetBlocks
+	// matches a block at the same position with the same non-empty ContentKey,
+	// Label, and Interactive flag, its mounted element stays alive.
+	ContentKey string
 
 	owner *editor
 	id    int
@@ -93,9 +97,9 @@ func compareBlocks(a, b *appBlock) int {
 }
 
 // setBlocks shows bs, sorted by where they go. Those at the place of one
-// shown, in order, keep its element and the height it measured, so that
-// setting them again as the text changes costs no layout.
-func (ed *editor) setBlocks(bs []Block) {
+// shown keep its measured height, and also keep its mounted element when
+// ContentKey matches. Reports whether any mounted block changed.
+func (ed *editor) setBlocks(bs []Block) bool {
 	v := &ed.view
 	n := v.text.LineCount()
 	in := v.blockScratch[:0]
@@ -117,15 +121,22 @@ func (ed *editor) setBlocks(bs []Block) {
 		}
 		if i < len(old) && compareBlocks(&old[i], b) == 0 {
 			// sync already settled this line's start after any edits.
-			b.at, b.id, b.height, b.measured = old[i].at, old[i].id, old[i].height, old[i].measured
+			b.at, b.height, b.measured = old[i].at, old[i].height, old[i].measured
+			if b.ContentKey != "" && b.ContentKey == old[i].ContentKey &&
+				b.Interactive == old[i].Interactive && b.Label == old[i].Label {
+				b.id = old[i].id
+			} else {
+				v.nextBlock++
+				b.id = v.nextBlock
+			}
 			i++
 			continue
 		}
 		v.nextBlock++
 		b.id, b.at = v.nextBlock, v.text.LineStart(b.Line)
 	}
-	// UI callbacks and options always update, but only effective row
-	// changes invalidate geometry. Duplicate identities match in order.
+	// UI callbacks and options always update, but only effective row or
+	// mounted-element changes invalidate geometry and placement.
 	same := len(in) == len(old)
 	if same {
 		for j := range in {
@@ -142,6 +153,7 @@ func (ed *editor) setBlocks(bs []Block) {
 	// The slice given last is the scratch of the next, its functions let go.
 	clear(old)
 	v.blocks, v.blockScratch = in, old[:0]
+	return !same
 }
 
 // moveBlocks moves the blocks through changes of the text, by where

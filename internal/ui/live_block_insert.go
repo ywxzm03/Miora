@@ -531,9 +531,8 @@ func (l *liveReader) deleteTrackedBlockSeparator(ev editor.InputEvent) bool {
 	if afterText.End > 0 {
 		edits = append(edits, afterText)
 	}
-	l.st.Buffer.Edit(edits...)
 	at := start - (beforeText.End - beforeText.Start)
-	l.st.Select(at, at)
+	l.st.ApplyEdits(edits, at, at)
 	if l.focusEditor != nil {
 		l.focusEditor()
 	}

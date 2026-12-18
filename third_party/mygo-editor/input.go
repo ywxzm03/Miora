@@ -794,9 +794,10 @@ func (ed *editor) replaceText(r *ui.TextInputRange, s string) {
 	}
 	ts := ed.targets(r)
 	ed.limitComposition(ts)
-	ed.markedActive, ed.marked = false, nil
+	prefix := ed.compositionPrefix(ts, s)
+	ed.markedActive, ed.marked, ed.markedPrefix = false, nil, 0
 	s = lf(s)
-	ed.replaceRanges(ts, s, editCompose, -1, -1)
+	ed.replaceRanges(ts, prefix+s, editCompose, -1, -1)
 	if b := ed.buf(); b != nil {
 		b.endGroup()
 	}
@@ -816,9 +817,10 @@ func (ed *editor) setMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	}
 	ts := ed.targets(r)
 	ed.limitComposition(ts)
+	prefix := ed.compositionPrefix(ts, s)
 	// Selected counts UTF-16 units of s.
 	sa, sz := utf16ByteOffset(s, selected.Start), utf16ByteOffset(s, selected.End)
-	ed.replaceRanges(ts, s, editCompose, sa, sz)
+	ed.replaceRanges(ts, prefix+s, editCompose, len(prefix)+sa, len(prefix)+sz)
 	if b := ed.buf(); b != nil && s == "" {
 		b.dropCompose(ed)
 	}
@@ -826,6 +828,7 @@ func (ed *editor) setMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	ed.marked = ed.marked[:0]
 	switch {
 	case s == "":
+		ed.markedPrefix = 0
 	case len(ts) == 1 && len(ed.sels) > 1:
 		// The range named alone holds the composition.
 		p := ed.primary()
@@ -835,6 +838,22 @@ func (ed *editor) setMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 			ed.marked = append(ed.marked, ui.TextInputRange{Start: sel.start() - sa, End: sel.start() - sa + len(s)})
 		}
 	}
+	ed.markedPrefix += len(prefix)
+}
+
+func (ed *editor) compositionPrefix(ranges []ui.TextInputRange, text string) string {
+	if len(ranges) != 1 {
+		return ""
+	}
+	r := &ranges[0]
+	if !ed.markedActive {
+		return ed.insertionPrefix(r.Start, r.End, text)
+	}
+	if text == "" && len(ed.marked) == 1 && *r == ed.marked[0] {
+		// Cancelling the composition removes its separator as well.
+		r.Start -= ed.markedPrefix
+	}
+	return ""
 }
 
 func (ed *editor) limitComposition(ranges []ui.TextInputRange) {
@@ -902,7 +921,7 @@ func (ed *editor) replaceRanges(ts []ui.TextInputRange, s string, kind editKind,
 }
 
 func (ed *editor) UnmarkText() {
-	ed.markedActive, ed.marked = false, nil
+	ed.markedActive, ed.marked, ed.markedPrefix = false, nil, 0
 	if b := ed.buf(); b != nil {
 		b.endGroup()
 	}

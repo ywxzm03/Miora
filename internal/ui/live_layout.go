@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
@@ -46,11 +48,68 @@ func liveHeading(th *markdownview.Theme, line, level int) editor.LineStyle {
 	}
 }
 
+func (l *liveReader) lineFontSize(line int) float32 {
+	headings := l.projection.headings
+	i := sort.Search(len(headings), func(i int) bool { return headings[i].line >= line })
+	if i < len(headings) && headings[i].line == line {
+		return l.ctx.th.FontSize * l.ctx.th.Headings[headings[i].level-1].Size
+	}
+	return l.st.Font.Size
+}
+
+func (l *liveReader) renderedBlockEndsAt(snap editor.Snapshot, line int) bool {
+	if line < 0 || line >= snap.LineCount() {
+		return false
+	}
+	blocks := l.projection.blocks
+	end := snap.LineEnd(line)
+	i := sort.Search(len(blocks), func(i int) bool { return blocks[i].end >= end })
+	return i < len(blocks) && snap.LineOf(blocks[i].end) == line
+}
+
+func (l *liveReader) liveBlockAtLine(snap editor.Snapshot, line int) (liveBlock, bool) {
+	if line < 0 || line >= snap.LineCount() {
+		return liveBlock{}, false
+	}
+	start := snap.LineStart(line)
+	blocks := l.projection.blocks
+	i := sort.Search(len(blocks), func(i int) bool { return blocks[i].start >= start })
+	if i < len(blocks) && snap.LineOf(blocks[i].start) == line {
+		return blocks[i], true
+	}
+	return liveBlock{}, false
+}
+
+func (l *liveReader) blockContentKey(snap editor.Snapshot, block liveBlock, quotePad float32) string {
+	th := l.ctx.th
+	if len(block.images.Items) > 0 {
+		width := l.imageContentWidth(block)
+		return fmt.Sprintf("img:%.1f:%.1f:%t:%s:%s", quotePad, width, l.st.ReadOnly, l.ctx.baseDir, block.text)
+	}
+	if block.kind == parser.MathBlock {
+		autoOpen := l.autoEditMath.active && l.autoEditMath.version == snap.Version() && l.autoEditMath.start == block.start
+		return fmt.Sprintf("math:%.1f:%t:%t:%.2f:%s", quotePad, l.st.ReadOnly, autoOpen, th.FontSize, block.text)
+	}
+	if block.kind == parser.CodeBlock {
+		if _, ok := extractMermaidBlockSource(block.text); ok {
+			return fmt.Sprintf("mermaid:%.1f:%t:%.2f:%s", quotePad, l.st.ReadOnly, th.FontSize, block.text)
+		}
+	}
+	refs := ""
+	if l.ctx.refDefs != "" && strings.Contains(block.text, "[") {
+		refs = l.ctx.refDefs
+	}
+	return fmt.Sprintf("blk:%d:%.1f:%s:%.2f:%.2f:%s:%s:%s", block.kind, quotePad, th.Font, th.FontSize, th.LineHeight, l.ctx.baseDir, refs, block.text)
+}
+
 func (l *liveReader) layoutReplacements(snap editor.Snapshot, cell liveRange) []editor.Replacement {
 	clear(l.replacements)
 	replacements := l.replacements[:0]
 	for _, mark := range l.projection.markers {
 		if mark.image && l.isEditingImageLine(snap.LineOf(mark.Start)) {
+			continue
+		}
+		if mark.alert != parser.NoAlert && snap.LineOf(mark.Start) == l.line {
 			continue
 		}
 		rep := editor.Replacement{
@@ -63,15 +122,20 @@ func (l *liveReader) layoutReplacements(snap editor.Snapshot, cell liveRange) []
 			rep = l.definitionListReplacement(rep)
 		} else if mark.footnote != "" {
 			rep = l.footnoteLabelReplacement(rep, mark.footnote)
+		} else if mark.alert != parser.NoAlert {
+			rep.Color = l.ctx.th.Alerts[mark.alert-1]
 		} else if mark.ordered {
 			rep = l.orderedListReplacement(rep, mark.dragLine, mark.displayLabel)
 		} else if mark.unordered {
 			rep = l.unorderedListReplacement(rep, mark.dragLine, mark.depth)
 		}
 		if mark.formula != "" {
-			color := l.textColor(snap.LineOf(mark.Start), l.ctx.th.Text)
-			if obj, ok := inlineMathObject(l.ctx.math, color, mark.formula, l.st.Font.Size); ok {
+			markLine := snap.LineOf(mark.Start)
+			color := l.textColor(markLine, l.ctx.th.Text)
+			size := l.lineFontSize(markLine)
+			if obj, ok := inlineMathObject(l.ctx.math, color, mark.formula, size); ok {
 				rep.Width = obj.Width
+				rep.ContentKey = fmt.Sprintf("math:%s:%v:%.2f", mark.formula, color, size)
 				rep.Content = func(el ui.Element, _ editor.Replacement) {
 					el.Draw(func(p *ui.Painter, r ui.Rect) {
 						height := obj.Height + obj.Depth
@@ -184,7 +248,7 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 			}
 			row := l.tableRowAt(last + 1)
 			beforeTable := row >= 0 && l.grid[row].header
-			beforeImage := l.imageStartsAt(snap, last+1)
+			beforeImage := l.imageStartsAt(snap, last+1) && (blankLine == 0 || !l.renderedBlockEndsAt(snap, blankLine-1))
 			beforeBlock = beforeTable || beforeImage
 			leadingBlockGap = blankLine == 0 && beforeBlock
 			if beforeBlock && l.projection.contentLines.contains(blankLine) {
@@ -292,19 +356,25 @@ func (l *liveReader) layoutBlocks(snap editor.Snapshot, line int, styles []edito
 			block.kind == parser.Frontmatter ||
 			block.kind == parser.CodeBlock ||
 			block.kind == parser.ThematicBreak
-		view := editor.Block{Line: startLine, Height: 30, Label: l10n.T("渲染内容"), Interactive: interactive}
+		var quotePad float32
+		if quote, quoted := l.projection.quoteAt(startLine); quoted {
+			quotePad = quoteInset * float32(quote.depth)
+		}
+		view := editor.Block{
+			Line: startLine, Height: 30, Label: l10n.T("渲染内容"),
+			Interactive: interactive,
+			ContentKey:  l.blockContentKey(snap, block, quotePad),
+		}
 		if startLine <= line && line <= lastLine {
 			blockLine = line
 		}
 		replacements = append(replacements, editor.Replacement{Start: first, End: max(after, block.end)})
-		view.Content = func(el ui.Element, _ editor.Block) {
+		view.Content = func(el ui.Element, current editor.Block) {
 			el.Style(s.Width(s.Fill))
 			if interactive && len(block.images.Items) == 0 {
 				el.Focusable().FocusRing(false)
 			}
-			var quotePad float32
-			if quote, quoted := l.projection.quoteAt(startLine); quoted {
-				quotePad = quoteInset * float32(quote.depth)
+			if quotePad > 0 {
 				el.Style(s.PaddingLeft(quotePad))
 			}
 			if block.supportsBottomSelect() && l.blockSelectionGen != nil {
@@ -317,7 +387,12 @@ func (l *liveReader) layoutBlocks(snap editor.Snapshot, line int, styles []edito
 				}
 				ui.Watch(gen.Get, func(_, _ uint64) { el.Repaint() })
 				el.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
-					if selected, ok := l.activeBlockSelection(l.st.Buffer.Snapshot()); ok && selected.kind == liveSelectBlock && selected.blockStart == block.start {
+					curSnap := l.st.Buffer.Snapshot()
+					curLine := current.CurrentLine()
+					if curLine < 0 || curLine >= curSnap.LineCount() {
+						return
+					}
+					if selected, ok := l.activeBlockSelection(curSnap); ok && selected.kind == liveSelectBlock && selected.blockStart == curSnap.LineStart(curLine) {
 						frame := bounds
 						frame.X += quotePad
 						frame.W = max(0, frame.W-quotePad)
@@ -326,7 +401,7 @@ func (l *liveReader) layoutBlocks(snap editor.Snapshot, line int, styles []edito
 				})
 			}
 			el.Children(func() {
-				l.renderBlock(block)
+				l.renderBlock(block, current)
 			})
 		}
 		blocks = append(blocks, view)

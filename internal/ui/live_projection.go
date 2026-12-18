@@ -25,6 +25,7 @@ func (r liveLines) contains(line int) bool { return r.first <= line && line <= r
 type liveQuote struct {
 	liveLines
 	depth int
+	alert parser.Alert
 }
 
 type liveListIndent struct {
@@ -53,6 +54,7 @@ type liveMarker struct {
 	image        bool
 	formula      string
 	footnote     string
+	alert        parser.Alert
 	displayLabel string
 }
 
@@ -621,7 +623,14 @@ func (p *liveProjection) collectQuote(snap editor.Snapshot, d *parser.Document, 
 			last++
 		}
 	}
-	p.quotes = append(p.quotes, liveQuote{liveLines{first, last}, depth})
+	alert := d.Block(blockIdx).Alert
+	p.quotes = append(p.quotes, liveQuote{liveLines: liveLines{first, last}, depth: depth, alert: alert})
+	if alert != parser.NoAlert {
+		prefix, _, _, _ := quoteLinePrefix(snap.Line(first))
+		if mark := p.marker(snap.LineStart(first)+len(prefix), snap.LineEnd(first), alert.String()); mark != nil {
+			mark.alert = alert
+		}
+	}
 	for line := first; line <= last; line++ {
 		if depth > lineDepth[line] {
 			lineDepth[line] = depth

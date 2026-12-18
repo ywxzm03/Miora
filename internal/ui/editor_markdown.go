@@ -289,13 +289,13 @@ func (c *markdownURLController) drawUnderlines(p *ui.Painter, bounds ui.Rect) {
 				if c.hovered.matches(line, u) {
 					color = editorURLHoverColor
 				}
-				drawEditorRangeRule(p, c.ed, bounds, lineStart, text, u.Start, u.End, color, 1)
+				drawEditorRangeRule(p, c.ed, bounds, lineStart, text, u.Start, u.End, color, 1, -2)
 			}
 		}
 	})
 }
 
-func drawEditorRangeRule(p *ui.Painter, ed *editor.State, bounds ui.Rect, lineStart int, lineText string, startCol, endCol int, color s.Color, vertical float32) {
+func drawEditorRangeRule(p *ui.Painter, ed *editor.State, bounds ui.Rect, lineStart int, lineText string, startCol, endCol int, color s.Color, vertical, offset float32) {
 	a, b := lineStart+startCol, lineStart+endCol
 	ra, okA := ed.Rect(a)
 	rb, okB := ed.Rect(b)
@@ -304,7 +304,7 @@ func drawEditorRangeRule(p *ui.Painter, ed *editor.State, bounds ui.Rect, lineSt
 	}
 	if ra.Y == rb.Y {
 		if w := rb.X - ra.X; w > 0 {
-			p.Fill(ui.Rect{X: bounds.X + ra.X, Y: bounds.Y + ra.Y + ra.H*vertical - 2, W: w, H: 1}, color, 0)
+			p.Fill(ui.Rect{X: bounds.X + ra.X, Y: bounds.Y + ra.Y + ra.H*vertical + offset, W: w, H: 1}, color, 0)
 		}
 		return
 	}
@@ -330,7 +330,7 @@ func drawEditorRangeRule(p *ui.Painter, ed *editor.State, bounds ui.Rect, lineSt
 			continue
 		}
 		if endX := prevX + lastStep; endX > segStartX {
-			p.Fill(ui.Rect{X: bounds.X + segStartX, Y: bounds.Y + curY + curH*vertical - 2, W: endX - segStartX, H: 1}, color, 0)
+			p.Fill(ui.Rect{X: bounds.X + segStartX, Y: bounds.Y + curY + curH*vertical + offset, W: endX - segStartX, H: 1}, color, 0)
 		}
 		segStartX = rn.X
 		prevX = rn.X
@@ -339,7 +339,7 @@ func drawEditorRangeRule(p *ui.Painter, ed *editor.State, bounds ui.Rect, lineSt
 		col = nextCol
 	}
 	if prevX > segStartX {
-		p.Fill(ui.Rect{X: bounds.X + segStartX, Y: bounds.Y + curY + curH*vertical - 2, W: prevX - segStartX, H: 1}, color, 0)
+		p.Fill(ui.Rect{X: bounds.X + segStartX, Y: bounds.Y + curY + curH*vertical + offset, W: prevX - segStartX, H: 1}, color, 0)
 	}
 }
 
@@ -549,7 +549,7 @@ func markdownInlineTokens(toks []editor.Token, text string, styles []markdownInl
 
 func markdownInlineKind(k editor.TokenKind) bool {
 	switch k {
-	case editor.TokenText, editor.TokenStrong, editor.TokenEmphasis, editor.TokenLink, editor.TokenCode, editor.TokenDeleted:
+	case editor.TokenText, editor.TokenEscape, editor.TokenStrong, editor.TokenEmphasis, editor.TokenLink, editor.TokenCode, editor.TokenDeleted:
 		return true
 	}
 	return false

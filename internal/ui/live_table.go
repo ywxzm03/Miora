@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -160,11 +161,10 @@ func (l *liveReader) deleteTableRow(snap editor.Snapshot, i, column int) bool {
 			fields = fields[:row.columns]
 		}
 		text, caret := formatLiveTableFields(fields, column)
-		l.st.Buffer.Edit(
-			editor.Edit{Start: row.start, End: row.end, Text: text},
-			editor.Edit{Start: next.lineStart - 1, End: next.lineEnd},
-		)
-		l.st.Select(row.start+caret, row.start+caret)
+		l.st.ApplyEdits([]editor.Edit{
+			{Start: row.start, End: row.end, Text: text},
+			{Start: next.lineStart - 1, End: next.lineEnd},
+		}, row.start+caret, row.start+caret)
 		return true
 	}
 	start, end := row.lineStart, snap.LineStart(row.line+1)
@@ -179,9 +179,7 @@ func (l *liveReader) deleteTableRow(snap editor.Snapshot, i, column int) bool {
 			start-- // The final row has no newline after it.
 		}
 	}
-	l.st.Select(start, end)
-	l.st.Run(editor.Delete)
-	l.st.Select(at, at)
+	l.st.ReplaceRange(start, end, "", at)
 	return true
 }
 
@@ -750,6 +748,7 @@ func (l *liveReader) liveTableEditableCellReplacement(row liveGridRow, cell live
 		rep := l.liveTableCellReplacement(row, cell, background)
 		rep.Editable = cell.sourceBox
 		rep.MatchLayout = nil
+		rep.ContentKey = "edit:" + rep.ContentKey
 		return rep
 	}
 	role := ui.RoleCell
@@ -764,6 +763,7 @@ func (l *liveReader) liveTableEditableCellReplacement(row liveGridRow, cell live
 		AccessWidth: cell.width,
 		Editable:    cell.sourceBox,
 		Background:  background,
+		ContentKey:  fmt.Sprintf("ecell:%t:%.1f", row.header, cell.width),
 		Content: func(el ui.Element, _ editor.Replacement) {
 			el.Role(role).Label(l10n.T("编辑表格单元格")).Style(s.Width(s.Fill), s.Height(s.Fill), s.Cursor(s.CursorText))
 		},
@@ -775,6 +775,22 @@ func (l *liveReader) liveTableCellReplacement(row liveGridRow, cell liveGridCell
 	if row.header {
 		role = ui.RoleColumnHeader
 	}
+	snap := l.st.Buffer.Snapshot()
+	src := ""
+	if cell.start >= 0 && cell.displayEnd >= cell.start && cell.displayEnd <= snap.Len() {
+		src = snap.Slice(cell.start, cell.displayEnd)
+	}
+	refs := ""
+	if l.ctx.refDefs != "" && strings.Contains(src, "[") {
+		refs = l.ctx.refDefs
+	}
+	imgGen := uint64(0)
+	for _, pc := range cell.pieces {
+		if pc.image != nil {
+			imgGen = l.mediaLoadGen
+			break
+		}
+	}
 	return editor.Replacement{
 		Start:             cell.start,
 		End:               cell.displayEnd,
@@ -784,6 +800,9 @@ func (l *liveReader) liveTableCellReplacement(row liveGridRow, cell liveGridCell
 		MatchLayout:       cell.sourceBox,
 		Background:        background,
 		KeepContentOnMove: true,
+		ContentKey: fmt.Sprintf("cell:%t:%d:%.1f:%.1f:%.1f:%s:%.2f:%d:%s:%s",
+			row.header, cell.align, cell.width, row.padX, row.padY,
+			l.ctx.th.Font, l.ctx.th.FontSize, imgGen, refs, src),
 		Content: func(el ui.Element, _ editor.Replacement) {
 			el.Role(role).Label(l10n.T("编辑表格单元格")).Style(
 				s.Width(s.Fill),
@@ -829,10 +848,10 @@ func (l *liveReader) addTableMargins(snap editor.Snapshot, blocks []editor.Block
 		header := l.grid[i]
 		last := l.grid[i+header.rowCount-1]
 		if above := l.tableTopMargin(header); above > 0 {
-			blocks = append(blocks, editor.Block{Line: header.line, Above: true, Height: above, Content: spacer})
+			blocks = append(blocks, editor.Block{Line: header.line, Above: true, Height: above, ContentKey: fmt.Sprintf("tbl-top:%.2f", above), Content: spacer})
 		}
 		if last.line+1 < snap.LineCount() {
-			blocks = append(blocks, editor.Block{Line: last.line, Height: liveTableMargin, Content: spacer})
+			blocks = append(blocks, editor.Block{Line: last.line, Height: liveTableMargin, ContentKey: "tbl-bot", Content: spacer})
 		}
 		i += header.rowCount
 	}

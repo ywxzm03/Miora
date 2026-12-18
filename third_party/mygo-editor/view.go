@@ -503,16 +503,7 @@ func (v *view) setTheme(ct *Theme) {
 		v.measured.reset()
 	}
 	for key, child := range v.styleViews {
-		childTheme := ct
-		if key.color.A > 0 {
-			cp := *ct
-			cp.Text = key.color
-			for k := range cp.Tokens {
-				cp.Tokens[k].Color = key.color
-			}
-			childTheme = &cp
-		}
-		child.setTheme(childTheme)
+		child.setTheme(ct.withLineColor(key.color))
 	}
 }
 

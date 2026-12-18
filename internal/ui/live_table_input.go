@@ -202,8 +202,8 @@ func (l *liveReader) exitTableOnEnter(snap editor.Snapshot, row liveGridRow) {
 		}
 	}
 	if text := before + after; text != "" {
-		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: text})
-		at += len(before)
+		l.st.ReplaceRange(at, at, text, at+len(before))
+		return
 	}
 	l.st.Select(at, at)
 }

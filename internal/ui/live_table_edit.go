@@ -22,12 +22,12 @@ func (l *liveReader) insertTableRow(snap editor.Snapshot, row liveGridRow, colum
 		if above {
 			// The delimiter stays below the new header and above the old header's cells.
 			text := empty + "\n" + snap.Line(delimiter) + "\n" + prefix + snap.Slice(row.start, row.end)
-			l.st.Buffer.Edit(editor.Edit{Start: row.start, End: snap.LineEnd(delimiter), Text: text})
 			caret += row.start
+			l.st.ReplaceRange(row.start, snap.LineEnd(delimiter), text, caret)
 		} else {
 			at := snap.LineEnd(delimiter)
-			l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n" + prefix + empty})
 			caret += at + 1 + len(prefix)
+			l.st.ReplaceRange(at, at, "\n"+prefix+empty, caret)
 		}
 	} else {
 		prefix := snap.Slice(row.lineStart, row.start)
@@ -37,10 +37,9 @@ func (l *liveReader) insertTableRow(snap editor.Snapshot, row liveGridRow, colum
 		} else {
 			caret++
 		}
-		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: text})
 		caret += at + len(prefix)
+		l.st.ReplaceRange(at, at, text, caret)
 	}
-	l.st.Select(caret, caret)
 }
 
 func (l *liveReader) deleteWholeTable(snap editor.Snapshot, rowIndex int) {
@@ -93,8 +92,7 @@ func (l *liveReader) editTableColumn(snap editor.Snapshot, rowIndex, column int,
 		body := l.grid[index]
 		editLine(body.start, body.end, false, index == rowIndex)
 	}
-	l.st.Buffer.Edit(edits...)
-	l.st.Select(caret, caret)
+	l.st.ApplyEdits(edits, caret, caret)
 }
 
 func (l *liveReader) alignTableColumn(snap editor.Snapshot, rowIndex, column int, align parser.Align) {
@@ -122,10 +120,11 @@ func (l *liveReader) alignTableColumn(snap editor.Snapshot, rowIndex, column int
 		l.planTableMotion(row, -1, -1, 0)
 		fields[column] = strings.Replace(fields[column], marker, value, 1)
 		text := strings.Join(fields, "|")
-		l.st.Buffer.Edit(editor.Edit{Start: start, End: end, Text: text})
 		if !row.header {
 			caret += len(text) - (end - start)
 		}
+		l.st.ReplaceRange(start, end, text, caret)
+		return
 	}
 	l.st.Select(caret, caret)
 }

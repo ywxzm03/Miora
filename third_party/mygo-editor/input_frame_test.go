@@ -32,6 +32,54 @@ func TestReplacementContentStaysMountedWhenEditedAbove(t *testing.T) {
 	}
 }
 
+func TestContentKeyKeepsBlocksAndReplacementsMountedAcrossReset(t *testing.T) {
+	st, tt := inputFrameEditor(t, CursorNone)
+	st.Buffer.Set("prose\nwidget\nblock")
+	st.Select(len("prose"), len("prose"))
+	replMounts, blockMounts := 0, 0
+	var lastRepl Replacement
+	apply := func(key string) {
+		snap := st.Buffer.Snapshot()
+		line1Start, line1End := snap.LineStart(1), snap.LineEnd(1)
+		st.SetReplacements([]Replacement{{
+			Start: line1Start, End: line1End,
+			Width:      40,
+			ContentKey: key,
+			Content: func(_ ui.Element, r Replacement) {
+				replMounts++
+				lastRepl = r
+			},
+		}})
+		st.SetBlocks([]Block{{
+			Line:       2,
+			Height:     30,
+			ContentKey: key,
+			Content:    func(_ ui.Element, _ Block) { blockMounts++ },
+		}})
+	}
+	apply("v1")
+	tt.Frame()
+	if replMounts != 1 || blockMounts != 1 {
+		t.Fatalf("initial mounts = (%d, %d), want (1, 1)", replMounts, blockMounts)
+	}
+	// Editing above and resetting with the same ContentKey keeps elements mounted.
+	tt.Type("XYZ")
+	apply("v1")
+	tt.Frame()
+	if replMounts != 1 || blockMounts != 1 {
+		t.Fatalf("same-key reset mounted (%d, %d) times, want (1, 1)", replMounts, blockMounts)
+	}
+	if start, _, ok := lastRepl.Current(); !ok || start != len("proseXYZ\n") {
+		t.Fatalf("Current() = (%d, %t), want %d", start, ok, len("proseXYZ\n"))
+	}
+	// Changing ContentKey remounts cleanly.
+	apply("v2")
+	tt.Frame()
+	if replMounts != 2 || blockMounts != 2 {
+		t.Fatalf("changed-key reset mounted (%d, %d) times, want (2, 2)", replMounts, blockMounts)
+	}
+}
+
 func TestEditMenuCommandPaintsOnNextFrame(t *testing.T) {
 	for _, command := range []string{"undo", "redo", "selectAll"} {
 		t.Run(command, func(t *testing.T) {

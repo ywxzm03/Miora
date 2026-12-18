@@ -132,13 +132,12 @@ func (l *liveReader) toggleHeadingLevel(level int) bool {
 		deltaEnd += diff
 	}
 
-	l.st.Buffer.Edit(editor.Edit{Start: from, End: to, Text: b.String()})
 	newStart := max(from, start+deltaStart)
 	newEnd := max(newStart, end+deltaEnd)
 	if start == end {
-		l.st.Select(newEnd, newEnd)
+		l.st.ReplaceRange(from, to, b.String(), newEnd)
 	} else {
-		l.st.Select(newStart, newEnd)
+		l.st.ApplyEdits([]editor.Edit{{Start: from, End: to, Text: b.String()}}, newStart, newEnd)
 	}
 	return true
 }
@@ -213,8 +212,7 @@ func (l *liveReader) toggleInlineMath() bool {
 		return true
 	}
 	if start > 0 && end < snap.Len() && snap.Slice(start-1, start) == "$" && snap.Slice(end, end+1) == "$" {
-		l.st.Buffer.Edit(editor.Edit{Start: start - 1, End: end + 1, Text: selected})
-		l.st.Select(start-1, start-1+len(selected))
+		l.st.ApplyEdits([]editor.Edit{{Start: start - 1, End: end + 1, Text: selected}}, start-1, start-1+len(selected))
 		return true
 	}
 	wrapped := "$" + selected + "$"
@@ -292,13 +290,12 @@ func (l *liveReader) toggleLineListPrefix(kind string) bool {
 		deltaEnd += diff
 	}
 
-	l.st.Buffer.Edit(editor.Edit{Start: from, End: to, Text: b.String()})
 	newStart := max(from, start+deltaStart)
 	newEnd := max(newStart, end+deltaEnd)
 	if start == end {
-		l.st.Select(newEnd, newEnd)
+		l.st.ReplaceRange(from, to, b.String(), newEnd)
 	} else {
-		l.st.Select(newStart, newEnd)
+		l.st.ApplyEdits([]editor.Edit{{Start: from, End: to, Text: b.String()}}, newStart, newEnd)
 	}
 	return true
 }
@@ -346,13 +343,12 @@ func (l *liveReader) toggleBlockquoteLines() bool {
 		deltaEnd += diff
 	}
 
-	l.st.Buffer.Edit(editor.Edit{Start: from, End: to, Text: b.String()})
 	newStart := max(from, start+deltaStart)
 	newEnd := max(newStart, end+deltaEnd)
 	if start == end {
-		l.st.Select(newEnd, newEnd)
+		l.st.ReplaceRange(from, to, b.String(), newEnd)
 	} else {
-		l.st.Select(newStart, newEnd)
+		l.st.ApplyEdits([]editor.Edit{{Start: from, End: to, Text: b.String()}}, newStart, newEnd)
 	}
 	return true
 }

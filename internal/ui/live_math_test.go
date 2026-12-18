@@ -527,6 +527,17 @@ func TestLiveReaderBottomDeleteTwoStepForCodeMathMermaid(t *testing.T) {
 			if r, ok := st.Rect(st.Cursor()); !ok || abs(r.Y+float32(st.ScrollY())-textInset-blockTop) > 1 {
 				t.Fatalf("caret after deleting %s = %v, want an editable line starting at %.1f", tc.name, r, blockTop)
 			}
+			st.Select(0, 0)
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if st.Buffer.String() != source || st.Selection() != (editor.Selection{Anchor: at, Head: at}) {
+				t.Fatalf("undo left %q with selection %+v, want caret below the restored block at %d", st.Buffer.String(), st.Selection(), at)
+			}
+			st.Select(0, 0)
+			tt.Key(ui.Cmd, ui.KeyY)
+			landing := len("前文\n")
+			if st.Buffer.String() != want || st.Selection() != (editor.Selection{Anchor: landing, Head: landing}) {
+				t.Fatalf("redo left %q with selection %+v, want caret on the empty line at %d", st.Buffer.String(), st.Selection(), landing)
+			}
 		})
 	}
 }

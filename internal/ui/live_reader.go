@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,6 +70,7 @@ type liveReader struct {
 	flushDeferred        func()
 	drag                 liveBlockDrag
 	dragSignal           *ui.Signal[uint64]
+	mediaLoadGen         uint64
 	getSettings          func() settings.Settings
 	focusEditor          func()
 }
@@ -210,8 +212,7 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 					}
 				}
 			}
-			l.st.Buffer.Edit(edits...)
-			l.st.Select(end, end)
+			l.st.ApplyEdits(edits, end, end)
 			return true
 		}
 		removeLen := listUnindentBytes(l.projection.doc, snap, mark, content)
@@ -237,8 +238,7 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 					}
 				}
 			}
-			l.st.Buffer.Edit(edits...)
-			l.st.Select(end, end)
+			l.st.ApplyEdits(edits, end, end)
 			return true
 		}
 		return shiftUnindent
@@ -335,9 +335,8 @@ func (l *liveReader) deleteHeadingHash() bool {
 	if !ok || sel.Head < start || sel.Head > visible {
 		return false
 	}
-	l.st.Buffer.Edit(editor.Edit{Start: start, End: prefixEnd})
 	next := visible - (prefixEnd - start)
-	l.st.Select(next, next)
+	l.st.ReplaceRange(start, prefixEnd, "", next)
 	return true
 }
 
@@ -467,8 +466,9 @@ func (l *liveReader) protectMarkerBoundary(ev editor.InputEvent) bool {
 
 func liveBottomPadding(last int) editor.Block {
 	return editor.Block{
-		Line:   last,
-		Height: readerBottomPadding,
+		Line:       last,
+		Height:     readerBottomPadding,
+		ContentKey: "bottom-pad",
 		Content: func(el ui.Element, _ editor.Block) {
 			el.Style(s.Height(readerBottomPadding))
 		},
@@ -636,18 +636,18 @@ func (l *liveReader) textColor(line int, fallback s.Color) s.Color {
 	return fallback
 }
 
-func (l *liveReader) renderBlock(b liveBlock) {
+func (l *liveReader) renderBlock(b liveBlock, current editor.Block) {
 	if len(b.images.Items) > 0 {
-		l.renderLiveImages(b)
+		l.renderLiveImages(b, current)
 		return
 	}
 	if b.kind == parser.MathBlock {
-		l.renderLiveMathBlock(b)
+		l.renderLiveMathBlock(b, current)
 		return
 	}
 	if b.kind == parser.CodeBlock {
 		if diagram, ok := extractMermaidBlockSource(b.text); ok {
-			l.renderLiveMermaidBlock(b, diagram)
+			l.renderLiveMermaidBlock(b, diagram, current)
 			return
 		}
 	}
@@ -672,15 +672,17 @@ func (l *liveReader) orderedListReplacement(rep editor.Replacement, line int, la
 	)
 	width := max(float32(20), ui.ShapeText(label, textStyle, 0).Width+6)
 	color := l.textColor(line, appPalette.TextPrimary)
-	return l.listReplacement(rep, line, l10n.F("拖动有序列表项 %s", label), width, 20, 6, func(badge ui.Element) {
+	rep.ContentKey = fmt.Sprintf("ol:%s:%v:%.2f", label, color, l.ctx.th.FontSize)
+	return l.listReplacement(rep, l10n.F("拖动有序列表项 %s", label), width, 20, 6, func(badge ui.Element) {
 		badge.Children(func() {
 			ui.Text(label).Style(textStyle, s.TextColor(color)).Unselectable()
 		})
 	})
 }
 
-func (l *liveReader) unorderedListReplacement(rep editor.Replacement, line int, depth int) editor.Replacement {
-	return l.listReplacement(rep, line, l10n.T("拖动无序列表项"), 20, 20, 10, func(badge ui.Element) {
+func (l *liveReader) unorderedListReplacement(rep editor.Replacement, _ int, depth int) editor.Replacement {
+	rep.ContentKey = fmt.Sprintf("ul:%d", depth)
+	return l.listReplacement(rep, l10n.T("拖动无序列表项"), 20, 20, 10, func(badge ui.Element) {
 		badge.Children(func() {
 			listBulletDotView(depth)
 		})
@@ -696,10 +698,21 @@ func (l *liveReader) taskListReplacement(rep editor.Replacement, task parser.Tas
 	rep.Interactive = true
 	rep.CaretAfter = true
 	relOffset := taskOffset - rep.Start
+	rep.ContentKey = fmt.Sprintf("task:%d:%t", relOffset, l.st.ReadOnly)
 	rep.Content = func(el ui.Element, current editor.Replacement) {
-		offset := current.Start + relOffset
+		liveOffset := func() (int, bool) {
+			start, _, ok := current.Current()
+			if !ok {
+				return 0, false
+			}
+			return start + relOffset, true
+		}
 		isChecked := func() bool {
 			_ = l.st.Version()
+			offset, ok := liveOffset()
+			if !ok {
+				return task == parser.Checked
+			}
 			snap := l.st.Buffer.Snapshot()
 			if offset >= 0 && offset+1 <= snap.Len() {
 				ch := snap.Slice(offset, offset+1)
@@ -722,7 +735,9 @@ func (l *liveReader) taskListReplacement(rep editor.Replacement, task parser.Tas
 		el.Role(ui.RoleCheckBox).Label(l10n.T("任务列表项")).Checked(isChecked).ReadOnly(l.st.ReadOnly).KeepFocus().
 			Style(s.Justify(s.Center), s.Align(s.Start)).
 			OnClick(func() {
-				l.toggleTaskCheckbox(offset)
+				if offset, ok := liveOffset(); ok {
+					l.toggleTaskCheckbox(offset)
+				}
 			}).
 			Children(func() {
 				ui.Box().Style(boxStyle).Children(func() {
@@ -754,13 +769,12 @@ func (l *liveReader) toggleTaskCheckbox(offset int) {
 	}
 	scroll := l.st.ScrollY()
 	sel := l.st.Selection()
-	l.st.Buffer.Edit(editor.Edit{Start: offset, End: offset + 1, Text: next})
-	l.st.Select(sel.Anchor, sel.Head)
+	l.st.ApplyEdits([]editor.Edit{{Start: offset, End: offset + 1, Text: next}}, sel.Anchor, sel.Head)
 	l.st.SetScrollY(scroll)
 	l.st.Refresh()
 }
 
-func (l *liveReader) listReplacement(rep editor.Replacement, line int, label string, width, height, radius float32, draw func(ui.Element)) editor.Replacement {
+func (l *liveReader) listReplacement(rep editor.Replacement, label string, width, height, radius float32, draw func(ui.Element)) editor.Replacement {
 	rep.Text = ""
 	rep.Width = width + 8
 	rep.AccessWidth = width
@@ -769,7 +783,12 @@ func (l *liveReader) listReplacement(rep editor.Replacement, line int, label str
 	rep.CaretAfter = true
 	rep.Content = func(el ui.Element, current editor.Replacement) {
 		el.Role(ui.RoleButton).KeepFocus().Style(s.Justify(s.Center)).OnPointer(func(ev ui.PointerEvent) {
-			l.dragHandlePointer(liveLines{line, line}, current.End, ev)
+			start, end, ok := current.Current()
+			if !ok {
+				return
+			}
+			curLine := l.st.Buffer.Snapshot().LineOf(start)
+			l.dragHandlePointer(liveLines{curLine, curLine}, end, ev)
 		}).Children(func() {
 			badge := ui.Box().Style(
 				s.Width(width),
@@ -794,6 +813,7 @@ func (l *liveReader) definitionListReplacement(rep editor.Replacement) editor.Re
 	rep.Width = 22
 	rep.AccessWidth = 16
 	rep.CaretAfter = true
+	rep.ContentKey = "def-bar"
 	rep.Content = func(el ui.Element, _ editor.Replacement) {
 		el.Style(
 			s.Width(22),
@@ -824,6 +844,7 @@ func (l *liveReader) footnoteLabelReplacement(rep editor.Replacement, label stri
 	rep.Width = width
 	rep.AccessWidth = width
 	rep.CaretAfter = true
+	rep.ContentKey = fmt.Sprintf("fn:%s:%.2f", label, l.ctx.th.FontSize)
 	rep.Content = func(el ui.Element, _ editor.Replacement) {
 		el.Style(
 			s.Width(width),
@@ -1007,9 +1028,7 @@ func (l *liveReader) reorderBlocks(fromFirst, fromLast, targetFirst, targetLast 
 		reordered = append(reordered, targetLines...)
 		reordered = append(reordered, lines[fromTo:]...)
 	}
-	l.st.Select(start, end)
-	l.st.Insert(strings.Join(reordered, "\n"))
-	l.st.Select(start, start)
+	l.st.ReplaceRange(start, end, strings.Join(reordered, "\n"), start)
 	l.st.Refresh()
 }
 
@@ -1069,7 +1088,11 @@ func (l *liveReader) drawQuoteRails(p *ui.Painter, bounds ui.Rect) {
 			rail := l.quoteRail(quote)
 			rail.X += bounds.X
 			rail.Y += bounds.Y
-			p.Fill(rail, l.ctx.th.QuoteBar, rail.W/2)
+			color := l.ctx.th.QuoteBar
+			if quote.alert != parser.NoAlert {
+				color = l.ctx.th.Alerts[quote.alert-1]
+			}
+			p.Fill(rail, color, rail.W/2)
 		}
 	})
 }
@@ -1291,6 +1314,49 @@ func (l *liveReader) keepsQuoteMarker() bool {
 	return ok && sel.Head == snap.LineStart(line)+len(start) && strings.TrimSpace(content) != ""
 }
 
+// mapEditedOffset shifts a byte offset across a single range replacement.
+func mapEditedOffset(at, start, end, newLen int) int {
+	switch {
+	case at <= start:
+		return at
+	case at >= end:
+		return at + newLen - (end - start)
+	default:
+		return start + newLen
+	}
+}
+
+// blockSeparatorInputPrefix keeps a blank separator when typing after a quote or HTML block.
+func (l *liveReader) blockSeparatorInputPrefix(at int) string {
+	if !l.ready {
+		return ""
+	}
+	snap := l.st.Buffer.Snapshot()
+	if snap.Version() != l.version {
+		return ""
+	}
+	line := snap.LineOf(at)
+	if line == 0 || strings.TrimSpace(snap.Line(line)) != "" {
+		return ""
+	}
+	lines := l.projection.quoteLines
+	if len(lines) > 0 {
+		i := sort.SearchInts(lines, line)
+		if i > 0 && lines[i-1] == line-1 && (i == len(lines) || lines[i] != line) {
+			return "\n"
+		}
+	}
+	blocks := l.projection.blocks
+	if len(blocks) > 0 {
+		prevEnd := snap.LineEnd(line - 1)
+		i := sort.Search(len(blocks), func(i int) bool { return blocks[i].end >= prevEnd })
+		if i < len(blocks) && blocks[i].kind == parser.HTMLBlock && len(blocks[i].images.Items) == 0 && snap.LineOf(blocks[i].end) == line-1 {
+			return "\n"
+		}
+	}
+	return ""
+}
+
 func (l *liveReader) backspaceAfterQuote() bool {
 	if l.st.ReadOnly || len(l.projection.quotes) == 0 {
 		return false
@@ -1309,13 +1375,13 @@ func (l *liveReader) backspaceAfterQuote() bool {
 		return false
 	}
 	// Remove both newlines around the separator inserted when leaving a quote.
-	l.st.Select(snap.LineEnd(quote.last), sel.Head)
-	return l.st.Run(editor.Backspace)
+	at := snap.LineEnd(quote.last)
+	return l.st.ReplaceRange(at, sel.Head, "", at)
 }
 
 func (l *liveReader) clearQuoteLine(snap editor.Snapshot, line int) bool {
-	l.st.Select(snap.LineStart(line), snap.LineEnd(line))
-	return l.st.Run(editor.Delete)
+	at := snap.LineStart(line)
+	return l.st.ReplaceRange(at, snap.LineEnd(line), "", at)
 }
 
 func (l *liveReader) deleteEmptyQuote(wholeBlock bool) bool {
@@ -1530,8 +1596,7 @@ func (l *liveReader) materializeMissingTableCell(row liveGridRow, col int) bool 
 		text = " |" + strings.Repeat(" |", missing)
 		caret = insertAt + 2*missing
 	}
-	l.st.Buffer.Edit(editor.Edit{Start: insertAt, End: snap.LineEnd(row.line), Text: text})
-	l.st.Select(caret, caret)
+	l.st.ReplaceRange(insertAt, snap.LineEnd(row.line), text, caret)
 	return true
 }
 
@@ -1747,8 +1812,7 @@ func (l *liveReader) toggleFormat(spec liveFormatSpec) bool {
 		if span, ok := l.formatSpanAt(spec.kind, start); ok {
 			return l.removeFormatSpan(span, spec, start, start)
 		}
-		l.st.Insert(spec.left + spec.right)
-		l.st.Select(start+len(spec.left), start+len(spec.left))
+		l.st.ReplaceRange(start, start, spec.left+spec.right, start+len(spec.left))
 		return true
 	}
 	if span, ok := l.formatSpanContaining(spec.kind, start, end); ok {
@@ -1770,9 +1834,7 @@ func (l *liveReader) toggleFormat(spec liveFormatSpec) bool {
 	}
 	inner.WriteString(snap.Slice(pos, end))
 	content := inner.String()
-	l.st.Select(start, end)
-	l.st.Insert(spec.left + content + spec.right)
-	l.st.Select(start+len(spec.left), start+len(spec.left)+len(content))
+	l.st.ApplyEdits([]editor.Edit{{Start: start, End: end, Text: spec.left + content + spec.right}}, start+len(spec.left), start+len(spec.left)+len(content))
 	return true
 }
 
@@ -1896,9 +1958,7 @@ func (l *liveReader) removeFormatSpan(span liveRange, spec liveFormatSpec, start
 	inner := snap.Slice(innerStart, innerEnd)
 	newStart := liveFormatRemoveOffset(start, span, open, close)
 	newEnd := liveFormatRemoveOffset(end, span, open, close)
-	l.st.Select(span.start, span.end)
-	l.st.Insert(inner)
-	l.st.Select(newStart, newEnd)
+	l.st.ApplyEdits([]editor.Edit{{Start: span.start, End: span.end, Text: inner}}, newStart, newEnd)
 	return true
 }
 
@@ -1972,6 +2032,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 	l.focusEditor = func() { editorEl.Focus(ui.FocusOptions{PreventScroll: true}) }
 	l.ctx.onMediaLoad = func() {
 		if l.hasTableImage() {
+			l.mediaLoadGen++
 			l.ready = false
 			l.update(c, l.st.Buffer.Snapshot(), l.st.Selection().Head)
 		}
@@ -2198,7 +2259,7 @@ func (l *liveReader) drawStrikes(p *ui.Painter, bounds ui.Rect) {
 			start, end := max(lo, strike.start), min(hi, strike.end)
 			if start < end {
 				color := l.textColor(snap.LineOf(start), l.ctx.th.Text)
-				drawEditorRangeRule(p, l.st, bounds, start, snap.Slice(start, end), 0, end-start, color, .55)
+				drawEditorRangeRule(p, l.st, bounds, start, snap.Slice(start, end), 0, end-start, color, .52, 0)
 			}
 		}
 	})

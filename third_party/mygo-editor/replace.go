@@ -31,7 +31,13 @@ type Replacement struct {
 	// KeepContentOnMove reuses Content's element when an edit moves the range
 	// intact. Enable it when Content does not capture absolute source offsets.
 	KeepContentOnMove bool
-	contentID         int
+	// ContentKey identifies the rendered output of Content. When
+	// SetReplacements matches a replacement at the same range with the same
+	// non-empty ContentKey, layout, Label, and Interactive flag, its mounted
+	// element stays alive.
+	ContentKey string
+	owner      *editor
+	contentID  int
 	// Background draws under the line's text but above the editor's
 	// background, box being where the replacement lays out.
 	Background func(p *ui.Painter, box ui.Rect, r Replacement)
@@ -58,6 +64,19 @@ type Replacement struct {
 	// Label names Content's element for assistive technology, as "Done"
 	// for a check box drawn in place of "[x]".
 	Label string
+}
+
+// Current returns the live byte range of a mounted replacement after any
+// intervening edits.
+func (r Replacement) Current() (start, end int, ok bool) {
+	if r.owner != nil && r.contentID != 0 {
+		for i := range r.owner.view.repls {
+			if cur := &r.owner.view.repls[i]; cur.contentID == r.contentID {
+				return cur.Start, cur.End, true
+			}
+		}
+	}
+	return r.Start, r.End, r.End > r.Start
 }
 
 // sameLayout reports whether a and b lay their lines out alike, as their
@@ -125,10 +144,6 @@ func (ed *editor) setReplacements(rs []Replacement) {
 			continue
 		}
 		r.contentID = 0
-		if r.Content != nil && r.KeepContentOnMove {
-			v.nextReplacementContent++
-			r.contentID = v.nextReplacementContent
-		}
 		out = append(out, r)
 	}
 	clear(in[len(out):])
@@ -142,6 +157,12 @@ func (ed *editor) setReplacements(rs []Replacement) {
 	// The lines of the replacements that are not in both, or not alike.
 	v.indexOffsets(max(len(old), len(out)))
 	changed := false
+	allocContentID := func(r *Replacement) {
+		if r.Content != nil {
+			v.nextReplacementContent++
+			r.contentID = v.nextReplacementContent
+		}
+	}
 	for i, j := 0, 0; i < len(old) || j < len(out); {
 		switch {
 		case j >= len(out) || i < len(old) && old[i].Start < out[j].Start:
@@ -150,13 +171,25 @@ func (ed *editor) setReplacements(rs []Replacement) {
 			i++
 		case i >= len(old) || out[j].Start < old[i].Start:
 			changed = true
+			allocContentID(&out[j])
 			v.forgetLines(out[j].Start, out[j].End)
 			j++
 		default:
-			if !old[i].sameLayout(out[j]) {
+			sameLayout := old[i].sameLayout(out[j])
+			if !sameLayout {
 				changed = true
 				v.forgetLines(old[i].Start, old[i].End)
 				v.forgetLines(out[j].Start, out[j].End)
+			}
+			if out[j].Content != nil {
+				if sameLayout && old[i].contentID != 0 &&
+					out[j].ContentKey != "" && out[j].ContentKey == old[i].ContentKey &&
+					old[i].Interactive == out[j].Interactive && old[i].Label == out[j].Label {
+					out[j].contentID = old[i].contentID
+				} else {
+					allocContentID(&out[j])
+					changed = true
+				}
 			}
 			if old[i].End == out[j].End {
 				cross[j] = oldCross[i]
@@ -239,7 +272,7 @@ func (v *view) moveRepls(cs []change) {
 			c++
 		}
 		touched := c < len(cs) && cs[c].oldStart < r.End
-		if touched {
+		if touched && r.ContentKey == "" {
 			r.contentID = 0
 		}
 		r.Start, r.End = mapOffset(r.Start, cs, biasRight), mapOffset(r.End, cs, biasLeft)

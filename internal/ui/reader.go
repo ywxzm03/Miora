@@ -297,6 +297,7 @@ func readerTabView(
 	baseInput := tab.Editor.OnInput
 	baseComposition := tab.Editor.CompositionRange
 	if live != nil {
+		tab.Editor.InputPrefix = live.blockSeparatorInputPrefix
 		tab.Editor.CompositionRange = func(start, end int) (int, int) {
 			start, end = live.keepBlocksAroundBlankLine(start, end)
 			start, end = live.tableCompositionRange(start, end)

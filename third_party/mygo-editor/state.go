@@ -198,6 +198,9 @@ type State struct {
 	OnScroll func(y float64)
 	// CompositionRange can narrow the byte range an input method starts replacing.
 	CompositionRange func(start, end int) (int, int)
+	// InputPrefix adds text before a new insertion at a single caret.
+	// The prefix is part of the same undo step as the input.
+	InputPrefix func(at int) string
 	// NoInputMethod turns the system's input methods off while the
 	// editor has the keyboard (ui's InputMethod): keys type the
 	// characters of the keyboard's layout, which come to OnInput as
@@ -327,8 +330,8 @@ func (st *State) options() options {
 		hoverDelay: st.HoverDelay, noPointerHover: st.NoPointerHover,
 		noDefinitionClick: st.NoDefinitionClick, noDefinitionLink: st.NoDefinitionLink,
 		onGutterClick: st.OnGutterClick, contextMenu: st.ContextMenu, onInput: st.OnInput, onScroll: st.OnScroll, noInputMethod: st.NoInputMethod, minDigits: gutterDigits(st.GutterDigits),
-		compositionRange: st.CompositionRange,
-		renderFindBar:    st.RenderFindBar, renderGoToLine: st.RenderGoToLine,
+		compositionRange: st.CompositionRange, inputPrefix: st.InputPrefix,
+		renderFindBar: st.RenderFindBar, renderGoToLine: st.RenderGoToLine,
 		renderCompletions: st.RenderCompletions, renderHover: st.RenderHover,
 	}
 }
@@ -395,6 +398,28 @@ func (st *State) SelectedText() string {
 func (st *State) Insert(text string) {
 	st.ensure()
 	st.ed.retry(func() bool { st.ed.paste(text, false); return true })
+}
+
+// ApplyEdits applies structural edits as one undo step and places the
+// resulting selection at anchor..head. Undo restores the pre-edit selection
+// and redo restores anchor..head.
+func (st *State) ApplyEdits(edits []Edit, anchor, head int) bool {
+	if len(edits) == 0 {
+		return false
+	}
+	st.syncState()
+	ed := &st.ed
+	changed := ed.apply(edits, editOther, func(func(int, bias) int) []sel {
+		return []sel{ed.newSel(anchor, head)}
+	})
+	ed.update()
+	return changed
+}
+
+// ReplaceRange applies a single structural edit with the caret at a byte
+// offset in the result. Undo and redo restore the caret on their sides.
+func (st *State) ReplaceRange(start, end int, text string, caret int) bool {
+	return st.ApplyEdits([]Edit{{Start: start, End: end, Text: text}}, caret, caret)
 }
 
 // Run runs a command as its key would, and reports whether it did
@@ -879,8 +904,6 @@ func (st *State) SetInlays(inlays []Inlay) {
 func (st *State) SetReplacements(rs []Replacement) {
 	st.syncState()
 	st.ed.setReplacements(rs)
-	// Their elements are made again with the Content set now.
-	st.ed.dropElems(false)
 	st.ed.update()
 }
 
@@ -902,8 +925,9 @@ func (st *State) Replacements() []Replacement { return slices.Clone(st.ed.view.r
 // hides the blocks of its lines.
 func (st *State) SetBlocks(blocks []Block) {
 	st.ensure()
-	st.ed.setBlocks(blocks)
-	st.ed.dropElems(true)
+	if st.ed.setBlocks(blocks) {
+		st.ed.update()
+	}
 }
 
 // Blocks returns the blocks shown, where the edits since moved them.

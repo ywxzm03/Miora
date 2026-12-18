@@ -115,7 +115,11 @@ func (ed *editor) placeElements(h float32) {
 			if r.contentID != 0 {
 				key.id, key.content = r.contentID, true
 			}
-			n := ed.elem(key, r.Label, r.Interactive, func(e ui.Element) { r.Content(e, r) })
+			n := ed.elem(key, r.Label, r.Interactive, func(e ui.Element) {
+				current := r
+				current.owner = ed
+				r.Content(e, current)
+			})
 			if r.AccessWidth > 0 {
 				n.el.Access(func(node *platform.AccessNode) {
 					node.Bounds.X += float64(r.AccessLeft)
@@ -195,15 +199,4 @@ func (ed *editor) elemAt(x, y float32) bool {
 		}
 	}
 	return false
-}
-
-// dropElems removes the elements of the blocks, or the replacements, for
-// those set anew to make theirs with their Content.
-func (ed *editor) dropElems(blocks bool) {
-	for k, n := range ed.elems {
-		if k.block == blocks {
-			n.drop()
-			delete(ed.elems, k)
-		}
-	}
 }

@@ -28,7 +28,7 @@ type LineStyle struct {
 	NoWrap bool
 	// NoCompositionUnderline hides the input method's underline on this line.
 	NoCompositionUnderline bool
-	// Color overrides the line's text and caret color when set.
+	// Color overrides prose and caret colors while preserving syntax colors.
 	Color style.Color
 	// Background fills the text column from BackgroundInset to its right edge.
 	Background      style.Color
@@ -184,16 +184,7 @@ func (v *view) styledView(s LineStyle) *view {
 	child.repls, child.inlays = v.repls, v.inlays
 	child.lineInset = s.Inset
 	child.setStyle(f, height, v.scale, v.tabSize)
-	theme := v.theme
-	if s.Color.A > 0 {
-		copy := *v.theme
-		copy.Text = s.Color
-		for k := range copy.Tokens {
-			copy.Tokens[k].Color = s.Color
-		}
-		theme = &copy
-	}
-	child.setTheme(theme)
+	child.setTheme(v.theme.withLineColor(s.Color))
 	width := v.wrapWidth
 	if width > 0 && s.Inset > 0 {
 		width = max(1, width-s.Inset)

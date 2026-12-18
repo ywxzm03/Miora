@@ -1715,6 +1715,81 @@ func TestLiveReaderQuoteIndentsAndMutesEveryVisualRow(t *testing.T) {
 	}
 }
 
+func TestLiveReaderTypingOnQuoteSeparator(t *testing.T) {
+	const quote = "> **提示**\n> > 内层 `code`\n> 引用结束\n"
+	const following = "\n正文 [链接](https://example.com) 和 $x^2$\n\n```go\nprintln(1)\n```\n"
+	const original = quote + following
+	for _, input := range []struct {
+		name     string
+		typeText func(*ui.Tester)
+	}{
+		{"typing", func(tt *ui.Tester) { tt.Type("新") }},
+		{"paste", func(tt *ui.Tester) { tt.SetClipboard("新"); tt.Key(ui.Cmd, ui.KeyV) }},
+		{"IME", func(tt *ui.Tester) { tt.Compose("x", 1); tt.Compose("xin", 3); tt.Type("新") }},
+	} {
+		t.Run(input.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, original)
+			st := a.ActiveTab().Editor
+			st.Select(len(quote), len(quote))
+			tt.Frame()
+			input.typeText(tt)
+			const inserted = quote + "\n新" + following
+			const after = len(quote + "\n新")
+			if got := st.Buffer.String(); got != inserted || st.Cursor() != after {
+				t.Fatalf("typing left %q at %d, want %q at %d", got, st.Cursor(), inserted, after)
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if got := st.Buffer.String(); got != original || st.Cursor() != len(quote) {
+				t.Fatalf("undo left %q at %d, want original at %d", got, st.Cursor(), len(quote))
+			}
+			tt.Key(ui.Cmd, ui.KeyY)
+			if got := st.Buffer.String(); got != inserted || st.Cursor() != after {
+				t.Fatalf("redo left %q at %d, want %q at %d", got, st.Cursor(), inserted, after)
+			}
+		})
+	}
+	t.Run("cancel composition", func(t *testing.T) {
+		a, tt := openLiveReader(t, original)
+		st := a.ActiveTab().Editor
+		st.Select(len(quote), len(quote))
+		tt.Frame()
+		tt.Compose("x", 1)
+		tt.Compose("xin", 3)
+		tt.Compose("", 0)
+		if got := st.Buffer.String(); got != original || st.Cursor() != len(quote) || st.Buffer.CanUndo() {
+			t.Fatalf("cancelling left %q at %d with undo %t, want original at %d", got, st.Cursor(), st.Buffer.CanUndo(), len(quote))
+		}
+	})
+}
+
+func TestLiveReaderAlertTitleWhileEditingMixedQuote(t *testing.T) {
+	const before = "段落\n\n> "
+	const marker = "[!WARNING]"
+	const after = "\n> **保留** [链接](https://example.com)\n> > `x` 加上 $x^2$\n\n结尾"
+	a, tt := openLiveReader(t, before+marker+after)
+	st := a.ActiveTab().Editor
+	at := len(before)
+	replacement, ok := liveReplacementAt(st, at)
+	if !ok || replacement.End != at+len(marker) || replacement.Text != "Warning" || replacement.Color != markdownTheme().Alerts[parser.AlertWarning-1] {
+		t.Fatalf("alert title replacement = %+v", replacement)
+	}
+	st.Select(at+3, at+3)
+	tt.Frame()
+	if _, ok := liveReplacementAt(st, at); ok || st.Cursor() != at+3 {
+		t.Fatalf("editing the alert marker left a replacement or moved the caret to %d", st.Cursor())
+	}
+	tt.Type("X")
+	if got := st.Buffer.String(); got != before+"[!WXARNING]"+after {
+		t.Fatalf("editing the alert marker changed adjacent content: %q", got)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	st.Select(0, 0)
+	tt.Frame()
+	if replacement, ok := liveReplacementAt(st, at); !ok || replacement.Text != "Warning" {
+		t.Fatalf("undo did not restore the alert title: %+v", replacement)
+	}
+}
+
 func TestLiveReaderDeleteRemovesOnlyEmptyQuote(t *testing.T) {
 	for _, key := range []struct {
 		name string
@@ -3838,5 +3913,129 @@ func TestLiveTaskListClickTogglesState(t *testing.T) {
 	tt.Advance(50 * time.Millisecond)
 	if got, want := st.Buffer.String(), "- [ ] 未完成任务\n> - [ ] 引用内已完成\n"; got != want {
 		t.Fatalf("after unchecking first = %q, want %q", got, want)
+	}
+}
+
+func TestLiveReaderStructuralUndoRestoresCaret(t *testing.T) {
+	t.Run("heading hash delete", func(t *testing.T) {
+		const source = "---\ntitle: test\n---\n\n# 标题甲\n\n> [!WARNING]\n> 警告\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "标题甲")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != strings.Replace(source, "# 标题甲", "标题甲", 1) {
+			t.Fatalf("after heading backspace = %q", got)
+		}
+		elsewhere := strings.Index(st.Buffer.String(), "警告")
+		st.Select(elsewhere, elsewhere)
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if st.Buffer.String() != source || st.Cursor() != at {
+			t.Fatalf("undo heading delete = %q at %d, want original at %d", st.Buffer.String(), st.Cursor(), at)
+		}
+		st.Select(elsewhere, elsewhere)
+		tt.Key(ui.Cmd, ui.KeyY)
+		wantAt := at - len("# ")
+		if st.Cursor() != wantAt {
+			t.Fatalf("redo heading delete caret = %d, want %d", st.Cursor(), wantAt)
+		}
+	})
+
+	t.Run("list indent and unindent", func(t *testing.T) {
+		const source = "---\ntitle: test\n---\n\n1. 一级\n   2. 二级\n\n尾段\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "二级")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(ui.Shift, ui.KeyTab)
+		unindented := st.Buffer.String()
+		afterUnindent := st.Cursor()
+		if unindented == source {
+			t.Fatal("Shift+Tab did not unindent list item")
+		}
+		elsewhere := strings.Index(unindented, "尾段")
+		st.Select(elsewhere, elsewhere)
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if st.Buffer.String() != source || st.Cursor() != at {
+			t.Fatalf("undo list unindent = %q at %d, want original at %d", st.Buffer.String(), st.Cursor(), at)
+		}
+		st.Select(elsewhere, elsewhere)
+		tt.Key(ui.Cmd, ui.KeyY)
+		if st.Buffer.String() != unindented || st.Cursor() != afterUnindent {
+			t.Fatalf("redo list unindent = %q at %d, want %q at %d", st.Buffer.String(), st.Cursor(), unindented, afterUnindent)
+		}
+	})
+
+	t.Run("table exit on enter", func(t *testing.T) {
+		const source = "---\ntitle: test\n---\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n尾段\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "1")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyEnter)
+		entered := st.Buffer.String()
+		afterEnter := st.Cursor()
+		if entered == source {
+			t.Fatal("Enter on last table row did not create editable line below")
+		}
+		elsewhere := strings.Index(entered, "尾段")
+		st.Select(elsewhere, elsewhere)
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if st.Buffer.String() != source || st.Cursor() != at {
+			t.Fatalf("undo table enter = %q at %d, want original at %d", st.Buffer.String(), st.Cursor(), at)
+		}
+		st.Select(elsewhere, elsewhere)
+		tt.Key(ui.Cmd, ui.KeyY)
+		if st.Buffer.String() != entered || st.Cursor() != afterEnter {
+			t.Fatalf("redo table enter = %q at %d, want %q at %d", st.Buffer.String(), st.Cursor(), entered, afterEnter)
+		}
+	})
+}
+
+func TestLiveReaderTypingOnHTMLBlockSeparator(t *testing.T) {
+	const htmlBlock = "<table>\n<tr><td>甲</td></tr>\n</table>\n"
+	const following = "\n后文\n"
+	const original = htmlBlock + following
+	a, tt := openLiveReader(t, original)
+	st := a.ActiveTab().Editor
+	st.Select(len(htmlBlock), len(htmlBlock))
+	tt.Frame()
+	tt.Type("新")
+	const want = htmlBlock + "\n新" + following
+	if got := st.Buffer.String(); got != want || st.Cursor() != len(htmlBlock+"\n新") {
+		t.Fatalf("typing after HTML table = %q at %d, want %q at %d", got, st.Cursor(), want, len(htmlBlock+"\n新"))
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if got := st.Buffer.String(); got != original || st.Cursor() != len(htmlBlock) {
+		t.Fatalf("undo after HTML table = %q at %d, want original at %d", got, st.Cursor(), len(htmlBlock))
+	}
+}
+
+func TestLiveReaderHeadingInlineMathScalesAndConsecutiveBlocksKeepGap(t *testing.T) {
+	const source = "# 标题 $O(n)$\n\n正文 $O(n)$\n\n<table>\n<tr><td>A</td></tr>\n</table>\n\n![缺失](missing.png)\n"
+	a, _ := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	hAt := strings.Index(source, "$O(n)$")
+	pAt := strings.LastIndex(source, "$O(n)$")
+	hRep, hOK := liveReplacementAt(st, hAt)
+	pRep, pOK := liveReplacementAt(st, pAt)
+	if !hOK || !pOK {
+		t.Fatalf("inline math replacements missing: heading=%t body=%t", hOK, pOK)
+	}
+	if hRep.Width <= pRep.Width*1.4 {
+		t.Fatalf("heading inline math width = %g, body = %g; expected heading math to scale up", hRep.Width, pRep.Width)
+	}
+	snap := st.Buffer.Snapshot()
+	blankLine := snap.LineOf(strings.Index(source, "![缺失]")) - 1
+	for _, ls := range st.LineStyles() {
+		if ls.Line == blankLine && ls.LineHeight <= liveCollapsedLineHeight*2 {
+			t.Fatalf("blank line %d between HTML table and image collapsed to %g", blankLine, ls.LineHeight)
+		}
 	}
 }

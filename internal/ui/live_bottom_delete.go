@@ -276,8 +276,7 @@ func (l *liveReader) deleteBlockLines(snap editor.Snapshot, firstLine, nextLine 
 	if animate != nil {
 		animate(nextLine, snap.LineOf(caret))
 	}
-	l.st.Buffer.Edit(editor.Edit{Start: start, End: snap.LineStart(nextLine), Text: replacement})
-	l.st.Select(caret, caret)
+	l.st.ReplaceRange(start, snap.LineStart(nextLine), replacement, caret)
 	l.st.Refresh()
 }
 

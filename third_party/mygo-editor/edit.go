@@ -147,17 +147,30 @@ func (ed *editor) insert(text string) {
 	if ed.o.readOnly {
 		return
 	}
-	if ed.o.autoClose && utf8.RuneCountInString(text) == 1 && ed.autoPair(text) {
+	p := ed.primary()
+	prefix := ed.insertionPrefix(p.start(), p.end(), text)
+	if prefix == "" && ed.o.autoClose && utf8.RuneCountInString(text) == 1 && ed.autoPair(text) {
 		return
 	}
 	kind := editTyping
 	if strings.ContainsAny(text, " \n\t") {
 		kind = editOther
 	}
-	if ed.replaceEach(kind, false, func(int, sel) string { return text }) {
+	if ed.replaceEach(kind, false, func(int, sel) string { return prefix + text }) {
 		ed.outdentTyped(text)
 	}
 	ed.afterTyping(text)
+}
+
+func (ed *editor) insertionPrefix(start, end int, text string) string {
+	if ed.o.inputPrefix == nil || len(ed.sels) != 1 || start != end {
+		return ""
+	}
+	first, _, _ := strings.Cut(lf(text), "\n")
+	if strings.TrimSpace(first) == "" {
+		return ""
+	}
+	return ed.o.inputPrefix(start)
 }
 
 // outdentTyped outdents the lines that the text just typed closes a
@@ -432,6 +445,9 @@ func (ed *editor) undo(redo bool) bool {
 	if !ok {
 		return false
 	}
+	if ed.markedActive {
+		ed.UnmarkText()
+	}
 	ed.sync()
 	saved := tx.selBefore
 	if redo {
@@ -533,10 +549,10 @@ func (ed *editor) paste(text string, splitLines bool) {
 		}
 		if w && s.empty() {
 			a := r.LineStart(r.LineOf(s.head))
-			edits = append(edits, Edit{Start: a, End: a, Text: p})
+			edits = append(edits, Edit{Start: a, End: a, Text: ed.insertionPrefix(a, a, p) + p})
 			continue
 		}
-		edits = append(edits, Edit{Start: s.start(), End: s.end(), Text: p})
+		edits = append(edits, Edit{Start: s.start(), End: s.end(), Text: ed.insertionPrefix(s.start(), s.end(), p) + p})
 	}
 	sels := slices.Clone(ed.sels)
 	ed.apply(edits, editOther, func(move func(int, bias) int) []sel {

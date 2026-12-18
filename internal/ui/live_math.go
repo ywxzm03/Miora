@@ -37,7 +37,7 @@ var (
 	liveMathOpenBg  = s.LightDark(s.RGBA(0, 0, 0, 0.036), s.RGBA(255, 255, 255, 0.048))
 )
 
-func (l *liveReader) renderLiveMathBlock(block liveBlock) {
+func (l *liveReader) renderLiveMathBlock(block liveBlock, current editor.Block) {
 	c := ui.Current()
 	snap := l.st.Buffer.Snapshot()
 	sourceRange := block.liveRange
@@ -59,7 +59,7 @@ func (l *liveReader) renderLiveMathBlock(block liveBlock) {
 	sourceText := ui.NewSignal(source)
 	hovered := ui.NewSignal(false)
 
-	l.watchLiveBlockSourceEdit(snap, sourceRange, source, sourceOpen, sourceText, autoOpen)
+	l.watchLiveBlockSourceEdit(current, source, sourceOpen, sourceText, autoOpen)
 
 	wrapper := ui.Column().
 		Role(ui.RoleButton).
@@ -140,7 +140,7 @@ func (l *liveReader) renderLiveMathBlock(block liveBlock) {
 	}
 }
 
-func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string) {
+func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string, current editor.Block) {
 	c := ui.Current()
 	snap := l.st.Buffer.Snapshot()
 	sourceRange := block.liveRange
@@ -154,7 +154,7 @@ func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string) {
 	sourceText := ui.NewSignal(source)
 	hovered := ui.NewSignal(false)
 
-	l.watchLiveBlockSourceEdit(snap, sourceRange, source, sourceOpen, sourceText, false)
+	l.watchLiveBlockSourceEdit(current, source, sourceOpen, sourceText, false)
 
 	wrapper := ui.Column().
 		Role(ui.RoleButton).
@@ -208,11 +208,20 @@ func (l *liveReader) renderLiveMermaidBlock(block liveBlock, diagram string) {
 	}
 }
 
-func (l *liveReader) watchLiveBlockSourceEdit(snap editor.Snapshot, sourceRange liveRange, source string, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string], resumeBelow bool) {
+func (l *liveReader) watchLiveBlockSourceEdit(current editor.Block, source string, sourceOpen *ui.Signal[bool], sourceText *ui.Signal[string], resumeBelow bool) {
 	ui.Watch(sourceOpen.Get, func(open, wasOpen bool) {
-		if !wasOpen || open || l.st.ReadOnly || l.st.Buffer.Version() != snap.Version() {
+		if !wasOpen || open || l.st.ReadOnly {
 			return
 		}
+		snap := l.st.Buffer.Snapshot()
+		if snap.Version() != l.version {
+			return
+		}
+		lb, ok := l.liveBlockAtLine(snap, current.CurrentLine())
+		if !ok || lb.end <= lb.start || lb.end > snap.Len() || snap.Slice(lb.start, lb.end) != source {
+			return
+		}
+		sourceRange := lb.liveRange
 		updated := sourceText.Peek()
 		sel := l.st.Selection()
 		resume := resumeBelow && sel.Anchor == sel.Head && sourceRange.start <= sel.Head && sel.Head <= sourceRange.end
@@ -223,7 +232,11 @@ func (l *liveReader) watchLiveBlockSourceEdit(snap editor.Snapshot, sourceRange 
 		}
 		if !resume {
 			if len(edits) > 0 {
-				l.st.Buffer.Edit(edits...)
+				l.st.ApplyEdits(
+					edits,
+					mapEditedOffset(sel.Anchor, sourceRange.start, sourceRange.end, len(updated)),
+					mapEditedOffset(sel.Head, sourceRange.start, sourceRange.end, len(updated)),
+				)
 			}
 			return
 		}
@@ -243,9 +256,10 @@ func (l *liveReader) watchLiveBlockSourceEdit(snap editor.Snapshot, sourceRange 
 			edits = append(edits, editor.Edit{Start: at, End: at, Text: "\n"})
 		}
 		if len(edits) > 0 {
-			l.st.Buffer.Edit(edits...)
+			l.st.ApplyEdits(edits, caret, caret)
+		} else {
+			l.st.Select(caret, caret)
 		}
-		l.st.Select(caret, caret)
 		if l.focusEditor != nil {
 			l.focusEditor()
 		}

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -170,6 +171,7 @@ func (l *liveReader) layoutCodeBlock(snap editor.Snapshot, code liveCode, styles
 	}
 	header := editor.Block{
 		Line: code.body.first, Above: true, Interactive: true, Height: liveCodeHeaderBlockHeight,
+		ContentKey: fmt.Sprintf("code-hdr:%.1f:%t:%s", quoteOffset, l.st.ReadOnly, th.CodeFont),
 		Content: func(el ui.Element, block editor.Block) {
 			el.Focusable().FocusRing(false)
 			if quoteOffset > 0 {
@@ -181,6 +183,7 @@ func (l *liveReader) layoutCodeBlock(snap editor.Snapshot, code liveCode, styles
 	radius := th.CodeBlockRadius
 	footer := editor.Block{
 		Line: code.body.last, Interactive: true, Height: liveCodeBodyPadBottom,
+		ContentKey: fmt.Sprintf("code-ftr:%.1f:%.1f", quoteOffset, radius),
 		Content: func(el ui.Element, _ editor.Block) {
 			el.Focusable().FocusRing(false)
 			if quoteOffset > 0 {
@@ -411,15 +414,13 @@ func (l *liveReader) exitCodeBlockBelow(snap editor.Snapshot, code liveCode) boo
 	switch {
 	case afterLine >= snap.LineCount():
 		end := snap.LineEnd(code.lines.last)
-		l.st.Buffer.Edit(editor.Edit{Start: end, End: end, Text: "\n"})
-		l.st.Select(end+1, end+1)
+		l.st.ReplaceRange(end, end, "\n", end+1)
 	case strings.TrimSpace(snap.Line(afterLine)) == "":
 		at := snap.LineStart(afterLine)
 		l.st.Select(at, at)
 	default:
 		at := snap.LineStart(afterLine)
-		l.st.Buffer.Edit(editor.Edit{Start: at, End: at, Text: "\n"})
-		l.st.Select(at, at)
+		l.st.ReplaceRange(at, at, "\n", at)
 	}
 	return true
 }

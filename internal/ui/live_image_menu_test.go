@@ -44,7 +44,7 @@ func TestLiveImageViewerOpensFromMenuAndDoubleClick(t *testing.T) {
 					t.Errorf("viewer got the wrong image: %q, %v", title, src)
 				}
 				opened++
-			}, liveImageStyles{}, 0, true, true)
+			}, liveImageStyles{}, editor.Block{}, 0, true, true)
 	}, 640, 480)
 	t.Cleanup(tt.Close)
 	picture, ok := tt.Find("测试图片")

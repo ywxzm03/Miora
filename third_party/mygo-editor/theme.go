@@ -174,6 +174,19 @@ func (ct *Theme) deriveMarkdownTokens() {
 	}
 }
 
+func (ct *Theme) withLineColor(color style.Color) *Theme {
+	if color.A == 0 {
+		return ct
+	}
+	out := *ct
+	out.Text = color
+	for _, kind := range [...]TokenKind{TokenText, TokenHeading, TokenStrong, TokenEmphasis} {
+		out.Tokens[kind].Color = color
+	}
+	out.deriveMarkdownTokens()
+	return &out
+}
+
 // resolve fills the zero colors of ct from the default theme for t, and
 // resolves the colors of the theme (style.Palette, style.LightDark) for
 // t: the editor mixes and measures them, which needs their R, G and B.

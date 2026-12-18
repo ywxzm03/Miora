@@ -71,6 +71,8 @@ func TestMarkdownInlineTokensStackStyles(t *testing.T) {
 		{"bold strike", "~~**alpha**~~", "alpha", editor.MarkdownToken(true, false, false, false, true)},
 		{"bold italic strike cjk", "前***~~示例~~***后", "示例", editor.MarkdownToken(true, true, false, false, true)},
 		{"unclosed bold before letter", "**~~alpha~~**b", "alpha", editor.MarkdownToken(false, false, false, false, true)},
+		{"escaped asterisk prose", `前 \*转义\* 后`, "*", editor.TokenText},
+		{"escaped asterisk in bold", `**\*粗体\***`, "*", editor.TokenStrong},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
