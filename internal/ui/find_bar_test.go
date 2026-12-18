@@ -104,7 +104,7 @@ func TestFindBarKeywordMatchingNavigationAndReplaceAll(t *testing.T) {
 		t.Fatal("Cmd+R after Cmd+F did not open the replace row")
 	}
 	// Type directly without clicking the replace input to verify focus jumped to row 2.
-	tt.Type("MDX")
+	tt.Type("Miora")
 	tt.Frame()
 	if got := st.FindQuery().Text; got != "software" {
 		t.Fatalf("typing after Cmd+R modified query = %q, want software (focus did not jump to replace input)", got)
@@ -120,7 +120,7 @@ func TestFindBarKeywordMatchingNavigationAndReplaceAll(t *testing.T) {
 	// Cmd+Shift+; replaces the current match only.
 	tt.Key(ui.Cmd|ui.Shift, ui.KeySemicolon)
 	tt.Frame()
-	wantAfterOne := "Permission is hereby granted to use this MDX and software.\n\nLiteral a.*b should not match axxxb.\n\nMore software copies.\n"
+	wantAfterOne := "Permission is hereby granted to use this Miora and software.\n\nLiteral a.*b should not match axxxb.\n\nMore software copies.\n"
 	if got := st.Buffer.String(); got != wantAfterOne {
 		t.Fatalf("after Cmd+Shift+; = %q, want %q", got, wantAfterOne)
 	}
@@ -131,7 +131,7 @@ func TestFindBarKeywordMatchingNavigationAndReplaceAll(t *testing.T) {
 	// Cmd+Shift+' replaces all remaining matches.
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyQuote)
 	tt.Frame()
-	wantAll := "Permission is hereby granted to use this MDX and MDX.\n\nLiteral a.*b should not match axxxb.\n\nMore MDX copies.\n"
+	wantAll := "Permission is hereby granted to use this Miora and Miora.\n\nLiteral a.*b should not match axxxb.\n\nMore Miora copies.\n"
 	if got := st.Buffer.String(); got != wantAll {
 		t.Fatalf("after Cmd+Shift+' = %q, want %q", got, wantAll)
 	}

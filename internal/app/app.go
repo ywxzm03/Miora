@@ -24,7 +24,7 @@ const (
 	defaultAutoSaveDebounce = 800 * time.Millisecond
 )
 
-// App 表示单窗口 MDX 应用的根状态控制器。
+// App 表示单窗口 Miora 应用的根状态控制器。
 type App struct {
 	Tabs              *ui.Signal[[]*Tab]
 	ActiveTabID       *ui.Signal[string]

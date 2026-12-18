@@ -325,8 +325,13 @@ func (ed *editor) prepare(f *frame) {
 			f.current = m[ed.find.current]
 		}
 	}
-	for _, b := range ed.o.textBgs {
-		if b.Start < b.End && b.End > a && b.Start < z && b.Color.A > 0 {
+	bgs := v.textBgs
+	i := 0
+	if !v.textBgsOverlap {
+		i = sort.Search(len(bgs), func(i int) bool { return bgs[i].End > a })
+	}
+	for ; i < len(bgs) && bgs[i].Start < z; i++ {
+		if b := bgs[i]; b.Start < b.End && b.End > a && b.Color.A > 0 {
 			f.texts = append(f.texts, b)
 		}
 	}

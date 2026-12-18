@@ -276,14 +276,14 @@ func DefaultUpdates() UpdateConfig {
 	}
 }
 
-// Settings holds all persisted user settings for MDX.
+// Settings holds all persisted user settings for Miora.
 type Settings struct {
 	General   GeneralConfig       `json:"general,omitempty"`
 	Updates   UpdateConfig        `json:"updates"`
 	Shortcuts map[ActionID]string `json:"shortcuts,omitempty"`
 }
 
-// Default returns the default MDX settings.
+// Default returns the default Miora settings.
 func Default() Settings {
 	shortcuts := make(map[ActionID]string, len(shortcutSpecs))
 	for _, sp := range shortcutSpecs {

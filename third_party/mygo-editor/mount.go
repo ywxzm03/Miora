@@ -651,12 +651,6 @@ func (ed *editor) optionsKey() uint64 {
 		h.int(b.Last)
 		h.color(b.Color)
 	}
-	h.int(len(o.textBgs))
-	for _, b := range o.textBgs {
-		h.int(b.Start)
-		h.int(b.End)
-		h.color(b.Color)
-	}
 	h.bool(o.keepScrollbars)
 	h.bool(o.hideScrollbars)
 	h.bool(o.noScrollbar)
@@ -858,6 +852,9 @@ func (ed *editor) rowKey(line int, g lineGeometry) uint64 {
 			h.int(b.Start - a)
 			h.int(b.End - a)
 			h.color(b.Color)
+			h.f32(b.Radius)
+			h.f32(b.PadX)
+			h.f32(b.PadY)
 		}
 	}
 	if ed.link[1] > ed.link[0] && ed.link[0] >= a && ed.link[1] <= z {

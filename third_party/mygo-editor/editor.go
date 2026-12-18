@@ -56,7 +56,6 @@ type options struct {
 	multiCursorModifier ui.Modifiers
 	gutterMarks         []GutterMark
 	backgrounds         []LineBackground
-	textBgs             []TextBackground
 	diffBase            *Buffer
 	onCompletion        func(CompletionRequest)
 	onHover             func(HoverRequest)
@@ -656,6 +655,7 @@ func (ed *editor) resetForBuffer() {
 	ed.view.inlays, ed.suggestion = nil, ""
 	ed.view.repls, ed.view.replCross = nil, nil
 	ed.view.lineStyles, ed.view.stylesDirty = nil, true
+	ed.view.textBgs, ed.view.textBgScratch, ed.view.textBgsOverlap = nil, nil, false
 	ed.view.replsChanged()
 	ed.view.blocks, ed.view.blocksStale = nil, true
 	ed.complete.close()

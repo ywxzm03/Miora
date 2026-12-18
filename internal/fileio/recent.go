@@ -13,7 +13,7 @@ type RecentFileStore struct {
 	path string
 }
 
-// DefaultRecentStorePath returns the cross-platform per-user config file path for MDX recent folders.
+// DefaultRecentStorePath returns the cross-platform per-user config file path for Miora recent folders.
 func DefaultRecentStorePath() string {
 	dir, err := os.UserConfigDir()
 	if err != nil || dir == "" {

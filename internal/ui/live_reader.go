@@ -66,6 +66,8 @@ type liveReader struct {
 	preserveBlank        bool
 	preserveBlankFrom    int
 	preserveBlankVersion uint64
+	quoteExitLine        int
+	quoteExitVersion     uint64
 	deferVersion         uint64
 	flushDeferred        func()
 	drag                 liveBlockDrag
@@ -479,7 +481,7 @@ func (l *liveReader) detach() {
 	l.st.SetReplacements(nil)
 	l.st.SetLineStyles(nil)
 	l.st.SetBlocks([]editor.Block{liveBottomPadding(l.st.Buffer.LineCount() - 1)})
-	l.st.TextBackgrounds = nil
+	l.st.SetTextBackgrounds(nil)
 	l.st.CursorTextHeight = false
 	l.st.Refresh()
 	l.ready = false
@@ -488,6 +490,8 @@ func (l *liveReader) detach() {
 	l.lineLayout, l.previousStyles = liveLineLayout{}, nil
 	l.blankSeparators = nil
 	l.preserveBlank = false
+	l.quoteExitLine = 0
+	l.quoteExitVersion = 0
 	l.codes = nil
 	l.tableWidth = 0
 	l.tableScrollDrag = liveTableScrollDrag{}
@@ -531,7 +535,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	if changed {
 		l.projection.read(snap)
 		l.readCodeBlocks(snap)
-		l.st.TextBackgrounds = l.codeBackgrounds()
+		l.st.SetTextBackgrounds(l.codeBackgrounds())
 		l.version, l.ready = snap.Version(), true
 		l.ctx.refDefs = ""
 		if len(l.projection.blocks) > 0 {
@@ -1178,7 +1182,7 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		}
 	}
 	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyBackspace && ev.Mods == 0 {
-		if l.backspaceAfterQuote() || l.deleteEmptyQuote(true) || l.quoteMarkerAtCaret() || l.deleteHeadingHash() ||
+		if l.backspaceAcrossBlankSeparator() || l.deleteEmptyQuote(true) || l.quoteMarkerAtCaret() || l.deleteHeadingHash() ||
 			l.deleteInlineSyntax(ev) || l.moveAcrossInlineMarker(ev) || l.protectMarkerBoundary(ev) {
 			return true
 		}
@@ -1284,9 +1288,13 @@ func (l *liveReader) quoteEnter() bool {
 			return false
 		}
 		// Keep a blank separator so subsequent typing cannot continue the quote.
-		l.st.Select(snap.LineStart(line), snap.LineEnd(line))
-		l.st.Insert("\n")
-		return true
+		start := snap.LineStart(line)
+		if l.st.ReplaceRange(start, snap.LineEnd(line), "\n", start+1) {
+			l.quoteExitLine = line
+			l.quoteExitVersion = l.st.Buffer.Version()
+			return true
+		}
+		return false
 	}
 	for prev := line - 1; prev >= quote.first; prev-- {
 		if prefix, _, ok = quoteLineContent(snap.Line(prev)); ok {
@@ -1357,8 +1365,13 @@ func (l *liveReader) blockSeparatorInputPrefix(at int) string {
 	return ""
 }
 
-func (l *liveReader) backspaceAfterQuote() bool {
-	if l.st.ReadOnly || len(l.projection.quotes) == 0 {
+func (l *liveReader) isBlankSeparator(line int) bool {
+	i := sort.SearchInts(l.blankSeparators, line)
+	return i < len(l.blankSeparators) && l.blankSeparators[i] == line
+}
+
+func (l *liveReader) backspaceAcrossBlankSeparator() bool {
+	if l.st.ReadOnly || len(l.st.Selections()) != 1 {
 		return false
 	}
 	sel := l.st.Selection()
@@ -1370,13 +1383,26 @@ func (l *liveReader) backspaceAfterQuote() bool {
 	if line < 2 || sel.Head != snap.LineStart(line) || sel.Head != snap.LineEnd(line) || snap.Line(line-1) != "" {
 		return false
 	}
-	quote, ok := l.projection.quoteAt(line - 2)
-	if !ok || quote.last != line-2 || len(l.st.Selections()) != 1 {
+	if quote, ok := l.projection.quoteAt(line - 2); ok && quote.last == line-2 {
+		// Remove both newlines around the separator inserted when leaving a quote.
+		at := snap.LineEnd(quote.last)
+		return l.st.ReplaceRange(at, sel.Head, "", at)
+	}
+	if !l.isBlankSeparator(line-1) || strings.TrimSpace(snap.Line(line-2)) == "" {
 		return false
 	}
-	// Remove both newlines around the separator inserted when leaving a quote.
-	at := snap.LineEnd(quote.last)
-	return l.st.ReplaceRange(at, sel.Head, "", at)
+	if l.tableRowAt(line-2) >= 0 || l.inCode(snap.LineStart(line-2)) || l.renderedBlockEndsAt(snap, line-2) {
+		return false
+	}
+	at := snap.LineEnd(line - 2)
+	if line+1 < snap.LineCount() && snap.Line(line+1) == "" {
+		return l.st.ReplaceRange(at, sel.Head, "", at)
+	}
+	if line+1 < snap.LineCount() && (l.tableRowAt(line+1) >= 0 || l.imageStartsAt(snap, line+1) || l.opaqueBlockAt(snap, snap.LineStart(line+1))) {
+		return false
+	}
+	// Preserve the remaining Markdown separator while moving the caret onto the line above.
+	return l.st.ReplaceRange(sel.Head-1, sel.Head, "", at)
 }
 
 func (l *liveReader) clearQuoteLine(snap editor.Snapshot, line int) bool {
@@ -1406,8 +1432,8 @@ func (l *liveReader) deleteEmptyQuote(wholeBlock bool) bool {
 		return l.clearQuoteLine(snap, line)
 	}
 	if !wholeBlock {
-		l.st.Select(snap.LineEnd(line-1), snap.LineEnd(line))
-		return l.st.Run(editor.Backspace)
+		at := snap.LineEnd(line - 1)
+		return l.st.ReplaceRange(at, snap.LineEnd(line), "", at)
 	}
 	allEmpty := true
 	for current := quote.first; current <= quote.last; current++ {
@@ -1417,12 +1443,12 @@ func (l *liveReader) deleteEmptyQuote(wholeBlock bool) bool {
 		}
 	}
 	if allEmpty {
-		l.st.Select(snap.LineStart(quote.first), snap.LineStart(quote.last+1))
-		return l.st.Run(editor.Delete)
+		start := snap.LineStart(quote.first)
+		return l.st.ReplaceRange(start, snap.LineStart(quote.last+1), "", start)
 	}
 	// 引用内的空续行整行移除，避免在已有段间空行前再留一行
-	l.st.Select(snap.LineEnd(line-1), snap.LineEnd(line))
-	return l.st.Run(editor.Delete)
+	at := snap.LineEnd(line - 1)
+	return l.st.ReplaceRange(at, snap.LineEnd(line), "", at)
 }
 
 func quoteLinePrefix(line string) (prefix string, depth int, content string, ok bool) {

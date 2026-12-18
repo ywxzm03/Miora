@@ -12,7 +12,7 @@ import (
 func TestOpenArgPathsHandlesFolderAndFile(t *testing.T) {
 	dir := t.TempDir()
 	doc := filepath.Join(dir, "README.md")
-	if err := os.WriteFile(doc, []byte("# MDX\n"), 0o644); err != nil {
+	if err := os.WriteFile(doc, []byte("# Miora\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -118,6 +118,8 @@ type view struct {
 	styleViews               map[lineStyleKey]*view
 	styleGen                 int
 	stylesDirty              bool
+	textBgs, textBgScratch   []TextBackground
+	textBgsOverlap           bool
 }
 
 // inlay is text shown in a line at an offset, as an inlay hint or a
@@ -579,6 +581,7 @@ func (v *view) sync(moved func(cs []change)) {
 		v.settleBlocks()
 		v.moveLineStyles(cs)
 		v.settleLineStyles()
+		v.moveTextBgs(cs)
 		if moved != nil {
 			moved(cs)
 		}
@@ -597,6 +600,7 @@ func (v *view) sync(moved func(cs []change)) {
 		v.moveRepls(cs)
 		v.moveBlocks(cs)
 		v.moveLineStyles(cs)
+		v.moveTextBgs(cs)
 		v.moveLines(cs)
 		if moved != nil {
 			moved(cs)

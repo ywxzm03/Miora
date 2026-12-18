@@ -16,7 +16,7 @@ type Store interface {
 	Save(Settings) error
 }
 
-// FileStore persists MDX settings in a per-user JSON file.
+// FileStore persists Miora settings in a per-user JSON file.
 type FileStore struct {
 	path string
 }

@@ -322,10 +322,33 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 			continue
 		}
 		lastInGap := i+1 == gapEnd
-		// An existing full-height blank keeps its height when typing makes it a separator.
-		wasFullHeight := previous && previousStyles[0].LineHeight == l.st.LineHeight
-		if lastInGap && !wasFullHeight {
+		if lastInGap {
 			style.LineHeight = separatorHeight
+		} else if quoteExit := l.quoteExitVersion == snap.Version() && blankLine == l.quoteExitLine; !quoteExit &&
+			(!previous || (previousStyles[0].Navigation.Skip &&
+				previousStyles[0].LineHeight > 0 && previousStyles[0].LineHeight < l.st.LineHeight)) {
+			nextLine := blankLines[i+1]
+			nextForcedSkip := compactImageGaps[nextLine] || nextLine == insertFirst || nextLine == insertLast ||
+				(l.blockDeleteLanding.gapAt(nextLine) > 0 && nextLine != line)
+			if !nextForcedSkip {
+				nextEditable := (nextLine == line && !leadingBlockGap) || inPending(nextLine)
+				if !nextEditable {
+					nextPrevIdx := 0
+					if previous {
+						nextPrevIdx = 1
+					}
+					if nextPrevIdx < len(previousStyles) && previousStyles[nextPrevIdx].Line == nextLine {
+						nextEditable = isEditableBlank(previousStyles[nextPrevIdx])
+					}
+				}
+				if nextEditable {
+					if previous {
+						style.LineHeight = previousStyles[0].LineHeight
+					} else {
+						style.LineHeight = separatorHeight
+					}
+				}
+			}
 		}
 	}
 	return l.lineLayout.styles, replacements

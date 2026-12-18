@@ -266,3 +266,64 @@ func (v *view) invalidateStyledLines() {
 		child.lines.m = nil
 	}
 }
+
+func (ed *editor) setTextBackgrounds(bgs []TextBackground) bool {
+	v := &ed.view
+	out := slices.Grow(v.textBgScratch[:0], len(bgs))
+	sorted := true
+	for _, b := range bgs {
+		if b.Start >= b.End || b.Color.A == 0 {
+			continue
+		}
+		if n := len(out); n > 0 && (b.Start < out[n-1].Start || b.Start == out[n-1].Start && b.End < out[n-1].End) {
+			sorted = false
+		}
+		out = append(out, b)
+	}
+	if !sorted {
+		slices.SortStableFunc(out, func(a, b TextBackground) int {
+			if a.Start != b.Start {
+				return a.Start - b.Start
+			}
+			return a.End - b.End
+		})
+	}
+	if slices.Equal(v.textBgs, out) {
+		v.textBgScratch = out[:0]
+		return false
+	}
+	overlap := false
+	for i := 1; i < len(out); i++ {
+		if out[i].Start < out[i-1].End {
+			overlap = true
+			break
+		}
+	}
+	old := v.textBgs
+	v.textBgs, v.textBgScratch, v.textBgsOverlap = out, old[:0], overlap
+	if len(out) == 0 {
+		v.textBgs, v.textBgScratch = nil, nil
+	}
+	return true
+}
+
+// moveTextBgs moves text backgrounds with edits, growing at inner edges and dropping empty ranges.
+func (v *view) moveTextBgs(cs []change) {
+	if len(v.textBgs) == 0 {
+		return
+	}
+	out := v.textBgs[:0]
+	overlap := false
+	for _, b := range v.textBgs {
+		b.Start = mapOffset(b.Start, cs, biasLeft)
+		b.End = mapOffset(b.End, cs, biasRight)
+		if b.End <= b.Start {
+			continue
+		}
+		if len(out) > 0 && b.Start < out[len(out)-1].End {
+			overlap = true
+		}
+		out = append(out, b)
+	}
+	v.textBgs, v.textBgsOverlap = out, overlap
+}

@@ -17,7 +17,7 @@ type ImageEdit struct {
 
 var imageStyleTextAlign = regexp.MustCompile(`(?i)(^|;)(\s*text-align\s*:\s*)[^;]*`)
 
-// RewriteImageAlign 修改图片对齐：Markdown 图片写入 MDX 属性，HTML 图片修改 HTML/CSS
+// RewriteImageAlign 修改图片对齐：Markdown 图片写入 Miora 属性，HTML 图片修改 HTML/CSS
 func RewriteImageAlign(src string, blk ImageBlock, align ImageAlign) ([]ImageEdit, bool) {
 	if align != ImageAlignStart && align != ImageAlignCenter && align != ImageAlignEnd || len(blk.Items) == 0 {
 		return nil, false

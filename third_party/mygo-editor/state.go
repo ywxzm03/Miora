@@ -179,13 +179,6 @@ type State struct {
 	// the text is edited, unlike diagnostics and inlays, which move with
 	// it: compute them again when the buffer's Version changes.
 	LineBackgrounds []LineBackground
-	// TextBackgrounds fill ranges of the text with colors, under the
-	// text and over line backgrounds, as the words a merge changed:
-	// across wrapped rows, tabs and wide characters as the editor lays
-	// them out, not the lines folds hide. As LineBackgrounds, they stay
-	// where they are as the text is edited: compute them again when the
-	// buffer's Version changes.
-	TextBackgrounds []TextBackground
 	// OnInput sees each input event before the editor, as keys for a
 	// mode of the app's such as Vim's: returning true takes it, and the
 	// editor leaves it. Text typed at the carets comes as InputText;
@@ -325,7 +318,7 @@ func (st *State) options() options {
 		folding: !st.NoFolding, activeLine: !st.NoActiveLine, cursorShape: st.CursorShape, cursorMotion: st.CursorMotion,
 		cursorTextHeight: st.CursorTextHeight, fitContent: st.FitContent,
 		placeholder: st.Placeholder, label: st.Label, theme: st.Theme, bindings: st.Bindings, multiCursorModifier: st.MultiCursorModifier, gutterMarks: st.GutterMarks,
-		backgrounds: st.LineBackgrounds, textBgs: st.TextBackgrounds, diffBase: st.DiffBase, onCompletion: st.OnCompletion, onHover: st.OnHover, onDefinition: st.OnDefinition,
+		backgrounds: st.LineBackgrounds, diffBase: st.DiffBase, onCompletion: st.OnCompletion, onHover: st.OnHover, onDefinition: st.OnDefinition,
 		linkRange:  st.LinkRange,
 		hoverDelay: st.HoverDelay, noPointerHover: st.NoPointerHover,
 		noDefinitionClick: st.NoDefinitionClick, noDefinitionLink: st.NoDefinitionLink,
@@ -971,6 +964,22 @@ func (st *State) AppendLineStyles(dst []LineStyle) []LineStyle {
 		dst = append(dst, style.LineStyle)
 	}
 	return dst
+}
+
+// SetTextBackgrounds fills ranges of the text with colors, moving with edits
+// until set again.
+func (st *State) SetTextBackgrounds(bgs []TextBackground) {
+	st.syncState()
+	if st.ed.setTextBackgrounds(bgs) {
+		st.ed.update()
+	}
+}
+
+// TextBackgrounds returns the text backgrounds shown, where the edits since
+// moved them.
+func (st *State) TextBackgrounds() []TextBackground {
+	st.syncState()
+	return slices.Clone(st.ed.view.textBgs)
 }
 
 // TextWidth returns the effective width available to text.

@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -4038,4 +4039,225 @@ func TestLiveReaderHeadingInlineMathScalesAndConsecutiveBlocksKeepGap(t *testing
 			t.Fatalf("blank line %d between HTML table and image collapsed to %g", blankLine, ls.LineHeight)
 		}
 	}
+}
+
+func TestLiveReaderEmptyQuoteDeleteUndoKeepsCaretPosition(t *testing.T) {
+	const source = "## 程序运行前需要经历的“翻译”阶段\n\n- 的\n\n> \n\n> \n\n就以cpp为例\n"
+	for _, key := range []struct {
+		name string
+		code ui.Key
+	}{
+		{"backspace", ui.KeyBackspace},
+		{"delete", ui.KeyDelete},
+	} {
+		t.Run(key.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			at := strings.LastIndex(source, "> ") + len("> ")
+			st.Select(at, at)
+			tt.Frame()
+			before, ok := st.Rect(st.Cursor())
+			if !ok {
+				t.Fatal("initial caret has no layout")
+			}
+
+			tt.Key(0, key.code)
+			tt.Frame()
+			afterDelete, ok := st.Rect(st.Cursor())
+			if !ok {
+				t.Fatal("caret after delete has no layout")
+			}
+			if abs(afterDelete.Y-before.Y) > 0.5 {
+				t.Fatalf("delete shifted caret vertically from %g to %g", before.Y, afterDelete.Y)
+			}
+			if ls, ok := liveLineStyle(st, 5); !ok || !ls.Navigation.Skip || ls.LineHeight != liveQuoteGapHeight {
+				t.Fatalf("separator after delete = %+v (ok=%v), want skipped height %g", ls, ok, liveQuoteGapHeight)
+			}
+
+			tt.Key(ui.Cmd, ui.KeyZ)
+			tt.Frame()
+			afterUndo, ok := st.Rect(st.Cursor())
+			if !ok {
+				t.Fatal("caret after undo has no layout")
+			}
+			if got := st.Buffer.String(); got != source || st.Cursor() != at {
+				t.Fatalf("undo left %q at %d, want %q at %d", got, st.Cursor(), source, at)
+			}
+			if abs(afterUndo.X-before.X) > 0.5 || abs(afterUndo.Y-before.Y) > 0.5 {
+				t.Fatalf("undo shifted caret from (%g, %g) to (%g, %g)", before.X, before.Y, afterUndo.X, afterUndo.Y)
+			}
+			if ls, ok := liveLineStyle(st, 5); !ok || !ls.Navigation.Skip || ls.LineHeight != liveQuoteGapHeight {
+				t.Fatalf("separator after undo = %+v (ok=%v), want skipped height %g", ls, ok, liveQuoteGapHeight)
+			}
+
+			tt.Key(0, key.code)
+			tt.Key(0, key.code)
+			tt.Key(ui.Cmd, ui.KeyZ)
+			tt.Key(ui.Cmd, ui.KeyZ)
+			tt.Frame()
+			afterDoubleUndo, ok := st.Rect(st.Cursor())
+			if !ok {
+				t.Fatal("caret after double undo has no layout")
+			}
+			if got := st.Buffer.String(); got != source || st.Cursor() != at {
+				t.Fatalf("double undo left %q at %d, want %q at %d", got, st.Cursor(), source, at)
+			}
+			if abs(afterDoubleUndo.X-before.X) > 0.5 || abs(afterDoubleUndo.Y-before.Y) > 0.5 {
+				t.Fatalf("double undo shifted caret from (%g, %g) to (%g, %g)", before.X, before.Y, afterDoubleUndo.X, afterDoubleUndo.Y)
+			}
+		})
+	}
+
+	t.Run("chain delete across skipped separator to list item", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.LastIndex(source, "> ") + len("> ")
+		st.Select(at, at)
+		tt.Frame()
+		startRect, ok := st.Rect(st.Cursor())
+		if !ok {
+			t.Fatal("initial caret has no layout")
+		}
+
+		// Delete second empty quote -> lands on first empty quote.
+		tt.Key(0, ui.KeyBackspace)
+		tt.Key(0, ui.KeyBackspace)
+		tt.Frame()
+		firstQuoteCaret := strings.Index(source, "> ") + len("> ")
+		if st.Cursor() != firstQuoteCaret {
+			t.Fatalf("after deleting second quote caret = %d, want %d", st.Cursor(), firstQuoteCaret)
+		}
+		firstQuoteRect, ok := st.Rect(st.Cursor())
+		if !ok {
+			t.Fatal("first quote caret has no layout")
+		}
+
+		// First delete on first quote clears "> " in place.
+		tt.Key(0, ui.KeyBackspace)
+		tt.Frame()
+		clearedRect, ok := st.Rect(st.Cursor())
+		if !ok || abs(clearedRect.Y-firstQuoteRect.Y) > 0.5 {
+			t.Fatalf("clearing first quote shifted caret vertically from %g to %g (ok=%v)", firstQuoteRect.Y, clearedRect.Y, ok)
+		}
+
+		// Second delete jumps directly across the skipped separator onto "- 的".
+		tt.Key(0, ui.KeyBackspace)
+		tt.Frame()
+		const wantAfterChain = "## 程序运行前需要经历的“翻译”阶段\n\n- 的\n\n就以cpp为例\n"
+		wantListEnd := strings.Index(wantAfterChain, "- 的") + len("- 的")
+		if got := st.Buffer.String(); got != wantAfterChain || st.Cursor() != wantListEnd {
+			t.Fatalf("second backspace left %q at %d, want %q at %d", got, st.Cursor(), wantAfterChain, wantListEnd)
+		}
+
+		// Undo step 1 returns to the cleared blank line at its exact Y.
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Frame()
+		undoClearedRect, ok := st.Rect(st.Cursor())
+		if !ok || abs(undoClearedRect.Y-clearedRect.Y) > 0.5 {
+			t.Fatalf("undo to cleared line shifted caret vertically from %g to %g (ok=%v)", clearedRect.Y, undoClearedRect.Y, ok)
+		}
+
+		// Remaining undos restore the exact original document and caret rect.
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Frame()
+		restoredRect, ok := st.Rect(st.Cursor())
+		if got := st.Buffer.String(); got != source || st.Cursor() != at {
+			t.Fatalf("full undo left %q at %d, want %q at %d", got, st.Cursor(), source, at)
+		}
+		if !ok || abs(restoredRect.X-startRect.X) > 0.5 || abs(restoredRect.Y-startRect.Y) > 0.5 {
+			t.Fatalf("full undo shifted caret from (%g, %g) to (%g, %g) (ok=%v)", startRect.X, startRect.Y, restoredRect.X, restoredRect.Y, ok)
+		}
+	})
+
+	t.Run("paragraph between separators", func(t *testing.T) {
+		const para = "第一段\n\n中\n\n第三段\n"
+		a, tt := openLiveReader(t, para)
+		st := a.ActiveTab().Editor
+		at := strings.Index(para, "中") + len("中")
+		st.Select(at, at)
+		tt.Frame()
+		before, ok := st.Rect(st.Cursor())
+		if !ok {
+			t.Fatal("initial paragraph caret has no layout")
+		}
+		tt.Key(0, ui.KeyBackspace)
+		tt.Frame()
+		afterDelete, ok := st.Rect(st.Cursor())
+		if !ok || abs(afterDelete.Y-before.Y) > 0.5 {
+			t.Fatalf("clearing paragraph shifted caret vertically from %g to %g (ok=%v)", before.Y, afterDelete.Y, ok)
+		}
+		// Second backspace skips the separator and lands on "第一段".
+		tt.Key(0, ui.KeyBackspace)
+		tt.Frame()
+		const wantJoined = "第一段\n\n第三段\n"
+		if got := st.Buffer.String(); got != wantJoined || st.Cursor() != len("第一段") {
+			t.Fatalf("second backspace on cleared paragraph = %q at %d, want %q at %d", got, st.Cursor(), wantJoined, len("第一段"))
+		}
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Frame()
+		afterUndo, ok := st.Rect(st.Cursor())
+		if got := st.Buffer.String(); got != para || st.Cursor() != at {
+			t.Fatalf("undo paragraph left %q at %d, want %q at %d", got, st.Cursor(), para, at)
+		}
+		if !ok || abs(afterUndo.X-before.X) > 0.5 || abs(afterUndo.Y-before.Y) > 0.5 {
+			t.Fatalf("undo paragraph shifted caret from (%g, %g) to (%g, %g) (ok=%v)", before.X, before.Y, afterUndo.X, afterUndo.Y, ok)
+		}
+	})
+}
+
+func TestLiveReaderInlineCodeBackgroundsStayAlignedDuringDeferredEdits(t *testing.T) {
+	const source = "- **搬运**：`mov` 赋值；`push` / `pop` 压栈与出栈；`lea` 取地址\n" +
+		"- **计算**：`add` 加；`sub` 减；`xor` 异或(常见 `xor eax, eax` 用来清零)\n" +
+		"- **跳转**：`cmp` 比较两个值；`jmp` 无条件跳；`je` / `jne` 相等或不等时跳；`call` / `ret` 调用或返回函数。\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	at := strings.Index(source, "赋值") + len("赋值")
+	st.Select(at, at)
+	tt.Frame()
+
+	rest := []string{"push", "pop", "lea", "add", "sub", "xor", "xor eax, eax", "cmp", "jmp", "je", "jne", "call", "ret"}
+	spanTexts := func() []string {
+		snap := st.Buffer.Snapshot()
+		bgs := st.TextBackgrounds()
+		got := make([]string, len(bgs))
+		for i, b := range bgs {
+			got[i] = snap.Slice(b.Start, b.End)
+		}
+		return got
+	}
+	assertSpans := func(step string, want []string) {
+		t.Helper()
+		immediate := st.TextBackgrounds()
+		if got := spanTexts(); !slices.Equal(got, want) {
+			t.Fatalf("%s immediate code backgrounds = %q, want %q", step, got, want)
+		}
+		tt.Advance(150 * time.Millisecond)
+		if settled := st.TextBackgrounds(); !slices.Equal(immediate, settled) {
+			t.Fatalf("%s code backgrounds shifted after debounce:\nimmediate=%+v\nsettled=%+v", step, immediate, settled)
+		}
+	}
+
+	// Delete "值" and "赋" (deferred plain edits) and space.
+	tt.Key(0, ui.KeyBackspace)
+	assertSpans("delete 值", append([]string{"mov"}, rest...))
+	tt.Key(0, ui.KeyBackspace)
+	assertSpans("delete 赋", append([]string{"mov"}, rest...))
+	tt.Key(0, ui.KeyBackspace)
+	assertSpans("delete space", append([]string{"mov"}, rest...))
+
+	// Step into `mov` and delete/type inside the inline code span.
+	tt.Key(0, ui.KeyBackspace)
+	assertSpans("delete v", append([]string{"mo"}, rest...))
+	tt.Key(0, ui.KeyBackspace)
+	assertSpans("delete o", append([]string{"m"}, rest...))
+	tt.Type("x")
+	assertSpans("type x", append([]string{"mx"}, rest...))
+
+	// Remove the remaining code span entirely.
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	assertSpans("delete code span", rest)
 }

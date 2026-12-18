@@ -244,7 +244,7 @@ func ExtractLeadingImageBlock(d *parser.Document, blockIdx int) (ImageBlock, int
 	return ImageBlock{}, 0, false
 }
 
-// imageAlignAttrAt 解析紧跟在图片内容之后的 MDX 对齐属性
+// imageAlignAttrAt 解析紧跟在图片内容之后的 Miora 对齐属性
 func imageAlignAttrAt(n *parser.Inline, src string, contentEnd int) (start, end int, align ImageAlign, ok bool) {
 	if n.Kind != parser.Text || contentEnd < 0 || contentEnd > n.Start || n.Start > len(src) || n.End > len(src) {
 		return 0, 0, 0, false

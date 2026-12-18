@@ -638,7 +638,7 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 	dir := t.TempDir()
 	docPath := filepath.Join(dir, "dark-showcase.md")
 	docContent := strings.Join([]string{
-		"# MDX 深色主题渲染验收",
+		"# Miora 深色主题渲染验收",
 		"",
 		"这是一段包含 **加粗文字**、*斜体文字*、~~删除线~~、`行内代码 fmt.Println()`、[Markdown 链接](https://example.com) 与裸链接 https://example.com/docs 以及行内公式 $E = mc^2 + \\alpha$ 的正文段落。",
 		"",
@@ -666,7 +666,7 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 		"// Hello demonstrates syntax highlighting in dark mode.",
 		"func main() {",
 		"\tconst answer = 42",
-		"\tprintln(\"MDX Dark Mode:\", answer)",
+		"\tprintln(\"Miora Dark Mode:\", answer)",
 		"}",
 		"```",
 		"",
