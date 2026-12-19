@@ -490,19 +490,24 @@ func readerTabView(
 				ed := tab.Editor
 				start := ed.ScrollY()
 				ed.GoTo(editor.Pos{Line: line})
-				edEl.Relayout()
-				caret, ok := ed.Rect(ed.Cursor())
-				if !ok || (caret.Y >= 0 && float64(caret.Y+caret.H) <= ed.ViewportHeight()) {
-					return
-				}
-				height := ed.ViewportHeight()
-				end := float64(caret.Y) + ed.ScrollY() + float64(caret.H)/2 - height/2
-				minY, maxY := ed.ScrollRange()
-				end = max(minY, min(end, maxY))
-				// 取消编辑器自动定位，用同一条动画曲线滚动到光标
 				ed.SetScrollY(start)
+				edEl.Relayout()
+
+				// 远处的折行在接近视口时才测量，滚动途中持续跟随标题的实际位置
+				var previous float32
 				scrollOutline = func(progress float32) {
-					scrollTo(float32(start + (end-start)*float64(progress)))
+					minY, maxY := ed.ScrollRange()
+					current := ed.ScrollY()
+					end := ed.LineTop(line)
+					if ed.Typewriter {
+						if caret, ok := ed.Rect(ed.Cursor()); ok {
+							end = current + float64(caret.Y) + (float64(caret.H)-ed.ViewportHeight())/2
+						}
+					}
+					end = max(minY, min(end, maxY))
+					step := float64((progress - previous) / (1 - previous))
+					previous = progress
+					scrollTo(float32(current + (end-current)*step))
 				}
 				outlineMotion.Jump(0)
 				outlineMotion.Set(1)

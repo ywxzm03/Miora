@@ -334,6 +334,45 @@ func TestEditOutlineClickScrollsSmoothly(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestOutlineJumpKeepsWrappedHeadingInView(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "outline-wrap.md")
+	paragraph := strings.Repeat("这是一行会多次折行的正文。", 40) + "\n\n"
+	source := "# 开头\n\n" + strings.Repeat("第一段。\n\n", 12) +
+		"## 近处标题\n\n" + strings.Repeat(paragraph, 140) +
+		"## 远处标题\n\n" + strings.Repeat("最后一段。\n\n", 30)
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 940)
+	t.Cleanup(tt.Close)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 3
+	})
+	a.ToggleSidebarMode()
+	tt.Advance(workspaceMotion.Duration)
+	tab := a.ActiveTab()
+	for _, i := range []int{1, 2} {
+		heading := tab.Outline.Peek().Items[i]
+		start := tab.Editor.ScrollY()
+		if err := tt.Click(heading.Text); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(outlineScrollMotion.Duration + 100*time.Millisecond)
+		caret, ok := tab.Editor.Rect(tab.Editor.Cursor())
+		if got := tab.Editor.ScrollY(); got <= start {
+			t.Errorf("clicking %q did not scroll: start=%g end=%g", heading.Text, start, got)
+		}
+		if got := tab.Editor.CursorPos().Line + 1; got != heading.SourceLine || !ok ||
+			caret.Y < 0 || float64(caret.Y+caret.H) > tab.Editor.ViewportHeight() {
+			t.Errorf("clicking %q reached line %d with caret %+v (visible=%v), want line %d in the viewport", heading.Text, got, caret, ok, heading.SourceLine)
+		}
+	}
+}
+
 func TestTabNavigationShortcuts(t *testing.T) {
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)
