@@ -43,7 +43,7 @@ func openLiveReader(t *testing.T, source string) (*app.App, *ui.Tester) {
 }
 
 func TestLiveReaderVerticalCaretSkipsSeparators(t *testing.T) {
-	const source = "## 二级示例\n\n### 三级示例\n正文甲乙丙丁\n\n \n正文甲乙丙戊\n"
+	const source = "## 二级示例\n\n### 三级示例\n正文甲乙丙丁\n \n正文甲乙丙戊\n"
 	a, tt := openLiveReader(t, source)
 	st := a.ActiveTab().Editor
 	snap := st.Buffer.Snapshot()
@@ -56,8 +56,8 @@ func TestLiveReaderVerticalCaretSkipsSeparators(t *testing.T) {
 		{2, 0, ui.KeyUp, 0},
 		{2, 3, ui.KeyDown, 0},
 		{3, 2, ui.KeyUp, 0},
-		{3, 6, ui.KeyDown, len("正文甲")},
-		{6, 3, ui.KeyUp, len("正文甲")},
+		{3, 5, ui.KeyDown, len("正文甲")},
+		{5, 3, ui.KeyUp, len("正文甲")},
 	} {
 		at := snap.LineEnd(step.from)
 		if step.column > 0 {
@@ -114,11 +114,11 @@ func TestLiveReaderVerticalCaretKeepsXAcrossSameHeadingLevel(t *testing.T) {
 }
 
 func TestLiveReaderHorizontalCaretSkipsSeparators(t *testing.T) {
-	const source = "甲乙\n\n \n丙丁\n"
+	const source = "甲乙\n \n丙丁\n"
 	a, tt := openLiveReader(t, source)
 	st := a.ActiveTab().Editor
 	snap := st.Buffer.Snapshot()
-	left, right := snap.LineEnd(0), snap.LineStart(3)
+	left, right := snap.LineEnd(0), snap.LineStart(2)
 	st.Select(left, left)
 	tt.Frame()
 	for _, step := range []struct {
@@ -145,7 +145,7 @@ func TestLiveReaderHorizontalCaretSkipsSeparators(t *testing.T) {
 }
 
 func TestLiveReaderPointerSkipsSeparators(t *testing.T) {
-	const source = "甲乙\n\n \n丙丁\n"
+	const source = "甲乙\n \n丙丁\n"
 	a, tt := openLiveReader(t, source)
 	st := a.ActiveTab().Editor
 	field, ok := tt.AccessByRole(ui.RoleTextField, "")
@@ -154,12 +154,12 @@ func TestLiveReaderPointerSkipsSeparators(t *testing.T) {
 	}
 	snap := st.Buffer.Snapshot()
 	upper := len("甲")
-	lower := snap.LineStart(3) + len("丙")
+	lower := snap.LineStart(2) + len("丙")
 	caret, ok := st.Rect(upper)
 	if !ok {
 		t.Fatal("text is outside the editor")
 	}
-	top, bottom := st.LineTop(1), st.LineTop(3)
+	top, bottom := st.LineTop(1), st.LineTop(2)
 	x := field.Bounds.X + caret.X
 	y := func(y float64) float32 { return field.Bounds.Y + float32(y-st.ScrollY()) }
 	for _, step := range []struct {
@@ -173,7 +173,7 @@ func TestLiveReaderPointerSkipsSeparators(t *testing.T) {
 		if got := st.Cursor(); got != step.want {
 			t.Errorf("clicking at %v reached %+v, want byte %d", step.point, st.CursorPos(), step.want)
 		}
-		if got := st.LineTop(3) - st.LineTop(1); got != bottom-top {
+		if got := st.LineTop(2) - st.LineTop(1); got != bottom-top {
 			t.Errorf("clicking expanded the separator from %g to %g", bottom-top, got)
 		}
 	}
@@ -1901,6 +1901,56 @@ func TestLiveReaderCompactsParagraphSeparators(t *testing.T) {
 		t.Fatalf("paragraph separator = %g, normal line = %g", separator, normal)
 	}
 	tt.Frame()
+}
+
+func TestLiveReaderExtraBlankRowsAfterListAreEditable(t *testing.T) {
+	const source = "5. **特殊情况强制放内存**\n\n   - 变量取了地址，必须放在内存里\n\n\n\n用一段c语言代码来走一遍：\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	snap := st.Buffer.Snapshot()
+	const first, second, body = 3, 4, 6
+	wantLine := func(line int) {
+		t.Helper()
+		if got := st.CursorPos().Line; got != line {
+			t.Fatalf("caret is on line %d, want %d", got, line)
+		}
+	}
+	endOfList := snap.LineEnd(first - 1)
+	st.Select(endOfList, endOfList)
+	tt.Frame()
+	for _, line := range []int{first, second, body} {
+		tt.Key(0, ui.KeyDown)
+		wantLine(line)
+	}
+	tt.Key(0, ui.KeyUp)
+	wantLine(second)
+	tt.Key(0, ui.KeyLeft)
+	wantLine(first)
+	tt.Key(0, ui.KeyRight)
+	wantLine(second)
+	st.Select(snap.LineStart(body), snap.LineStart(body))
+	tt.Frame()
+
+	field, ok := tt.AccessByRole(ui.RoleTextField, "")
+	if !ok {
+		t.Fatal("live editor is missing")
+	}
+	at, x := snap.LineStart(second), field.Bounds.X+st.TextX()
+	y := (st.LineTop(second)+st.LineTop(second+1))/2 - st.ScrollY()
+	before := st.LineTop(body)
+	tt.ClickAt(ui.Point{X: x + 40, Y: field.Bounds.Y + float32(y)})
+	wantLine(second)
+	if got := st.LineTop(body); got != before {
+		t.Errorf("clicking shifted the following paragraph from %g to %g", before, got)
+	}
+	tt.Type("新段落")
+	if got, want := st.Buffer.String(), source[:at]+"新段落"+source[at:]; got != want {
+		t.Fatalf("typing produced %q, want %q", got, want)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if st.Buffer.String() != source || st.Cursor() != at {
+		t.Fatalf("undo left %q at %d, want original at %d", st.Buffer.String(), st.Cursor(), at)
+	}
 }
 
 func TestLiveReaderKeepsBoldConcealedAtClosingParenthesis(t *testing.T) {

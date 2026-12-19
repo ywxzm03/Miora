@@ -320,15 +320,16 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 		if !style.Navigation.Skip {
 			continue
 		}
-		l.blankSeparators = append(l.blankSeparators, blankLine)
 		if blockGapHeight > 0 {
 			style.LineHeight = blockGapHeight
+			l.blankSeparators = append(l.blankSeparators, blankLine)
 			continue
 		}
 		lastInGap := i+1 == gapEnd
+		quoteExit := l.quoteExitVersion == snap.Version() && blankLine == l.quoteExitLine
 		if lastInGap {
 			style.LineHeight = separatorHeight
-		} else if quoteExit := l.quoteExitVersion == snap.Version() && blankLine == l.quoteExitLine; !quoteExit &&
+		} else if !quoteExit &&
 			(!previous || (previousStyles[0].Navigation.Skip &&
 				previousStyles[0].LineHeight > 0 && previousStyles[0].LineHeight < l.st.LineHeight)) {
 			nextLine := blankLines[i+1]
@@ -353,6 +354,13 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 					}
 				}
 			}
+		}
+		// 段落间可见的整行空白使用默认行高，并参与光标导航
+		if style.LineHeight == l.st.LineHeight && !quoteExit {
+			style.LineHeight = 0
+			style.Navigation.Skip = false
+		} else {
+			l.blankSeparators = append(l.blankSeparators, blankLine)
 		}
 	}
 	return l.lineLayout.styles, replacements
