@@ -113,7 +113,7 @@ func (l *liveReader) layoutReplacements(snap editor.Snapshot, cell liveRange) []
 			continue
 		}
 		rep := editor.Replacement{
-			Start: mark.Start, End: mark.End, Text: mark.Text,
+			Start: mark.Start, End: mark.End, Text: mark.Text, Space: mark.space,
 			CaretAfter: mark.CaretAfter, ClickAfter: mark.ClickAfter,
 		}
 		if mark.task != parser.NoTask {

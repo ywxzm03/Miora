@@ -21,6 +21,9 @@ type Replacement struct {
 	// Content, the range shows nothing.
 	Text  string
 	Color style.Color
+	// Space displays a non-breaking space for an otherwise hidden range.
+	// Navigation and deletion still skip the range as a hidden delimiter.
+	Space bool
 	// Content builds what shows in place of the range, in place of Text:
 	// e is the element the editor places there, Width DIPs wide (a square
 	// as high as a row when 0) and as high as a row, to style and fill as
@@ -82,7 +85,7 @@ func (r Replacement) Current() (start, end int, ok bool) {
 // sameLayout reports whether a and b lay their lines out alike, as their
 // elements' functions, which only build, may differ.
 func (a Replacement) sameLayout(b Replacement) bool {
-	return a.Start == b.Start && a.End == b.End && a.Text == b.Text && a.Color == b.Color &&
+	return a.Start == b.Start && a.End == b.End && a.Text == b.Text && a.Color == b.Color && a.Space == b.Space &&
 		a.Width == b.Width && (a.Content == nil) == (b.Content == nil) &&
 		sameReplacementText(a.Editable, b.Editable) &&
 		sameReplacementText(a.MatchLayout, b.MatchLayout) &&
@@ -96,6 +99,9 @@ func (a Replacement) sameLayout(b Replacement) bool {
 func (r *Replacement) shown() string {
 	if r.object() {
 		return objectChar
+	}
+	if r.Space && r.Text == "" {
+		return "\u00a0"
 	}
 	return r.Text
 }
@@ -466,10 +472,9 @@ func (v *view) passHidden(off int, fwd bool) (int, bool) {
 	return off, moved
 }
 
-// hides reports whether r shows nothing within a line, as hidden marks,
-// where its start and end show at one place.
+// hides reports whether navigation should skip r as a hidden delimiter.
 func (v *view) hides(r *Replacement) bool {
-	return r.shown() == "" && v.text.LineOf(r.Start) == v.text.LineOf(r.End)
+	return r.Text == "" && !r.object() && v.text.LineOf(r.Start) == v.text.LineOf(r.End)
 }
 
 // deletion returns the bytes deleting from caret s to where fn takes it

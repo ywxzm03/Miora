@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -38,6 +40,7 @@ type liveMarker struct {
 	Text         string
 	CaretAfter   bool
 	ClickAfter   bool
+	space        bool
 	ordered      bool
 	unordered    bool
 	synthetic    bool
@@ -836,10 +839,16 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 			}
 			if mark := p.marker(node.Start, innerStart, ""); mark != nil {
 				mark.inline = true
+				if before, _ := utf8.DecodeLastRuneInString(src[:node.Start]); node.Start > 0 && innerStart < innerEnd {
+					mark.space = !unicode.IsSpace(before)
+				}
 			}
 			if mark := p.marker(innerEnd, node.End, ""); mark != nil {
 				mark.inline = true
 				mark.ClickAfter = true
+				if after, _ := utf8.DecodeRuneInString(src[node.End:]); node.End < len(src) && innerStart < innerEnd {
+					mark.space = !unicode.IsSpace(after)
+				}
 			}
 		case parser.FootnoteRef:
 			if ord := notes[parser.NormalizeLabel(node.Text)]; ord > 0 {

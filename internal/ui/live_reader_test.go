@@ -594,6 +594,49 @@ func TestLiveReaderDoubleBacktickCodeSpanHidesDelimiters(t *testing.T) {
 	}
 }
 
+func TestLiveReaderInlineCodeMatchesSpacingWithAndWithoutSourceSpaces(t *testing.T) {
+	const tight = "生成`add.s`汇编"
+	const spaced = "生成 `add.s` 汇编"
+	const source = tight + "\n" + spaced + "\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	caret := func(at int) ui.Rect {
+		t.Helper()
+		r, ok := st.Rect(at)
+		if !ok {
+			t.Fatalf("no caret geometry at %d", at)
+		}
+		return r
+	}
+	code := strings.Index(tight, "add.s")
+	codeEnd := code + len("add.s")
+	line2 := len(tight) + 1
+	spacedCode := line2 + strings.Index(spaced, "add.s")
+	spacedEnd := spacedCode + len("add.s")
+	left, right := caret(code).X-caret(code-1).X, caret(codeEnd+1).X-caret(codeEnd).X
+	wantLeft := caret(spacedCode).X - caret(line2+len("生成")).X
+	wantRight := caret(spacedEnd+2).X - caret(spacedEnd).X
+	if left <= 0 || right <= 0 || abs(left-wantLeft) > 1 || abs(right-wantRight) > 1 {
+		t.Errorf("unspaced code has gaps (%g, %g), want the spaced code's (%g, %g)", left, right, wantLeft, wantRight)
+	}
+	st.Select(code-1, code-1)
+	tt.Frame()
+	tt.Key(ui.Shift, ui.KeyRight)
+	if sel := st.Selection(); sel.Anchor != code-1 || sel.Head != code+1 {
+		t.Fatalf("selecting the first code character stopped at %+v", sel)
+	}
+	st.Select(code+1, code+1)
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	if want := source[:code] + source[code+1:]; st.Buffer.String() != want {
+		t.Fatalf("backspace inside inline code produced %q, want %q", st.Buffer.String(), want)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if st.Buffer.String() != source || st.Cursor() != code+1 {
+		t.Fatalf("undo left %q at %d, want original at %d", st.Buffer.String(), st.Cursor(), code+1)
+	}
+}
+
 func TestLiveReaderTypingAfterInlineFormatStaysOutside(t *testing.T) {
 	cases := []struct {
 		name     string
