@@ -237,6 +237,8 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 	beforeBlock := false
 	leadingBlockGap := false
 	blockGapHeight := float32(0)
+	compactListGap := false
+	editableListGapLine := -1
 	for i, blankLine := range blankLines {
 		if i == gapEnd {
 			gapEnd = i + 1
@@ -247,7 +249,12 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 			last := blankLines[gapEnd-1]
 			separatorHeight = liveBlankLineHeight
 			quote := sort.SearchInts(quoteLines, blankLine-1)
-			if quote+1 < len(quoteLines) && quoteLines[quote] == blankLine-1 && quoteLines[quote+1] == last+1 {
+			afterQuote := quote < len(quoteLines) && quoteLines[quote] == blankLine-1
+			if afterQuote {
+				quote++
+			}
+			beforeQuote := quote < len(quoteLines) && quoteLines[quote] == last+1
+			if afterQuote && beforeQuote {
 				separatorHeight = liveQuoteGapHeight
 			}
 			row := l.tableRowAt(last + 1)
@@ -255,6 +262,36 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 			beforeImage := l.imageStartsAt(snap, last+1) && (blankLine == 0 || !l.renderedBlockEndsAt(snap, blankLine-1))
 			beforeBlock = beforeTable || beforeImage
 			leadingBlockGap = blankLine == 0 && beforeBlock
+			compactListGap = false
+			if last > blankLine && l.projection.contentLines.contains(blankLine) &&
+				!beforeBlock && !afterQuote && !beforeQuote && !l.tableEndsAt(blankLine-1) {
+				// 引用与表格已排除，此处只有嵌套列表项带缩进
+				index := l.lineLayout.index[blankLine-1]
+				if index > 0 && l.lineLayout.styles[index-1].Inset > 0 {
+					_, beforeRenderedBlock := l.liveBlockAtLine(snap, last+1)
+					compactListGap = !beforeRenderedBlock
+				}
+			}
+			if compactListGap {
+				// 第二个源空行可编辑，输入时前面仍有 Markdown 分隔行
+				editableListGapLine = blankLine + 1
+				if blankLine <= line && line <= last {
+					editableListGapLine = line
+				}
+				// 用户刚输入或已经展开的空行提供间距，不再添加默认空行
+				if pendingFrom <= last && pendingTo >= blankLine {
+					editableListGapLine = -1
+				}
+				for _, previous := range previousStyles {
+					if previous.Line > last {
+						break
+					}
+					if previous.Line >= blankLine && isEditableBlank(previous) {
+						editableListGapLine = -1
+						break
+					}
+				}
+			}
 			if beforeBlock && l.projection.contentLines.contains(blankLine) {
 				// 块前跳过的分隔行共享一段间距，正文和正在编辑的空行保留原高度
 				skipped := 0
@@ -299,6 +336,14 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 			continue
 		}
 		if blankLine == line && !leadingBlockGap {
+			continue
+		}
+		if compactListGap {
+			if blankLine != editableListGapLine {
+				style.Navigation.Skip = true
+				style.LineHeight = liveCollapsedLineHeight
+				l.blankSeparators = append(l.blankSeparators, blankLine)
+			}
 			continue
 		}
 		if blankLine != line && l.tableEndsAt(blankLine-1) {

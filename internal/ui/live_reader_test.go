@@ -1946,12 +1946,12 @@ func TestLiveReaderCompactsParagraphSeparators(t *testing.T) {
 	tt.Frame()
 }
 
-func TestLiveReaderExtraBlankRowsAfterListAreEditable(t *testing.T) {
+func TestLiveReaderShowsOneEditableBlankRowAfterList(t *testing.T) {
 	const source = "5. **特殊情况强制放内存**\n\n   - 变量取了地址，必须放在内存里\n\n\n\n用一段c语言代码来走一遍：\n"
 	a, tt := openLiveReader(t, source)
 	st := a.ActiveTab().Editor
 	snap := st.Buffer.Snapshot()
-	const first, second, body = 3, 4, 6
+	const first, blank, body = 3, 4, 6
 	wantLine := func(line int) {
 		t.Helper()
 		if got := st.CursorPos().Line; got != line {
@@ -1961,16 +1961,25 @@ func TestLiveReaderExtraBlankRowsAfterListAreEditable(t *testing.T) {
 	endOfList := snap.LineEnd(first - 1)
 	st.Select(endOfList, endOfList)
 	tt.Frame()
-	for _, line := range []int{first, second, body} {
+	assertGap := func() {
+		t.Helper()
+		gap := st.LineTop(body) - st.LineTop(first)
+		row := st.LineTop(first) - st.LineTop(first-1)
+		if math.Abs(gap-row) > 1 {
+			t.Errorf("list-to-paragraph gap is %g, want one blank row (%g)", gap, row)
+		}
+	}
+	assertGap()
+	for _, line := range []int{blank, body} {
 		tt.Key(0, ui.KeyDown)
 		wantLine(line)
 	}
 	tt.Key(0, ui.KeyUp)
-	wantLine(second)
+	wantLine(blank)
 	tt.Key(0, ui.KeyLeft)
-	wantLine(first)
+	wantLine(first - 1)
 	tt.Key(0, ui.KeyRight)
-	wantLine(second)
+	wantLine(blank)
 	st.Select(snap.LineStart(body), snap.LineStart(body))
 	tt.Frame()
 
@@ -1978,11 +1987,11 @@ func TestLiveReaderExtraBlankRowsAfterListAreEditable(t *testing.T) {
 	if !ok {
 		t.Fatal("live editor is missing")
 	}
-	at, x := snap.LineStart(second), field.Bounds.X+st.TextX()
-	y := (st.LineTop(second)+st.LineTop(second+1))/2 - st.ScrollY()
+	at, x := snap.LineStart(blank), field.Bounds.X+st.TextX()
+	y := (st.LineTop(blank)+st.LineTop(blank+1))/2 - st.ScrollY()
 	before := st.LineTop(body)
 	tt.ClickAt(ui.Point{X: x + 40, Y: field.Bounds.Y + float32(y)})
-	wantLine(second)
+	wantLine(blank)
 	if got := st.LineTop(body); got != before {
 		t.Errorf("clicking shifted the following paragraph from %g to %g", before, got)
 	}
@@ -1994,6 +2003,7 @@ func TestLiveReaderExtraBlankRowsAfterListAreEditable(t *testing.T) {
 	if st.Buffer.String() != source || st.Cursor() != at {
 		t.Fatalf("undo left %q at %d, want original at %d", st.Buffer.String(), st.Cursor(), at)
 	}
+	assertGap()
 }
 
 func TestLiveReaderKeepsBoldConcealedAtClosingParenthesis(t *testing.T) {
