@@ -340,7 +340,7 @@ func settingsGeneralView(a *app.App) {
 		a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.PersistNewItems = on })
 	})
 
-	ui.ScrollView().Style(
+	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.Padding(10, 26, 16, 26),

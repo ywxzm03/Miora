@@ -118,7 +118,6 @@ func settingsWindowRect(parent *mygo.Window) mygo.Rectangle {
 		idealW = 860
 		idealH = 632
 		minW   = 520
-		minH   = 400
 		margin = 56
 	)
 	if parent == nil || parent.IsDestroyed() {
@@ -126,12 +125,11 @@ func settingsWindowRect(parent *mygo.Window) mygo.Rectangle {
 	}
 	b := parent.Bounds()
 	w := min(idealW, max(minW, b.Width-margin))
-	h := min(idealH, max(minH, b.Height-margin))
 	return mygo.Rectangle{
 		X:      b.X + (b.Width-w)/2,
-		Y:      b.Y + (b.Height-h)/2,
+		Y:      b.Y + (b.Height-idealH)/2,
 		Width:  w,
-		Height: h,
+		Height: idealH,
 	}
 }
 

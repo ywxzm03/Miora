@@ -64,6 +64,35 @@ func settingsScreenshot(t *testing.T, tt *ui.Tester, name string) {
 	}
 }
 
+func TestGeneralSettingsFitWithoutScrolling(t *testing.T) {
+	t.Cleanup(func() { l10n.Set(l10n.Zh) })
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewSettingsView(a), 520, 632)
+	t.Cleanup(tt.Close)
+	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78, Bottom: 28})
+	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) {
+		cfg.Language = settings.LanguageEn
+		cfg.FontSize = settings.MaxFontSize
+		cfg.LineHeight = settings.MaxLineHeight
+	})
+	tt.Advance(320 * time.Millisecond)
+
+	last, ok := tt.AccessNamed(l10n.T("新建项常驻"))
+	if !ok || last.Offscreen || last.Bounds.H == 0 || last.Bounds.Y+last.Bounds.H >= 632 {
+		t.Fatalf("last General control is clipped: %+v", last)
+	}
+	tt.Scroll(ui.Point{X: 400, Y: 380}, 0, 480)
+	tt.Advance(320 * time.Millisecond)
+	after, ok := tt.AccessNamed(l10n.T("新建项常驻"))
+	if !ok || after.Bounds != last.Bounds {
+		t.Fatalf("General settings moved after scrolling: %+v → %+v", last.Bounds, after.Bounds)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleScroll, ""); ok {
+		t.Fatal("General settings should have no page scroll container")
+	}
+}
+
 func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	t.Cleanup(func() { l10n.Set(l10n.Zh) })
 	origFonts := loadSystemFontFamilies
