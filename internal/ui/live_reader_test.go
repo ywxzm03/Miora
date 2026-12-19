@@ -1193,6 +1193,39 @@ func TestLiveReaderBareQuoteMarkerCanSeparateQuoteParagraphs(t *testing.T) {
 	}
 }
 
+func TestLiveReaderCompactsParagraphGapInsideQuote(t *testing.T) {
+	const source = "1. 看「是否跨函数调用」分阵营\n\n   - 用完即弃的临时变量\n\n   > 调用者保存寄存器不需要push/pop\n   >\n   > 而被调用者保存寄存器需要通过push/pop\n"
+	a, tt := openLiveReader(t, source)
+	st := a.ActiveTab().Editor
+	const first, gap, second = 4, 5, 6
+	assertGap := func() {
+		t.Helper()
+		row := st.LineTop(gap) - st.LineTop(first)
+		if height := st.LineTop(second) - st.LineTop(gap); height <= 0 || height >= row*0.7 {
+			t.Errorf("quote paragraph gap = %g, text row = %g", height, row)
+		}
+		if got := st.Buffer.String(); got != source {
+			t.Errorf("rendering changed the source to %q", got)
+		}
+	}
+	assertGap()
+	at := st.Buffer.Snapshot().LineEnd(gap)
+	st.Select(at, at)
+	tt.Frame()
+	tt.Type(" 新内容")
+	if got := st.Buffer.Snapshot().Line(gap); got != "   > 新内容" {
+		t.Fatalf("editing the separator left %q", got)
+	}
+	if height := st.LineTop(second) - st.LineTop(gap); height != st.LineTop(gap)-st.LineTop(first) {
+		t.Errorf("quote row with text has height %g", height)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	assertGap()
+	if got := st.Cursor(); got != at {
+		t.Errorf("undo moved the caret to %d, want %d", got, at)
+	}
+}
+
 func TestLiveReaderQuoteEnterContinuesThenExits(t *testing.T) {
 	const source = "> 第一行"
 	a, tt := openLiveReader(t, source)

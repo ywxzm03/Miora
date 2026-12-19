@@ -202,6 +202,10 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 		depth := l.projection.quoteDepths[quoteIndex]
 		style.Inset = quoteInset * float32(depth)
 	}
+	// 只有引用标记的段间空行保留普通段距，并允许光标进入
+	for _, gap := range l.projection.quoteGapLines {
+		l.lineLayout.at(gap).LineHeight = liveBlankLineHeight
+	}
 	listIndent := l.ctx.th.FontSize * l.ctx.th.ListIndent
 	for _, item := range l.projection.listIndents {
 		style := l.lineLayout.at(item.line)

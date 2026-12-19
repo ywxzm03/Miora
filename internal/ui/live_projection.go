@@ -130,6 +130,7 @@ type liveProjection struct {
 	quotes         []liveQuote
 	quoteLines     []int
 	quoteDepths    []int
+	quoteGapLines  []int
 	listIndents    []liveListIndent
 	hiddenLines    []int
 	defTermLines   []int
@@ -149,6 +150,11 @@ type liveProjection struct {
 
 type liveHeadingLine struct {
 	line, level, textStart int
+}
+
+type liveQuoteLine struct {
+	depth    int
+	interior bool
 }
 
 type liveTableCell struct {
@@ -200,6 +206,7 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 	p.quotes = p.quotes[:0]
 	p.quoteLines = p.quoteLines[:0]
 	p.quoteDepths = p.quoteDepths[:0]
+	p.quoteGapLines = p.quoteGapLines[:0]
 	p.listIndents = p.listIndents[:0]
 	p.hiddenLines = p.hiddenLines[:0]
 	p.defTermLines = p.defTermLines[:0]
@@ -243,7 +250,7 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 			mark.inline = true
 		}
 	}
-	quoteLineDepth := map[int]int{}
+	quoteLines := map[int]liveQuoteLine{}
 	var coveredLines []bool
 	if strings.Contains(src, "]:") {
 		coveredLines = make([]bool, snap.LineCount())
@@ -354,7 +361,7 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 				}
 			}
 		case parser.Quote:
-			p.collectQuote(snap, d, i, b.Start, b.End, quoteLineDepth, syntheticLists)
+			p.collectQuote(snap, d, i, b.Start, b.End, quoteLines, syntheticLists)
 		case parser.Table:
 			p.table(snap, i)
 			i = b.Next - 1
@@ -452,7 +459,7 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 	if len(syntheticLists) != 0 {
 		p.addSyntheticLists(snap, syntheticLists)
 	}
-	p.finalizeQuotes(snap, quoteLineDepth)
+	p.finalizeQuotes(snap, quoteLines)
 	if len(coveredLines) > 0 {
 		p.collectLinkRefDefLines(snap, coveredLines)
 	}
@@ -592,7 +599,7 @@ func (p *liveProjection) quoteAt(line int) (liveQuote, bool) {
 	return found, ok
 }
 
-func (p *liveProjection) collectQuote(snap editor.Snapshot, d *parser.Document, blockIdx, start, end int, lineDepth map[int]int, syntheticLists map[int]liveSyntheticList) {
+func (p *liveProjection) collectQuote(snap editor.Snapshot, d *parser.Document, blockIdx, start, end int, quoteLines map[int]liveQuoteLine, syntheticLists map[int]liveSyntheticList) {
 	depth := quoteBlockDepth(d, blockIdx)
 	first, last := snap.LineOf(start), snap.LineOf(max(start, end-1))
 	if depth == 1 {
@@ -632,32 +639,35 @@ func (p *liveProjection) collectQuote(snap editor.Snapshot, d *parser.Document, 
 		}
 	}
 	for line := first; line <= last; line++ {
-		if depth > lineDepth[line] {
-			lineDepth[line] = depth
+		if depth > quoteLines[line].depth {
+			quoteLines[line] = liveQuoteLine{depth: depth, interior: first < line && line < last}
 		}
 	}
 }
 
-func (p *liveProjection) finalizeQuotes(snap editor.Snapshot, lineDepth map[int]int) {
-	if len(lineDepth) == 0 {
+func (p *liveProjection) finalizeQuotes(snap editor.Snapshot, quoteLines map[int]liveQuoteLine) {
+	if len(quoteLines) == 0 {
 		return
 	}
-	lines := make([]int, 0, len(lineDepth))
-	for line := range lineDepth {
+	lines := make([]int, 0, len(quoteLines))
+	for line := range quoteLines {
 		lines = append(lines, line)
 	}
 	sort.Ints(lines)
 	for _, line := range lines {
-		depth := lineDepth[line]
+		quote := quoteLines[line]
 		p.quoteLines = append(p.quoteLines, line)
-		p.quoteDepths = append(p.quoteDepths, depth)
+		p.quoteDepths = append(p.quoteDepths, quote.depth)
 		if p.fullLineHidden[line] {
 			continue
 		}
 		lineStart := snap.LineStart(line)
 		lineText := snap.Line(line)
-		prefix, _, _, ok := quoteLinePrefixLimit(lineText, depth)
-		if ok && len(prefix) > 0 {
+		prefix, depth, content, ok := quoteLinePrefixLimit(lineText, quote.depth)
+		if ok {
+			if quote.interior && depth == quote.depth && strings.Trim(content, " \t") == "" {
+				p.quoteGapLines = append(p.quoteGapLines, line)
+			}
 			if mark := p.marker(lineStart, lineStart+len(prefix), ""); mark != nil {
 				mark.CaretAfter = true
 			}
