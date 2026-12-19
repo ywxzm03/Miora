@@ -20,7 +20,7 @@ func TestMarkdownHighlighterDoesNotScanToUnreadyLine(t *testing.T) {
 			return tokenizer.Tokenize(line, state, dst)
 		}),
 		text:   buf.Snapshot(),
-		states: []uint64{0},
+		states: []markdownHighlightState{{}},
 		ready:  1,
 	}
 	last := buf.LineCount() - 1
@@ -47,7 +47,7 @@ func TestMarkdownHighlighterReusesUnchangedSuffixAfterEdit(t *testing.T) {
 			return tokenizer.Tokenize(line, state, dst)
 		}),
 		text:   buf.Snapshot(),
-		states: []uint64{0},
+		states: []markdownHighlightState{{}},
 		ready:  1,
 	}
 	last := buf.LineCount() - 1
@@ -87,7 +87,7 @@ func TestMarkdownHighlighterRealignsPartialCacheAfterMultilineEdit(t *testing.T)
 		ctrl:   &markdownURLController{},
 		base:   tokenizer,
 		text:   buf.Snapshot(),
-		states: []uint64{0},
+		states: []markdownHighlightState{{}},
 		ready:  1,
 	}
 	if !h.Highlight(buf.LineCount()-1, time.Second) {
@@ -139,7 +139,7 @@ func TestMarkdownDoesNotOutlineBrackets(t *testing.T) {
 					return tokenizer.Tokenize(line, state, dst)
 				}),
 				text:   buf.Snapshot(),
-				states: []uint64{0},
+				states: []markdownHighlightState{{}},
 				ready:  1,
 			}
 			matcher, ok := any(&h).(editor.BracketMatcher)
@@ -179,7 +179,7 @@ func TestMarkdownPlainLineShortcutPreservesBlockSyntax(t *testing.T) {
 					return tokenizer.Tokenize(text, state, dst)
 				}),
 				text:   buf.Snapshot(),
-				states: []uint64{0},
+				states: []markdownHighlightState{{}},
 				ready:  1,
 			}
 			tokens, ready := h.Tokens(0, line, nil)

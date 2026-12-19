@@ -145,17 +145,24 @@ func NormalizeCodeLanguage(raw string) (display, syntaxName string) {
 	return s, s
 }
 
-// PreviewCodeTokenizer returns the specialized tokenizer for a normalized
-// language whose command or instruction syntax needs extra highlighting.
-func PreviewCodeTokenizer(language string) syntax.Tokenizer {
-	switch language {
+var (
+	assemblyCodeLanguage = syntax.Language{Tokenizer: assemblyTokenizer{}}
+	shellCodeLanguage    = syntax.Language{Tokenizer: shellTokenizer{}}
+)
+
+// ResolveCodeLanguage returns the highlighter shared by editable and preview code blocks.
+func ResolveCodeLanguage(raw string) *syntax.Language {
+	display, normalized := NormalizeCodeLanguage(raw)
+	switch display {
 	case "assembly":
-		return assemblyTokenizer{}
+		return &assemblyCodeLanguage
 	case "bash", "sh", "zsh", "shell", "console", "shell-session", "bash-session", "sh-session", "terminal":
-		return shellTokenizer{}
-	default:
-		return nil
+		return &shellCodeLanguage
 	}
+	if lang := syntax.LanguageNamed(raw); lang != nil {
+		return lang
+	}
+	return syntax.LanguageNamed(normalized)
 }
 
 // ReplaceCodeFenceLanguage 计算替换指定行围栏语言的最小编辑区间。

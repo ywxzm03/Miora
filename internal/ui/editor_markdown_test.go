@@ -3,10 +3,56 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestMarkdownEditorHighlightsSpecializedFences(t *testing.T) {
+	const source = "```assembly\nmovq %rax, %rbx # copy\n```\n\n~~~language-bash\ngcc -O1 -S add.c\nprintf '%s\ncontinued'\n~~~\n\nplain text\n"
+	st := &editor.State{Buffer: editor.NewBuffer(source)}
+	ctrl := newMarkdownURLController(st, nil)
+	makeHighlighter, _ := ctrl.language().Tokenizer.(editor.HighlighterFunc)
+	snap := st.Buffer.Snapshot()
+	h := makeHighlighter(snap, func() {})
+	assertToken := func(line int, word string, want editor.TokenKind) {
+		t.Helper()
+		text := snap.Line(line)
+		at := strings.Index(text, word)
+		tokens, ready := h.Tokens(line, text, nil)
+		if at < 0 || !ready || markdownTokenKindAt(tokens, at) != want {
+			t.Errorf("line %d, %q: want %v, got %v (ready=%t)", line+1, word, want, tokens, ready)
+		}
+	}
+	if !h.Highlight(snap.LineCount()-1, time.Second) {
+		t.Fatal("initial highlighting did not finish")
+	}
+	assertToken(1, "movq", editor.TokenKeyword)
+	assertToken(1, "%rax", editor.TokenType)
+	assertToken(1, "# copy", editor.TokenComment)
+	assertToken(5, "gcc", editor.TokenFunction)
+	assertToken(5, "-O1", editor.TokenProperty)
+	assertToken(7, "continued", editor.TokenString)
+	assertToken(10, "plain", editor.TokenText)
+
+	for _, tc := range []struct {
+		language string
+		want     editor.TokenKind
+	}{{"text", editor.TokenCode}, {"asm", editor.TokenType}} {
+		old := snap
+		end := old.LineEnd(0)
+		fence := "```" + tc.language
+		st.Buffer.Edit(editor.Edit{Start: 0, End: end, Text: fence})
+		snap = st.Buffer.Snapshot()
+		h.Edit(old, snap, []editor.Change{{OldEnd: end, NewEnd: len(fence)}})
+		if !h.Highlight(snap.LineCount()-1, time.Second) {
+			t.Fatal("highlighting after changing the fence did not finish")
+		}
+		assertToken(1, "%rax", tc.want)
+		assertToken(5, "gcc", editor.TokenFunction)
+	}
+}
 
 func TestMarkdownBoldLinkTokens(t *testing.T) {
 	base := editor.LanguageNamed("markdown").Tokenizer

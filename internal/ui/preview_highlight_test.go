@@ -34,8 +34,7 @@ func TestPreviewHighlightAllSelectableLanguages(t *testing.T) {
 			if !ok {
 				t.Fatal("missing representative sample")
 			}
-			_, normalized := mdxmd.NormalizeCodeLanguage(option.ID)
-			lang := resolveSyntaxLanguage(option.ID, normalized)
+			lang := mdxmd.ResolveCodeLanguage(option.ID)
 			if lang == nil || lang.Tokenizer == nil {
 				t.Fatal("missing highlighter")
 			}
@@ -56,8 +55,7 @@ func TestPreviewHighlightAllSelectableLanguages(t *testing.T) {
 func TestPreviewHighlightShellCommandAndFlags(t *testing.T) {
 	const source = "gcc -O1 -S -masm=intel add.c"
 	for _, id := range []string{"bash", "sh", "language-bash"} {
-		_, normalized := mdxmd.NormalizeCodeLanguage(id)
-		lang := resolveSyntaxLanguage(id, normalized)
+		lang := mdxmd.ResolveCodeLanguage(id)
 		if lang == nil || lang.Tokenizer == nil {
 			t.Errorf("%q has no shell highlighter", id)
 			continue

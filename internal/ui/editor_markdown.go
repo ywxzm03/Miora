@@ -86,7 +86,7 @@ func (c *markdownURLController) language() *editor.Language {
 			ctrl:   c,
 			base:   c.baseLang.Tokenizer,
 			text:   text,
-			states: []uint64{0},
+			states: []markdownHighlightState{{}},
 			ready:  1,
 		}
 		if c.hl != nil && c.hl.text.Version() == text.Version() {
@@ -347,12 +347,18 @@ type markdownEditorHighlighter struct {
 	ctrl        *markdownURLController
 	base        editor.Tokenizer
 	text        editor.Snapshot
-	states      []uint64 // 已确认的行首状态和可能复用的后缀
-	ready       int      // 已确认的前缀长度
-	dirtyUntil  int      // 最后一个需要重新扫描的行
+	states      []markdownHighlightState // 已确认的行首状态和可能复用的后缀
+	ready       int                      // 已确认的前缀长度
+	dirtyUntil  int                      // 最后一个需要重新扫描的行
 	scratch     []editor.Token
 	baseScratch []editor.Token
 	styles      []markdownInlineStyle
+}
+
+type markdownHighlightState struct {
+	base     uint64
+	language *syntax.Language
+	code     uint64
 }
 
 // EnclosingBrackets disables bracket-match outlines in Markdown prose.
@@ -385,7 +391,7 @@ func (h *markdownEditorHighlighter) Edit(old, next editor.Snapshot, changes []ed
 			case oldEnd >= len(h.states)-1:
 				h.states = h.states[:from]
 			case removed != added:
-				h.states = slices.Replace(h.states, from, oldEnd+1, make([]uint64, added)...)
+				h.states = slices.Replace(h.states, from, oldEnd+1, make([]markdownHighlightState, added)...)
 			}
 		}
 		h.ready = min(h.ready, from)
@@ -405,8 +411,8 @@ func (h *markdownEditorHighlighter) Highlight(last int, budget time.Duration) bo
 		line := h.text.Line(h.ready - 1)
 		next := h.states[h.ready-1]
 		// 围栏和 HTML 注释才会让初始状态延续到下一行
-		if next != 0 || strings.ContainsAny(line, "`~<") {
-			h.scratch, next = h.base.Tokenize(line, next, h.scratch[:0])
+		if next.base != 0 || strings.ContainsAny(line, "`~<") {
+			h.scratch, next = h.tokenize(line, next, h.scratch[:0])
 		}
 		if h.ready < len(h.states) {
 			if h.ready > h.dirtyUntil && h.states[h.ready] == next {
@@ -434,7 +440,33 @@ func (h *markdownEditorHighlighter) stateOf(line int) (uint64, bool) {
 	if line < 0 || line >= h.ready {
 		return 0, false
 	}
-	return h.states[line], true
+	return h.states[line].base, true
+}
+
+func (h *markdownEditorHighlighter) tokenize(text string, state markdownHighlightState, dst []editor.Token) ([]editor.Token, markdownHighlightState) {
+	if state.language != nil {
+		// 围栏边界仍由 Markdown lexer 判断，块内沿用语言自己的跨行状态
+		if _, _, fence := openingCodeFence(text); fence {
+			if tokens, next := h.base.Tokenize(text, state.base, dst); !syntax.MarkdownFenced(next) {
+				return tokens, markdownHighlightState{base: next}
+			}
+		}
+		dst, state.code = state.language.Tokenizer.Tokenize(text, state.code, dst)
+		return dst, state
+	}
+	var next markdownHighlightState
+	dst, next.base = h.base.Tokenize(text, state.base, dst)
+	if !syntax.MarkdownFenced(state.base) && syntax.MarkdownFenced(next.base) {
+		_, fenceLen, _ := openingCodeFence(text)
+		info := strings.TrimSpace(strings.TrimSpace(text)[fenceLen:])
+		if end := strings.IndexAny(info, " \t"); end >= 0 {
+			info = info[:end]
+		}
+		if lang := mdxmd.ResolveCodeLanguage(info); lang != nil && lang.Tokenizer != nil && lang != syntax.LanguageNamed(info) {
+			next.language = lang
+		}
+	}
+	return dst, next
 }
 
 func (h *markdownEditorHighlighter) Tokens(line int, text string, dst []editor.Token) ([]editor.Token, bool) {
@@ -443,7 +475,7 @@ func (h *markdownEditorHighlighter) Tokens(line int, text string, dst []editor.T
 		return dst, false
 	}
 	if syntax.MarkdownFenced(state) {
-		h.scratch, _ = h.base.Tokenize(text, state, h.scratch[:0])
+		h.scratch, _ = h.tokenize(text, h.states[line], h.scratch[:0])
 		return append(dst, h.scratch...), true
 	}
 	urls := mdxmd.FindMarkdownLineURLs(text)

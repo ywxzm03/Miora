@@ -17,8 +17,7 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 	initialLang := b.Language
 	nativeLang := syntax.LanguageNamed(initialLang)
 	if initialLang != "" {
-		_, synName := mdxmd.NormalizeCodeLanguage(initialLang)
-		if resolved := resolveSyntaxLanguage(initialLang, synName); resolved != nil && resolved.TabSize > 0 {
+		if resolved := mdxmd.ResolveCodeLanguage(initialLang); resolved != nil && resolved.TabSize > 0 {
 			b.TabSize = float32(resolved.TabSize)
 		}
 	}
@@ -57,8 +56,7 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 		Children(func() {
 			codeBlockHeaderView(b.Code, localLang, selectLang)
 			ui.DynamicOn(localLang.Get, func(rawLang string) {
-				_, synName := mdxmd.NormalizeCodeLanguage(rawLang)
-				resolved := resolveSyntaxLanguage(rawLang, synName)
+				resolved := mdxmd.ResolveCodeLanguage(rawLang)
 				if rawLang == initialLang && (resolved == nativeLang || resolved == nil || resolved.Tokenizer == nil) {
 					b.Body()
 					return
@@ -74,20 +72,6 @@ func codeBlockView(b *markdown.CodeBlockView, th *markdown.Theme, onChangeLang f
 				fallbackCodeBodyView(b, th, tok, tabSize)
 			})
 		})
-}
-
-func resolveSyntaxLanguage(raw, normalized string) *syntax.Language {
-	display, _ := mdxmd.NormalizeCodeLanguage(raw)
-	if tok := mdxmd.PreviewCodeTokenizer(display); tok != nil {
-		return &syntax.Language{Tokenizer: tok}
-	}
-	if l := syntax.LanguageNamed(raw); l != nil {
-		return l
-	}
-	if normalized != "" {
-		return syntax.LanguageNamed(normalized)
-	}
-	return nil
 }
 
 func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string], onSelectLang func(string)) {
