@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -203,6 +204,7 @@ func settingsGeneralView(a *app.App) {
 	initial := a.Settings.Peek().General.Normalized()
 
 	themeSignal := ui.NewSignal(themeLabel(initial.Theme))
+	sidebarTransparencySignal := ui.NewSignal(float64(initial.SidebarTransparency))
 	languageSignal := ui.NewSignal(languageLabel(initial.Language))
 	fontFamilySignal := ui.NewSignal(fontFamilyLabel(initial.FontFamily))
 	fontSizeSignal := ui.NewSignal(formatPxOption(initial.FontSize))
@@ -234,6 +236,9 @@ func settingsGeneralView(a *app.App) {
 	ui.Watch(func() settings.GeneralConfig { return a.Settings.Get().General.Normalized() }, func(cfg, _ settings.GeneralConfig) {
 		if want := themeLabel(cfg.Theme); themeSignal.Peek() != want {
 			themeSignal.Set(want)
+		}
+		if int(math.Round(sidebarTransparencySignal.Peek())) != cfg.SidebarTransparency {
+			sidebarTransparencySignal.Set(float64(cfg.SidebarTransparency))
 		}
 		if want := languageLabel(cfg.Language); languageSignal.Peek() != want {
 			languageSignal.Set(want)
@@ -270,6 +275,16 @@ func settingsGeneralView(a *app.App) {
 			return
 		}
 		a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.Theme = val })
+	})
+	ui.Watch(sidebarTransparencySignal.Get, func(v, prev float64) {
+		if v == prev {
+			return
+		}
+		val := int(math.Round(v))
+		if val == a.Settings.Peek().General.SidebarTransparency {
+			return
+		}
+		a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.SidebarTransparency = val })
 	})
 	ui.Watch(languageSignal.Get, func(label, prev string) {
 		if label == prev {
@@ -355,6 +370,29 @@ func settingsGeneralView(a *app.App) {
 						s.Radius(appPalette.CardRadius),
 						s.FontSize(12.5),
 					)
+				})
+				settingsRow(l10n.T("左侧栏透明度"), "", true, func() {
+					ui.Row().Style(
+						s.Width(settingsControlWidth),
+						s.Align(s.Center),
+						s.Gap(8),
+					).Children(func() {
+						ui.Slider(
+							sidebarTransparencySignal,
+							float64(settings.MinSidebarTransparency),
+							float64(settings.MaxSidebarTransparency),
+						).Label(l10n.T("左侧栏透明度")).Style(s.Grow(1), s.MinWidth(80))
+						ui.Text(func() string {
+							return fmt.Sprintf("%d%%", int(math.Round(sidebarTransparencySignal.Get())))
+						}).Style(
+							s.Width(34),
+							s.TextAlign(s.End),
+							s.FontSize(12.5),
+							s.TextColor(appPalette.TextSecondary),
+							s.NoWrap(true),
+							s.NoShrink(true),
+						)
+					})
 				})
 				settingsRow(l10n.T("语言"), "", true, func() {
 					ui.Select(languageSignal, generalLanguageOptions()).Label(l10n.T("语言")).Style(

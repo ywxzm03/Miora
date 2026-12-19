@@ -22,7 +22,7 @@ func sidebarView(a *app.App, vb *viewBridge) {
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.MinWidth(0),
-		s.Background(sidebarSurfaceBackground(c)),
+		s.Background(sidebarBackground(c, a)),
 	)
 	size := sidebar.Size()
 	pointerY := ui.NewSignal[float32](-1)
@@ -102,7 +102,13 @@ func sidebarModeLayers(a *app.App, progress *ui.Animated, travel float32, files,
 }
 
 func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Animated) {
-	ui.Row().Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center)).
+	headerOpacity := ui.AnimateTo(func() float32 {
+		if a.SearchOpen.Get() {
+			return 0
+		}
+		return 1
+	}, workspaceMotion)
+	ui.Row().Style(s.Position(s.Absolute), s.Insets(0), s.Align(s.Center), s.Justify(s.Center), s.Opacity(headerOpacity.Get)).
 		IgnoreInput(a.SearchOpen).AccessHidden(a.SearchOpen).Children(func() {
 		filesTitle := "文件"
 		if l10n.Current() == l10n.En {
@@ -145,10 +151,9 @@ var sidebarSearchMotion = s.Of(
 
 // sidebarSearchView 从右向左滑入展开并覆盖侧栏标题与左侧图标
 func sidebarSearchView(a *app.App) {
-	c := ui.Current()
 	ui.Row().Style(
 		s.Position(s.Absolute), s.Insets(0), s.Padding(0, 10), s.ZIndex(1),
-		s.Align(s.Center), s.Gap(4), s.Background(sidebarSurfaceBackground(c)), sidebarSearchMotion,
+		s.Align(s.Center), s.Gap(4), sidebarSearchMotion,
 	).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.TextInput(a.SearchQuery).

@@ -242,6 +242,7 @@ var enCatalog = map[string]string{
 	"恢复全部默认": "Reset All Defaults",
 	"外观与语言":  "Appearance & Language",
 	"主题":     "Theme",
+	"左侧栏透明度": "Sidebar Transparency",
 	"浅色":     "Light",
 	"深色":     "Dark",
 	"语言":     "Language",

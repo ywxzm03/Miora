@@ -68,7 +68,7 @@ func TestGeneralSettingsFitWithoutScrolling(t *testing.T) {
 	t.Cleanup(func() { l10n.Set(l10n.Zh) })
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)
-	tt := ui.NewTester(NewSettingsView(a), 520, 632)
+	tt := ui.NewTester(NewSettingsView(a), 520, SettingsWindowHeight)
 	t.Cleanup(tt.Close)
 	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78, Bottom: 28})
 	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) {
@@ -79,7 +79,7 @@ func TestGeneralSettingsFitWithoutScrolling(t *testing.T) {
 	tt.Advance(320 * time.Millisecond)
 
 	last, ok := tt.AccessNamed(l10n.T("新建项常驻"))
-	if !ok || last.Offscreen || last.Bounds.H == 0 || last.Bounds.Y+last.Bounds.H >= 632 {
+	if !ok || last.Offscreen || last.Bounds.H == 0 || last.Bounds.Y+last.Bounds.H >= SettingsWindowHeight {
 		t.Fatalf("last General control is clipped: %+v", last)
 	}
 	tt.Scroll(ui.Point{X: 400, Y: 380}, 0, 480)
@@ -153,7 +153,7 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	}
 
 	// 启动独立设置窗口视图并模拟 macOS 隐藏标题栏红绿灯占位
-	tt := ui.NewTester(NewSettingsView(a), 860, 632)
+	tt := ui.NewTester(NewSettingsView(a), 860, SettingsWindowHeight)
 	t.Cleanup(tt.Close)
 	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78, Bottom: 28})
 	tt.Advance(320 * time.Millisecond)
@@ -612,7 +612,7 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 
 	// 1. 空工作区深色模式渲染
 	mainTT := ui.NewTester(NewView(a), 1160, 760)
-	settingsTT := ui.NewTester(NewSettingsView(a), 860, 632)
+	settingsTT := ui.NewTester(NewSettingsView(a), 860, SettingsWindowHeight)
 	mainTT.Frame()
 	settingsTT.Frame()
 
@@ -825,6 +825,89 @@ func TestThemeSettingAndDarkModeRendering(t *testing.T) {
 	if px := settingsTT.Image().RGBAAt(600, 20); px.R != 255 || px.G != 255 || px.B != 255 {
 		t.Fatalf("settings light bg = %v, want white", px)
 	}
+	assertNoReactiveIssues(t, mainTT)
+	assertNoReactiveIssues(t, settingsTT)
+}
+
+func TestSidebarTransparencySettingOnlyAffectsSidebar(t *testing.T) {
+	t.Cleanup(func() { l10n.Set(l10n.Zh) })
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+
+	mainTT := ui.NewTester(NewView(a), 1160, 760)
+	t.Cleanup(mainTT.Close)
+	settingsTT := ui.NewTester(NewSettingsView(a), 860, SettingsWindowHeight)
+	t.Cleanup(settingsTT.Close)
+	mainTT.SetVibrancy(true)
+	mainTT.Frame()
+	settingsTT.Frame()
+
+	// 默认透明度为 0%，侧栏与阅读页均保持不透明（含深色毛玻璃开启时）
+	if got := a.Settings.Peek().General.SidebarTransparency; got != 0 {
+		t.Fatalf("default SidebarTransparency = %d, want 0", got)
+	}
+	if !settingsTT.HasText("左侧栏透明度") || !settingsTT.HasText("0%") {
+		t.Fatalf("General settings missing sidebar transparency control: %q", settingsTT.Texts())
+	}
+	lightSidebar := mioraLightUITheme.Resolve(appPalette.SidebarBg)
+	lightEditor := mioraLightUITheme.Resolve(appPalette.EditorBg)
+	if px := mainTT.Image().RGBAAt(10, 10); px.R != lightSidebar.R || px.G != lightSidebar.G || px.B != lightSidebar.B || px.A != 255 {
+		t.Fatalf("default light sidebar px = %v, want opaque %v", px, lightSidebar)
+	}
+	if px := mainTT.Image().RGBAAt(600, 10); px.R != lightEditor.R || px.G != lightEditor.G || px.B != lightEditor.B || px.A != 255 {
+		t.Fatalf("default light reader px = %v, want opaque %v", px, lightEditor)
+	}
+
+	// 深色模式下透明度=0 时侧栏也保持不透明
+	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.Theme = settings.ThemeDark })
+	mainTT.Frame()
+	darkSidebar := mioraDarkUITheme.Resolve(appPalette.SidebarBg)
+	darkEditor := mioraDarkUITheme.Resolve(appPalette.EditorBg)
+	if px := mainTT.Image().RGBAAt(10, 10); px.R != darkSidebar.R || px.G != darkSidebar.G || px.B != darkSidebar.B || px.A != 255 {
+		t.Fatalf("default dark sidebar px = %v, want opaque %v", px, darkSidebar)
+	}
+
+	// 通过滑块设置透明度为 50%：左侧栏半透明，阅读页完全不受影响
+	slider, ok := settingsTT.AccessByRole(ui.RoleSlider, "左侧栏透明度")
+	if !ok {
+		t.Fatal("missing 左侧栏透明度 slider")
+	}
+	settingsTT.ClickAt(slider.Bounds.Center())
+	settingsTT.Frame()
+	mainTT.Frame()
+	if got := a.Settings.Peek().General.SidebarTransparency; got < 45 || got > 55 {
+		t.Fatalf("after clicking slider center, SidebarTransparency = %d, want ~50", got)
+	}
+	if px := mainTT.Image().RGBAAt(10, 10); px.A == 0 || px.A == 255 {
+		t.Fatalf("translucent sidebar pixel alpha = %d, want 0 < A < 255", px.A)
+	}
+	if px := mainTT.Image().RGBAAt(600, 10); px.R != darkEditor.R || px.G != darkEditor.G || px.B != darkEditor.B || px.A != 255 {
+		t.Fatalf("reader pixel changed at 50%% sidebar transparency: %v, want %v", px, darkEditor)
+	}
+
+	// 按 End 键拉到 100%：侧栏全透明（无 vibrancy 的跨平台透明窗口同样生效），阅读页仍完全不透明
+	settingsTT.Key(0, ui.KeyEnd)
+	settingsTT.Frame()
+	mainTT.Frame()
+	if got := a.Settings.Peek().General.SidebarTransparency; got != 100 || !settingsTT.HasText("100%") {
+		t.Fatalf("after End key, SidebarTransparency = %d, texts = %q", got, settingsTT.Texts())
+	}
+	if px := mainTT.Image().RGBAAt(10, 10); px.A != 0 {
+		t.Fatalf("100%% transparent sidebar pixel = %v, want A=0", px)
+	}
+	if px := mainTT.Image().RGBAAt(600, 10); px.R != darkEditor.R || px.G != darkEditor.G || px.B != darkEditor.B || px.A != 255 {
+		t.Fatalf("reader pixel changed at 100%% sidebar transparency: %v, want %v", px, darkEditor)
+	}
+
+	mainTT.SetVibrancy(false)
+	mainTT.Frame()
+	if px := mainTT.Image().RGBAAt(10, 10); px.A == 0 || px.A == 255 {
+		t.Fatalf("non-vibrant transparent window 100%% sidebar pixel = %v, want bounded translucent alpha", px)
+	}
+	if px := mainTT.Image().RGBAAt(600, 10); px.R != darkEditor.R || px.G != darkEditor.G || px.B != darkEditor.B || px.A != 255 {
+		t.Fatalf("non-vibrant reader pixel = %v, want opaque %v", px, darkEditor)
+	}
+
 	assertNoReactiveIssues(t, mainTT)
 	assertNoReactiveIssues(t, settingsTT)
 }

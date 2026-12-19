@@ -89,25 +89,35 @@ func TestConflictDetectionAndStoreRoundTrip(t *testing.T) {
 	if st.General.Theme != ThemeSystem {
 		t.Fatalf("default theme = %q, want %q", st.General.Theme, ThemeSystem)
 	}
+	if st.General.SidebarTransparency != DefaultSidebarTransparency {
+		t.Fatalf("default sidebar transparency = %d, want %d", st.General.SidebarTransparency, DefaultSidebarTransparency)
+	}
 	if st.General.TypewriterMode {
 		t.Fatal("default TypewriterMode = true, want false")
 	}
 	if got := (GeneralConfig{Theme: "invalid"}).Normalized().Theme; got != ThemeSystem {
 		t.Fatalf("invalid theme normalized to %q, want %q", got, ThemeSystem)
 	}
+	if got := (GeneralConfig{SidebarTransparency: -10}).Normalized().SidebarTransparency; got != MinSidebarTransparency {
+		t.Fatalf("negative sidebar transparency normalized to %d, want %d", got, MinSidebarTransparency)
+	}
+	if got := (GeneralConfig{SidebarTransparency: 150}).Normalized().SidebarTransparency; got != MaxSidebarTransparency {
+		t.Fatalf("overflow sidebar transparency normalized to %d, want %d", got, MaxSidebarTransparency)
+	}
 
 	st.Shortcuts[ActionBold] = "" // intentionally cleared default
 	st.Shortcuts[ActionHeading1] = "CmdOrCtrl+Shift+1"
 	st.General = GeneralConfig{
-		Theme:          ThemeDark,
-		Language:       LanguageEn,
-		FontSize:       20,
-		FontFamily:     FontFamilySerif,
-		LineHeight:     1.9,
-		ReadingWidth:   1060,
-		CursorMotion:   false,
-		AutoSave:       true,
-		TypewriterMode: true,
+		Theme:               ThemeDark,
+		SidebarTransparency: 45,
+		Language:            LanguageEn,
+		FontSize:            20,
+		FontFamily:          FontFamilySerif,
+		LineHeight:          1.9,
+		ReadingWidth:        1060,
+		CursorMotion:        false,
+		AutoSave:            true,
+		TypewriterMode:      true,
 	}
 	st.Updates = UpdateConfig{
 		AutoCheck:    false,

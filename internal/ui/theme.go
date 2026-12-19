@@ -152,13 +152,49 @@ func cardElevation() s.Attr {
 	)
 }
 
-func sidebarSurfaceBackground(c *ui.Context) func() s.Color {
+// 无系统毛玻璃材质的平台保留最低底色不透明度，避免高透明度下文字难以辨认。
+const sidebarMinOpaqueWithoutVibrancy float32 = 0.25
+
+func sidebarColorForTransparency(transparency int, vibrant bool) s.Color {
+	t := min(settings.MaxSidebarTransparency, max(settings.MinSidebarTransparency, transparency))
+	if t == 0 {
+		return appPalette.SidebarBg
+	}
+	ratio := float32(t) / float32(settings.MaxSidebarTransparency)
+	if vibrant {
+		if t >= settings.MaxSidebarTransparency {
+			return s.Transparent
+		}
+		return appPalette.SidebarBg.Alpha(1 - ratio)
+	}
+	alpha := 1 - ratio*(1-sidebarMinOpaqueWithoutVibrancy)
+	return appPalette.SidebarBg.Alpha(alpha)
+}
+
+func sidebarBackground(c *ui.Context, a *app.App) func() s.Color {
+	vibrant := c.Vibrancy()
+	return func() s.Color {
+		return sidebarColorForTransparency(a.Settings.Get().General.SidebarTransparency, vibrant.Get())
+	}
+}
+
+func settingsSidebarBackground(c *ui.Context) func() s.Color {
 	vibrant := c.Vibrancy()
 	return func() s.Color {
 		if vibrant.Get() && c.Theme().Dark {
 			return s.Transparent
 		}
 		return appPalette.SidebarBg
+	}
+}
+
+func windowRootTransparent(c *ui.Context, a *app.App, followSidebarTransparency bool) func() bool {
+	vibrant := c.Vibrancy()
+	return func() bool {
+		if vibrant.Get() {
+			return true
+		}
+		return followSidebarTransparency && a.Settings.Get().General.SidebarTransparency > 0
 	}
 }
 
@@ -421,10 +457,9 @@ func applyWindowTheme(c *ui.Context, mode string) {
 	}
 }
 
-func bindWindowTheme(c *ui.Context, a *app.App) {
-	vibrant := c.Vibrancy()
+func bindWindowTheme(c *ui.Context, a *app.App, rootTransparent func() bool) {
 	c.Root().Style(s.Dynamic(func() s.Attr {
-		if vibrant.Get() {
+		if rootTransparent() {
 			return s.Background(s.Transparent)
 		}
 		return s.Attr{}

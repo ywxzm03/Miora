@@ -11,6 +11,9 @@ import (
 	"github.com/ywxzm03/Miora/internal/settings"
 )
 
+// SettingsWindowHeight is the fixed height that fits General settings without scrolling.
+const SettingsWindowHeight = 672
+
 const (
 	settingsNavRowHeight  = 34
 	settingsNavPillHeight = 32
@@ -67,7 +70,8 @@ func NewSettingsView(a *app.App) func() {
 	return func() {
 		c := ui.Current()
 		a.EnsurePost(c.Post)
-		bindWindowTheme(c, a)
+		rootTransparent := windowRootTransparent(c, a, false)
+		bindWindowTheme(c, a, rootTransparent)
 
 		ui.OnCleanup(func() {
 			a.SetRecordingShortcut(false)
@@ -99,12 +103,11 @@ func NewSettingsView(a *app.App) func() {
 			c.AddToast(toast)
 		})
 
-		vibrant := c.Vibrancy()
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
 			s.Background(func() s.Color {
-				if vibrant.Get() {
+				if rootTransparent() {
 					return s.Transparent
 				}
 				return appPalette.EditorBg
@@ -130,7 +133,7 @@ func settingsSidebarView(a *app.App) {
 		s.Width(196),
 		s.Height(s.Fill),
 		s.NoShrink(true),
-		s.Background(sidebarSurfaceBackground(c)),
+		s.Background(settingsSidebarBackground(c)),
 		s.BorderWidth(0, 1, 0, 0),
 		s.BorderStyle(s.Solid),
 		s.BorderColor(appPalette.Hairline),

@@ -53,7 +53,6 @@ func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 		}, func() {
 			ui.Row().Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 8), s.Gap(4), s.Align(s.Center),
-				s.Background(sidebarSurfaceBackground(c)),
 				s.BorderWidth(1, 0, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(appPalette.Hairline),
 				hoverRevealMotion,
 			).Children(func() {

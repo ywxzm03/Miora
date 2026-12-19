@@ -116,7 +116,7 @@ func mygoThemeSource(pref string) mygo.ThemeSource {
 func settingsWindowRect(parent *mygo.Window) mygo.Rectangle {
 	const (
 		idealW = 860
-		idealH = 632
+		idealH = mdxui.SettingsWindowHeight
 		minW   = 520
 		margin = 56
 	)
@@ -218,6 +218,9 @@ func main() {
 		},
 		OnSettingsWindowChanged: func(open bool) {
 			if !open {
+				if win != nil && !win.IsDestroyed() {
+					win.SetActiveAppearance(false)
+				}
 				setModalLock(nil, nil)
 				if settingsWin != nil && !settingsWin.IsDestroyed() {
 					w := settingsWin
@@ -263,6 +266,10 @@ func main() {
 					controller.CloseSettings()
 				}
 			})
+			if win != nil && !win.IsDestroyed() {
+				// 保持主窗口活跃外观，使调整侧栏透明度时 macOS 毛玻璃实时生效
+				win.SetActiveAppearance(true)
+			}
 			w.Show()
 			setModalLock(win, w)
 		},
@@ -330,7 +337,7 @@ func main() {
 			StateKey:        "main",
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
 			Transparent:     true,
-			Vibrancy:        mygo.VibrancySidebar,
+			Vibrancy:        mygo.VibrancyGlass,
 			BackgroundColor: "light-dark(#FFFFFF, #1C1C1E)",
 			Content:         ui.View(mdxui.NewView(controller)),
 		})

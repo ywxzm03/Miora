@@ -91,7 +91,8 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 	return func() {
 		c := ui.Current()
 		a.SetPost(c.Post)
-		bindWindowTheme(c, a)
+		rootTransparent := windowRootTransparent(c, a, true)
+		bindWindowTheme(c, a, rootTransparent)
 
 		vb := newViewBridge(loader)
 
@@ -184,12 +185,11 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 			}
 		})
 
-		vibrant := c.Vibrancy()
 		ui.Box().Style(
 			s.Width(s.Fill),
 			s.Height(s.Fill),
 			s.Background(func() s.Color {
-				if vibrant.Get() {
+				if rootTransparent() {
 					return s.Transparent
 				}
 				return appPalette.EditorBg
