@@ -178,6 +178,10 @@ func (a *App) ToggleDir(section workspace.Section, dirPath string) {
 
 func (a *App) StartRename(path string) {
 	a.RenamingPath.Set(path)
+	if a.fileDraft != nil {
+		a.fileDraft = nil
+		a.RebuildFileRows()
+	}
 }
 
 func (a *App) CancelRename(path string) {
@@ -186,7 +190,7 @@ func (a *App) CancelRename(path string) {
 	}
 }
 
-// CreateUntitledItemIn 在已挂载目录 baseDir 内新建文件或文件夹并进入重命名状态。
+// CreateUntitledItemIn 在已挂载目录中发起行内新建
 func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 	if baseDir == "" {
 		a.CreateItemWithDialog(directory)
@@ -201,36 +205,17 @@ func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 		a.CreateItemWithDialog(directory)
 		return
 	}
+	if !directory {
+		a.beginFileDraft(baseCanon)
+		return
+	}
 	go func() {
-		path, err := fileio.CreateUntitledItem(baseCanon, directory)
+		path, err := fileio.CreateUntitledDirectory(baseCanon)
 		if err != nil {
 			a.post(func() {
-				kind := l10n.T("新建文件")
-				if directory {
-					kind = l10n.T("新建文件夹")
-				}
-				a.NotifyStatus(l10n.F("%s失败：%s", kind, err.Error()))
+				a.NotifyStatus(l10n.F("%s失败：%s", l10n.T("新建文件夹"), err.Error()))
 			})
 			return
-		}
-		var (
-			canonPath string
-			loaded    fileio.ReadResult
-			readOK    bool
-		)
-		if !directory {
-			if res, readErr := fileio.ReadFile(path); readErr == nil {
-				loaded = res
-				canonPath = res.CanonicalPath
-				readOK = true
-			}
-		}
-		if canonPath == "" {
-			if canon, canonErr := fileio.CanonicalPath(path); canonErr == nil {
-				canonPath = canon
-			} else {
-				canonPath = filepath.Clean(path)
-			}
 		}
 		a.post(func() {
 			if !a.workspace.ContainsDir(baseCanon) {
@@ -244,11 +229,8 @@ func (a *App) CreateUntitledItemIn(baseDir string, directory bool) {
 				slog.Warn("expand create target failed", "dir", baseCanon, "err", err)
 			}
 			a.RefreshWorkspace()
-			a.RenamingPath.Set(canonPath)
-			if readOK {
-				a.mountLoadedTab(loaded)
-			}
-			a.focusFileTree(canonPath)
+			a.StartRename(path)
+			a.focusFileTree(path)
 		})
 	}()
 }
@@ -537,12 +519,28 @@ func remapPath(p, oldPath, newPath string, directory bool) (string, bool) {
 }
 
 func (a *App) RebuildFileRows() {
-	notes, temps, all := a.workspace.VisibleSections(a.SearchQuery.Peek())
+	draftPath := ""
+	if draft := a.fileDraft; draft != nil && draft.path != "" {
+		if a.RenamingPath.Peek() == draft.path {
+			draftPath = draft.path
+		} else {
+			a.fileDraft = nil
+		}
+	}
+	notes, temps, all := a.workspace.VisibleSections(a.SearchQuery.Peek(), draftPath)
+	draftHidden := draftPath != "" && !slices.ContainsFunc(all, func(row workspace.FileTreeRow) bool { return row.IsDraft })
+	if draftHidden {
+		a.fileDraft = nil
+		a.CancelRename(draftPath)
+	}
 	a.NoteRows.Set(notes)
 	a.TempRows.Set(temps)
 	a.FileRows.Set(all)
 	a.HasRoots.Set(a.workspace.HasAnyRoots())
 	a.ScanTruncated.Set(a.workspace.ScanTruncated())
+	if draftHidden && a.FileTreeSelected.Peek() == draftPath {
+		a.focusFileTree(filepath.Dir(draftPath))
+	}
 }
 
 // focusFileTree keeps keyboard focus in the file tree after opening or changing a workspace item.

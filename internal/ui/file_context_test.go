@@ -87,6 +87,14 @@ func TestFileTreeExpansionRequiresMarkdownOrChildFolder(t *testing.T) {
 	})
 }
 
+func waitFileDraft(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	waitApp(t, tt, func() bool {
+		field, ok := tt.AccessByRole(ui.RoleTextField, "重命名")
+		return ok && field.Focused && field.Value == name
+	})
+}
+
 func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 	dir := t.TempDir()
 	subDir := filepath.Join(dir, "guides")
@@ -201,37 +209,68 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		t.Fatal(err)
 	}
 	clickMenu(createFile)
-	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled.md") })
+	waitFileDraft(t, tt, "Untitled.md")
+	if _, err := os.Stat(filepath.Join(subDir, "Untitled.md")); !os.IsNotExist(err) {
+		t.Fatalf("draft was written before confirmation: %v", err)
+	}
 	if _, ok := tt.AccessByRole(ui.RoleDialog, ""); ok {
 		t.Fatal("creating a file should edit inline, not open a modal dialog")
 	}
 	// Stem "Untitled" is pre-selected, so typing replaces the stem while preserving .md.
 	tt.Type("daily")
 	tt.Key(0, ui.KeyEnter)
-	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("daily.md") })
+	waitApp(t, tt, func() bool {
+		return a.RenamingPath.Peek() == "" && a.ActiveTab() != nil && a.ActiveTab().Title == "daily.md"
+	})
 	if _, err := os.Stat(filepath.Join(subDir, "daily.md")); err != nil {
 		t.Fatalf("expected inline-renamed daily.md under guides, err=%v", err)
 	}
-	if a.ActiveTab() == nil || a.ActiveTab().Title != "daily.md" {
-		t.Fatalf("expected active tab renamed to daily.md, got %+v", a.ActiveTab())
-	}
 
-	// Creating again and pressing Escape keeps Untitled.md; creating once more increments to Untitled 1.md.
+	// Escape discards the draft. Confirming without editing keeps the suggested name.
 	if err := tt.RightClick("guides"); err != nil {
 		t.Fatal(err)
 	}
 	clickMenu(createFile)
-	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled.md") })
+	waitFileDraft(t, tt, "Untitled.md")
+	tt.Type("discarded")
 	tt.Key(0, ui.KeyEscape)
-	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" })
-	if _, err := os.Stat(filepath.Join(subDir, "Untitled.md")); err != nil {
-		t.Fatalf("expected Untitled.md kept after Escape under guides, err=%v", err)
+	waitApp(t, tt, func() bool {
+		_, shown := tt.AccessByRole(ui.RoleTextField, "重命名")
+		return a.RenamingPath.Peek() == "" && !shown
+	})
+	if a.ActiveTab() == nil || a.ActiveTab().Title != "daily.md" {
+		t.Fatal("cancelling a draft changed the active document")
+	}
+	if entries, err := os.ReadDir(subDir); err != nil || len(entries) != 2 {
+		t.Fatalf("unexpected files after cancelling the draft: %v, error: %v", entries, err)
 	}
 	if err := tt.RightClick("guides"); err != nil {
 		t.Fatal(err)
 	}
 	clickMenu(createFile)
-	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled 1.md") })
+	waitFileDraft(t, tt, "Untitled.md")
+	tt.ClickAt(ui.Point{X: 110, Y: 430})
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" })
+	if _, err := os.Stat(filepath.Join(subDir, "Untitled.md")); !os.IsNotExist(err) {
+		t.Fatalf("clicking outside committed the draft: %v", err)
+	}
+	if err := tt.RightClick("guides"); err != nil {
+		t.Fatal(err)
+	}
+	clickMenu(createFile)
+	waitFileDraft(t, tt, "Untitled.md")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool {
+		return a.RenamingPath.Peek() == "" && a.ActiveTab() != nil && a.ActiveTab().Title == "Untitled.md"
+	})
+	if _, err := os.Stat(filepath.Join(subDir, "Untitled.md")); err != nil {
+		t.Fatalf("expected Untitled.md after Enter: %v", err)
+	}
+	if err := tt.RightClick("guides"); err != nil {
+		t.Fatal(err)
+	}
+	clickMenu(createFile)
+	waitFileDraft(t, tt, "Untitled 1.md")
 	tt.Key(0, ui.KeyEnter)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" })
 	if _, err := os.Stat(filepath.Join(subDir, "Untitled 1.md")); err != nil {
@@ -625,6 +664,42 @@ func TestCollapsedFolderHidesChildGuide(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestFileTreeGuideEndsAfterDeletingLastSibling(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"first.md", "last.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	t.Cleanup(tt.Close)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("last.md") })
+	tt.Advance(fileTreeFoldTransition.Animation.Duration)
+	root, rootOK := tt.AccessByRole(ui.RoleButton, filepath.Base(dir))
+	survivor, fileOK := tt.AccessByRole(ui.RoleButton, "first.md")
+	if !rootOK || !fileOK {
+		t.Fatal("missing folder or surviving file")
+	}
+	x := int(root.Bounds.X + fileGuideSpec.railOffset)
+	y := int(survivor.Bounds.Y + survivor.Bounds.H - 3)
+	guidePresent := func() bool {
+		img := tt.Image()
+		return img.RGBAAt(x, y) != img.RGBAAt(x-3, y)
+	}
+	if !guidePresent() {
+		t.Fatal("expected guide to continue to the last sibling")
+	}
+	a.DeleteWorkspaceItem(filepath.Join(dir, "last.md"), false, func(error) {})
+	waitApp(t, tt, func() bool { return !tt.HasText("last.md") })
+	tt.Advance(fileTreeFoldTransition.Animation.Duration)
+	if guidePresent() {
+		t.Fatal("guide continued below the new last sibling")
+	}
+}
+
 func advanceFolderMotion(t *testing.T, tt *ui.Tester, row string, startY float32, expanding bool) float32 {
 	t.Helper()
 	previous := startY
@@ -694,7 +769,7 @@ func TestFileAndFolderMenusCreateInTheSelectedDirectory(t *testing.T) {
 	if err := tt.Click(createFile); err != nil {
 		t.Fatal(err)
 	}
-	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled.md") })
+	waitFileDraft(t, tt, "Untitled.md")
 	tt.Type("nested-file")
 	tt.Key(0, ui.KeyEnter)
 	waitApp(t, tt, func() bool { return tt.HasText("nested-file.md") })
@@ -990,7 +1065,7 @@ func TestFileTreeFocusAfterCreateRenameAndOpenFolder(t *testing.T) {
 	if err := tt.Click(createFile); err != nil {
 		t.Fatal(err)
 	}
-	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" && tt.HasText("Untitled.md") })
+	waitFileDraft(t, tt, "Untitled.md")
 	tt.Type("notes")
 	tt.Key(0, ui.KeyEnter)
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("notes.md") })

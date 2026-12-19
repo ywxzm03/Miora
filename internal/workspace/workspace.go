@@ -54,6 +54,7 @@ type FileTreeRow struct {
 	Section     Section
 	IsRoot      bool
 	Missing     bool
+	IsDraft     bool // 仅用于展示的待命名文件
 	IsDir       bool
 	HasChildren bool
 	Expanded    bool
@@ -64,6 +65,9 @@ type FileTreeRow struct {
 
 // Key 返回区分分区与视图的稳定行标识，避免迁移或搜索切换时发生键/焦点冲突。
 func (r FileTreeRow) Key() string {
+	if r.IsDraft {
+		return "draft:" + sectionKey(r.Section, r.Path)
+	}
 	if r.SearchHit {
 		return "s:" + r.Path
 	}
@@ -597,14 +601,28 @@ func (idx *Index) refreshRootTree(r *mountedRoot) {
 	refreshSubdirs(r.node)
 }
 
-// VisibleSections 返回当前可见行：非搜索态按笔记区/临时区分组，搜索态返回合并搜索结果。
-func (idx *Index) VisibleSections(query string) (notes, temps, all []FileTreeRow) {
+type fileDraftRow struct {
+	dir, root string
+	node      fileNode
+}
+
+// VisibleSections 返回可见行，待命名文件只参与普通文件树排版
+func (idx *Index) VisibleSections(query, draftPath string) (notes, temps, all []FileTreeRow) {
 	if keywords := strings.Fields(strings.ToLower(query)); len(keywords) > 0 {
 		hits := idx.searchRows(keywords)
 		return nil, nil, hits
 	}
-	notes = idx.sectionRows(idx.notes)
-	temps = idx.sectionRows(idx.temps)
+	var draft *fileDraftRow
+	if draftPath != "" {
+		if root, isDir, _, ok := idx.RootFor(draftPath); ok && isDir {
+			draft = &fileDraftRow{
+				dir: filepath.Dir(draftPath), root: root,
+				node: fileNode{path: draftPath, name: filepath.Base(draftPath)},
+			}
+		}
+	}
+	notes = idx.sectionRows(idx.notes, draft)
+	temps = idx.sectionRows(idx.temps, draft)
 	if len(notes)+len(temps) == 0 {
 		return nil, nil, nil
 	}
@@ -614,21 +632,25 @@ func (idx *Index) VisibleSections(query string) (notes, temps, all []FileTreeRow
 	return notes, temps, all
 }
 
-func (idx *Index) sectionRows(roots []*mountedRoot) []FileTreeRow {
+func (idx *Index) sectionRows(roots []*mountedRoot, draft *fileDraftRow) []FileTreeRow {
 	if len(roots) == 0 {
 		return nil
 	}
 	var rows []FileTreeRow
 	for i, r := range roots {
 		rootIsLast := i == len(roots)-1
-		idx.walkNode(r, r.node, 0, nil, rootIsLast, &rows)
+		idx.walkNode(r, r.node, 0, nil, rootIsLast, draft, &rows)
 	}
 	return rows
 }
 
-func (idx *Index) walkNode(r *mountedRoot, n *fileNode, depth int, guides []bool, isLast bool, rows *[]FileTreeRow) {
+func (idx *Index) walkNode(r *mountedRoot, n *fileNode, depth int, guides []bool, isLast bool, draft *fileDraftRow, rows *[]FileTreeRow) {
 	expanded := !r.missing && n.isDir && idx.expanded[sectionKey(r.section, n.path)]
-	hasChildren := !r.missing && idx.hasVisibleChildren(r, n)
+	showDraft := expanded && draft != nil && n.path == draft.dir && r.node.path == draft.root
+	hasChildren := showDraft || !r.missing && idx.hasVisibleChildren(r, n)
+	if expanded {
+		hasChildren = showDraft || len(n.children) > 0
+	}
 	var rowGuides []bool
 	if len(guides) > 0 {
 		rowGuides = append([]bool(nil), guides...)
@@ -640,6 +662,7 @@ func (idx *Index) walkNode(r *mountedRoot, n *fileNode, depth int, guides []bool
 		Section:     r.section,
 		IsRoot:      depth == 0,
 		Missing:     depth == 0 && r.missing,
+		IsDraft:     draft != nil && n == &draft.node,
 		IsDir:       n.isDir,
 		HasChildren: hasChildren,
 		Expanded:    expanded,
@@ -647,13 +670,25 @@ func (idx *Index) walkNode(r *mountedRoot, n *fileNode, depth int, guides []bool
 		Guides:      rowGuides,
 		IsLast:      isLast,
 	})
-	if expanded && len(n.children) > 0 {
+	if expanded && hasChildren {
+		children := n.children
+		if showDraft {
+			name := strings.ToLower(draft.node.name)
+			i := len(children)
+			for j, child := range children {
+				if !child.isDir && strings.ToLower(child.name) >= name {
+					i = j
+					break
+				}
+			}
+			children = slices.Insert(slices.Clone(children), i, &draft.node)
+		}
 		nextGuides := guides
 		if depth > 0 {
 			nextGuides = append(append([]bool(nil), guides...), !isLast)
 		}
-		for i, child := range n.children {
-			idx.walkNode(r, child, depth+1, nextGuides, i == len(n.children)-1, rows)
+		for i, child := range children {
+			idx.walkNode(r, child, depth+1, nextGuides, i == len(children)-1, draft, rows)
 		}
 	}
 }

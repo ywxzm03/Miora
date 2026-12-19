@@ -41,7 +41,7 @@ func TestTreeGuideBitmask(t *testing.T) {
 		t.Fatalf("ToggleDir failed: %v", err)
 	}
 
-	_, _, rows := idx.VisibleSections("")
+	_, _, rows := idx.VisibleSections("", "")
 	if len(rows) != 6 {
 		t.Fatalf("len(rows) = %d, want 6: %+v", len(rows), rows)
 	}
@@ -95,7 +95,7 @@ func TestSearchMatchesAcrossNotesAndTemps(t *testing.T) {
 		idx.ApplyScan(task.RootPath, task.Gen, scan)
 	}
 
-	_, _, hits := idx.VisibleSections("chapter-08")
+	_, _, hits := idx.VisibleSections("chapter-08", "")
 	if len(hits) != 2 {
 		t.Fatalf("search hits = %+v, want 2", hits)
 	}
@@ -133,7 +133,7 @@ func TestNotesAndTempDedupMergeAndMissing(t *testing.T) {
 
 	// 已在笔记区的子路径调用 AddTemp 不重复加入临时区
 	_, inNotes, added, err := idx.AddTemp(doc)
-	_, temps, _ := idx.VisibleSections("")
+	_, temps, _ := idx.VisibleSections("", "")
 	if err != nil || !inNotes || added || len(temps) != 0 {
 		t.Fatalf("AddTemp for note descendant = (inNotes=%v added=%v err=%v hasTemps=%v)", inNotes, added, err, len(temps) != 0)
 	}
@@ -146,13 +146,13 @@ func TestNotesAndTempDedupMergeAndMissing(t *testing.T) {
 	if _, _, _, err := idx.AddTemp(other); err != nil {
 		t.Fatal(err)
 	}
-	if _, temps, _ := idx.VisibleSections(""); len(temps) == 0 {
+	if _, temps, _ := idx.VisibleSections("", ""); len(temps) == 0 {
 		t.Fatal("expected temp entry")
 	}
 	if _, _, err := idx.AddNote(other, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, temps, _ := idx.VisibleSections(""); len(temps) != 0 {
+	if _, temps, _ := idx.VisibleSections("", ""); len(temps) != 0 {
 		t.Fatal("importing temp item should move it out of temp section")
 	}
 
@@ -160,7 +160,7 @@ func TestNotesAndTempDedupMergeAndMissing(t *testing.T) {
 	missingPath := filepath.Join(base, "gone-folder")
 	idx2 := NewIndex()
 	idx2.RestoreNotes([]fileio.MountedEntry{{Path: missingPath, IsDir: true}})
-	notes, _, _ := idx2.VisibleSections("")
+	notes, _, _ := idx2.VisibleSections("", "")
 	if len(notes) != 1 || !notes[0].Missing || !notes[0].IsDir || notes[0].Name != "gone-folder" {
 		t.Fatalf("missing restored note = %+v", notes)
 	}
@@ -192,7 +192,7 @@ func TestSearchMatchesAllLiteralFilenameKeywords(t *testing.T) {
 		{"文档内容", nil},
 	} {
 		var got []string
-		_, _, rows := idx.VisibleSections(tc.query)
+		_, _, rows := idx.VisibleSections(tc.query, "")
 		for _, row := range rows {
 			got = append(got, row.Name)
 		}
@@ -200,7 +200,7 @@ func TestSearchMatchesAllLiteralFilenameKeywords(t *testing.T) {
 			t.Errorf("search %q = %v, want %v", tc.query, got, tc.want)
 		}
 	}
-	if _, _, rows := idx.VisibleSections(" \t "); len(rows) != 4 || !rows[0].IsDir {
+	if _, _, rows := idx.VisibleSections(" \t ", ""); len(rows) != 4 || !rows[0].IsDir {
 		t.Fatalf("blank search should restore the tree: %+v", rows)
 	}
 }

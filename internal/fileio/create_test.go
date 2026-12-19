@@ -8,21 +8,30 @@ import (
 	"testing"
 )
 
-func TestCreateUntitledItemIncrementsSuffix(t *testing.T) {
+func TestUntitledNamesSkipExistingFilesAndDirectories(t *testing.T) {
 	dir := t.TempDir()
 
-	p0, err := CreateUntitledItem(dir, false)
+	p0, err := SuggestUntitledFilePath(dir)
 	if err != nil || p0 != filepath.Join(dir, "Untitled.md") {
 		t.Fatalf("first file = %q, err=%v", p0, err)
 	}
 	if err := os.WriteFile(p0, []byte("原内容"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p1, err := CreateUntitledItem(dir, false)
+	p1, err := SuggestUntitledFilePath(dir)
 	if err != nil || p1 != filepath.Join(dir, "Untitled 1.md") {
 		t.Fatalf("second file = %q, err=%v", p1, err)
 	}
-	p2, err := CreateUntitledItem(dir, false)
+	if _, err := os.Stat(p1); !os.IsNotExist(err) {
+		t.Fatalf("suggested file already exists: %v", err)
+	}
+	if _, err := CreateWorkspaceFile(dir, filepath.Base(p0)); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("creating an existing name = %v, want fs.ErrExist", err)
+	}
+	if path, err := CreateWorkspaceFile(dir, "Untitled 1"); err != nil || path != p1 {
+		t.Fatalf("create file = %q, err=%v", path, err)
+	}
+	p2, err := SuggestUntitledFilePath(dir)
 	if err != nil || p2 != filepath.Join(dir, "Untitled 2.md") {
 		t.Fatalf("third file = %q, err=%v", p2, err)
 	}
@@ -30,11 +39,11 @@ func TestCreateUntitledItemIncrementsSuffix(t *testing.T) {
 		t.Fatalf("existing content changed: %q, %v", data, err)
 	}
 
-	d0, err := CreateUntitledItem(dir, true)
+	d0, err := CreateUntitledDirectory(dir)
 	if err != nil || d0 != filepath.Join(dir, "Untitled") {
 		t.Fatalf("first folder = %q, err=%v", d0, err)
 	}
-	d1, err := CreateUntitledItem(dir, true)
+	d1, err := CreateUntitledDirectory(dir)
 	if err != nil || d1 != filepath.Join(dir, "Untitled 1") {
 		t.Fatalf("second folder = %q, err=%v", d1, err)
 	}

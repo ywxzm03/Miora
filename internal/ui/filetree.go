@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,17 @@ var fileTreeFoldStyle = s.Of(
 	ui.Animate(fileTreeFoldTransition),
 	s.Enter(s.Collapse(true)),
 	s.Exit(s.Collapse(true)),
+)
+
+var fileDocumentPillStyle = s.Of(
+	s.Grow(1),
+	s.MinWidth(0),
+	s.Height(28),
+	s.Padding(0, 6, 0, 9),
+	s.Gap(7),
+	s.Align(s.Center),
+	s.Radius(appPalette.RowRadius),
+	s.Cursor(s.CursorPointer),
 )
 
 type fileRowClickTracker struct {
@@ -230,7 +242,7 @@ func selectedFileTreeTarget(a *app.App, selectedPath string) (fileActionTarget, 
 			continue
 		}
 		for _, row := range rows {
-			if row.Path == candidate {
+			if row.Path == candidate && !row.IsDraft {
 				return fileActionTarget{
 					Path:    row.Path,
 					Name:    row.Name,
@@ -299,6 +311,17 @@ func fileRowActionButton(label, tip string, icon *ui.SVG, iconSize float32, onCl
 
 func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow], isSelected func(string) bool, isRenaming *ui.Selector[string], dialogs *fileTreeDialogs, menuOpeners map[string]*ui.Signal[bool], clicks *fileRowClickTracker) {
 	rowData := row.Peek()
+	if rowData.IsDraft {
+		el := fileDocumentRow(row)
+		el.Children(func() {
+			treeRowIndent(rowData.Depth, fileGuideSpec.indent)
+			ui.Row().Style(selectablePillStyle(true, fileDocumentPillStyle)).Children(func() {
+				fileDocumentIcon(rowData.Section)
+				fileInlineRenameInput(a, rowData)
+			})
+		})
+		return
+	}
 	rowPath := rowData.Path
 	rowKey := rowData.Key()
 	expanded := row.Select(func(r *workspace.FileTreeRow) bool { return r.Expanded })
@@ -378,9 +401,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 		).PopoverMenu(func(*ui.Menu) {
 			c.Post(func() { menuOpen.Set(true) })
 		}).OnPointer(onRowContextPointer)
-		ui.Watch(func() bool { return expanded.Get() && hasChildren.Get() }, func(showChildGuide, _ bool) {
-			el.Draw(treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, showChildGuide, fileGuideSpec, appPalette.GuideLine))
-		})
+		drawFileTreeGuides(el, row)
 		el.Children(func() {
 			fileRowMenuAnchor(rowMenu, menuOpen, fileFolderRowHeight)
 			treeRowIndent(rowData.Depth, fileGuideSpec.indent)
@@ -457,34 +478,15 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 	}
 
 	rowHovered := ui.NewSignal(false)
-	el := ui.Row().Style(
-		s.Width(s.Fill),
-		s.Height(fileDocumentRowHeight),
-		s.Align(s.Center),
-		s.Overflow(s.Clip),
-		fileTreeFoldStyle,
-	).PopoverMenu(func(*ui.Menu) {
+	el := fileDocumentRow(row).PopoverMenu(func(*ui.Menu) {
 		c.Post(func() { menuOpen.Set(true) })
 	}).OnPointer(onRowContextPointer)
-	if draw := treeGuideDrawer(rowData.Depth, rowData.Guides, rowData.IsLast, false, fileGuideSpec, appPalette.GuideLine); draw != nil {
-		el.Draw(draw)
-	}
 	el.Children(func() {
 		fileRowMenuAnchor(rowMenu, menuOpen, fileDocumentRowHeight)
 		treeRowIndent(rowData.Depth, fileGuideSpec.indent)
-		base := s.Of(
-			s.Grow(1),
-			s.MinWidth(0),
-			s.Height(28),
-			s.Padding(0, 6, 0, 9),
-			s.Gap(7),
-			s.Align(s.Center),
-			s.Radius(appPalette.RowRadius),
-			s.Cursor(s.CursorPointer),
-		)
 		var pill ui.Element
 		pillEl := ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).Focusable().FocusRing(false).Style(s.Dynamic(func() s.Attr {
-			st := selectablePillStyle(isSelected(rowPath), base)
+			st := selectablePillStyle(isSelected(rowPath), fileDocumentPillStyle)
 			if missing.Get() {
 				st = s.Of(st, s.Opacity(0.48))
 			}
@@ -509,11 +511,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			pillEl.Tooltip(l10n.T("原路径已失效"))
 		}
 		pillEl.Children(func() {
-			docIconStyle := s.Of(s.Width(15), s.Height(15), s.NoShrink(true))
-			if rowData.Section == workspace.SectionTemp {
-				docIconStyle = s.Of(docIconStyle, s.TextColor(appPalette.TextMuted))
-			}
-			ui.Icon(iconDoc).Style(docIconStyle)
+			fileDocumentIcon(rowData.Section)
 			name := func() {
 				ui.Show(func() bool { return isRenaming.Is(rowPath) }, func() {
 					fileInlineRenameInput(a, rowData)
@@ -538,6 +536,36 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			}
 			fileRowActions(a, rowData, rowHovered, isRenaming)
 		})
+	})
+}
+
+func fileDocumentRow(row *ui.Store[workspace.FileTreeRow]) ui.Element {
+	el := ui.Row().Style(
+		s.Width(s.Fill), s.Height(fileDocumentRowHeight), s.Align(s.Center),
+		s.Overflow(s.Clip),
+	)
+	if !row.Peek().IsDraft {
+		el.Style(fileTreeFoldStyle)
+	}
+	drawFileTreeGuides(el, row)
+	return el
+}
+
+func fileDocumentIcon(section workspace.Section) {
+	st := s.Of(s.Width(15), s.Height(15), s.NoShrink(true))
+	if section == workspace.SectionTemp {
+		st = s.Of(st, s.TextColor(appPalette.TextMuted))
+	}
+	ui.Icon(iconDoc).Style(st)
+}
+
+// drawFileTreeGuides 跟随保留行的分支变化，重新绘制删除后的末尾引导线
+func drawFileTreeGuides(el ui.Element, row *ui.Store[workspace.FileTreeRow]) {
+	ui.WatchFunc(row.Get, func(r, _ workspace.FileTreeRow) {
+		el.Draw(treeGuideDrawer(r.Depth, r.Guides, r.IsLast, r.Expanded && r.HasChildren, fileGuideSpec, appPalette.GuideLine))
+	}, func(a, b workspace.FileTreeRow) bool {
+		return a.Depth == b.Depth && a.IsLast == b.IsLast && (a.Expanded && a.HasChildren) == (b.Expanded && b.HasChildren) &&
+			slices.Equal(a.Guides, b.Guides)
 	})
 }
 

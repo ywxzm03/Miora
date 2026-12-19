@@ -23,8 +23,8 @@ func normalizeEntryName(name string, directory bool) (string, error) {
 	return name, nil
 }
 
-// CreateUntitledItem 在指定目录中新建默认命名的文件或文件夹，重名时递增编号
-func CreateUntitledItem(dir string, directory bool) (string, error) {
+// CreateUntitledDirectory 新建默认命名的文件夹，重名时递增编号
+func CreateUntitledDirectory(dir string) (string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", err
@@ -32,16 +32,8 @@ func CreateUntitledItem(dir string, directory bool) (string, error) {
 	defer root.Close()
 
 	for i := 0; ; i++ {
-		name := untitledEntryName(i, directory)
-		if directory {
-			err = root.Mkdir(name, 0o755)
-		} else {
-			var f *os.File
-			f, err = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-			if err == nil {
-				err = f.Close()
-			}
-		}
+		name := untitledEntryName(i, true)
+		err = root.Mkdir(name, 0o755)
 		if err == nil {
 			return filepath.Join(dir, name), nil
 		}
@@ -50,6 +42,51 @@ func CreateUntitledItem(dir string, directory bool) (string, error) {
 		}
 		return "", err
 	}
+}
+
+// SuggestUntitledFilePath 查找尚未占用的默认文件名，不创建文件
+func SuggestUntitledFilePath(dir string) (string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+
+	for i := 0; ; i++ {
+		name := untitledEntryName(i, false)
+		_, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return filepath.Join(dir, name), nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+}
+
+// CreateWorkspaceFile 使用确认后的名称创建 Markdown 文件，禁止覆盖已有文件
+func CreateWorkspaceFile(dir, name string) (string, error) {
+	name, err := normalizeEntryName(name, false)
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	if err := createEmptyFile(root, name); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, name), nil
+}
+
+func createEmptyFile(root *os.Root, name string) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 func untitledEntryName(index int, directory bool) string {

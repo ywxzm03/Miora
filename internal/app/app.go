@@ -73,6 +73,7 @@ type App struct {
 	dirWatchRef             map[string]int
 	opening                 map[*pendingOpen]struct{}
 	renames                 []*pendingRename
+	fileDraft               *fileDraft
 	savingPaths             map[*Tab]string
 	saveFunc                func(path string, content []byte) (fileio.FileStamp, error)
 	postMu                  sync.RWMutex
@@ -111,7 +112,7 @@ func New(cfg Config) *App {
 			ws.RestoreNotes(loaded)
 		}
 	}
-	initialNotes, initialTemps, initialRows := ws.VisibleSections("")
+	initialNotes, initialTemps, initialRows := ws.VisibleSections("", "")
 	initialSettings := settings.Default()
 	if cfg.Settings != nil {
 		if loaded, err := cfg.Settings.Load(); err != nil {

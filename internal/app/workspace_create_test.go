@@ -47,7 +47,7 @@ func TestCreateFolderFromStandaloneFileMountsSelectedFolder(t *testing.T) {
 	}
 }
 
-func TestCreateUntitledItemInSelectedDirectory(t *testing.T) {
+func TestFileDraftAppearsInSelectedDirectory(t *testing.T) {
 	h := newHarness(t, nil)
 	dir := t.TempDir()
 	nested := filepath.Join(dir, "notes")
@@ -69,9 +69,9 @@ func TestCreateUntitledItemInSelectedDirectory(t *testing.T) {
 	})
 
 	h.app.CreateUntitledItemIn(canonNested, false)
-	h.waitUntil("create nested file", func() bool {
+	h.waitUntil("show nested draft", func() bool {
 		for _, row := range h.app.FileRows.Peek() {
-			if row.Name == "Untitled.md" && filepath.Dir(row.Path) == canonNested {
+			if row.IsDraft && row.Name == "Untitled.md" && filepath.Dir(row.Path) == canonNested {
 				return true
 			}
 		}

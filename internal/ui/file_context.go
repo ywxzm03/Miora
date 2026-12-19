@@ -143,6 +143,10 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 	finished := false
 
 	cancel := func() {
+		if row.IsDraft {
+			a.CancelFileDraft(row.Path)
+			return
+		}
 		if finished {
 			return
 		}
@@ -150,6 +154,10 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 		a.CancelRename(row.Path)
 	}
 	commit := func() {
+		if row.IsDraft {
+			a.CommitFileDraft(row.Path, draft.Peek())
+			return
+		}
 		if finished {
 			return
 		}
@@ -170,7 +178,11 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 				cancel()
 				return true
 			case ui.KeyTab:
-				commit()
+				if row.IsDraft {
+					cancel()
+				} else {
+					commit()
+				}
 				return true
 			}
 			return false
@@ -189,7 +201,12 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 		s.FontWeight(s.Weight(400)),
 		s.TextColor(appPalette.TextPrimary),
 		s.CaretColor(appPalette.TextPrimary),
-	).OnPressOutside(commit)
+	)
+	if row.IsDraft {
+		in.OnPressOutside(cancel)
+	} else {
+		in.OnPressOutside(commit)
+	}
 	in.Focus()
 	in.SetTextSelection(0, renameSelectionEnd(row.Name, row.IsDir))
 }
