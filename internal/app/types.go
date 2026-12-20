@@ -138,6 +138,7 @@ type Tab struct {
 	pendingSave   bool
 	outlineGen    uint64
 	outlineTimer  *time.Timer
+	outlineSource editor.Snapshot // 与当前大纲行号对应的正文快照
 	autoSaveGen   uint64
 	autoSaveTimer *time.Timer
 	afterSave     []func(ok bool)

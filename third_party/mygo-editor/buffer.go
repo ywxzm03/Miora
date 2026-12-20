@@ -267,6 +267,21 @@ func (b *Buffer) Offset(p Pos) int { r, _ := b.snapshot(); return offsetOf(r, p)
 // Version returns a number that changes with every change of the text.
 func (b *Buffer) Version() uint64 { _, v := b.snapshot(); return v }
 
+// ResolvePosition moves a position in an earlier snapshot of this buffer
+// through later edits. Insertions at the position move it past the new text.
+// It returns false when the edit history no longer reaches the snapshot.
+func (b *Buffer) ResolvePosition(from Snapshot, pos Pos) (Pos, bool) {
+	changes, _, text, ok := b.changesTo(from.Version())
+	if !ok {
+		return Pos{}, false
+	}
+	offset := from.Offset(pos)
+	for _, edits := range changes {
+		offset = mapOffset(offset, edits, biasRight)
+	}
+	return posOf(text, offset), true
+}
+
 // Language returns the buffer's language, nil for plain text.
 func (b *Buffer) Language() *Language {
 	b.mu.Lock()

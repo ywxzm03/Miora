@@ -373,6 +373,45 @@ func TestOutlineJumpKeepsWrappedHeadingInView(t *testing.T) {
 	}
 }
 
+func TestOutlineClickTracksHeadingDuringDebouncedRefresh(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "outline-edit-pending.md")
+	const source = "# 开头\n\n## 目标标题\n\n"
+	if err := os.WriteFile(path, []byte(source+strings.Repeat("后续正文。\n\n", 40)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{OutlineDebounce: time.Hour})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	t.Cleanup(tt.Close)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 2
+	})
+	tab := a.ActiveTab()
+	ed := tab.Editor
+	a.ToggleSidebarMode()
+	tt.Advance(workspaceMotion.Duration)
+	stale := tab.Outline.Peek()
+	prefix := "# 新标题\n\n" + strings.Repeat("插入的正文。\n\n", 35)
+	ed.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: prefix})
+	tt.Frame()
+	if tab.Outline.Peek().Version != stale.Version {
+		t.Fatal("test needs to click an outline that is waiting to refresh")
+	}
+	if err := tt.Click("目标标题"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(outlineScrollMotion.Duration + 100*time.Millisecond)
+	line := stale.Items[1].SourceLine - 1 + strings.Count(prefix, "\n")
+	if got := ed.CursorPos().Line; got != line {
+		t.Fatalf("outline click reached source line %d, want %d", got+1, line+1)
+	}
+	if r, ok := ed.Rect(ed.Cursor()); !ok || r.Y < 0 || float64(r.Y+r.H) > ed.ViewportHeight() || ed.ScrollY() <= 0 {
+		t.Fatalf("the moved heading is outside the viewport: caret=%+v, visible=%t, scroll=%g", r, ok, ed.ScrollY())
+	}
+}
+
 func TestTabNavigationShortcuts(t *testing.T) {
 	a := app.New(app.Config{})
 	t.Cleanup(a.Shutdown)

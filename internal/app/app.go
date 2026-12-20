@@ -600,12 +600,21 @@ func (a *App) SelectOutlineHeading(ord int) (*Tab, markdown.HeadingItem, bool) {
 	if tab == nil {
 		return nil, markdown.HeadingItem{}, false
 	}
-	items := tab.Outline.Peek().Items
-	if ord < 0 || ord >= len(items) {
+	idx := tab.Outline.Peek()
+	if ord < 0 || ord >= len(idx.Items) {
 		return nil, markdown.HeadingItem{}, false
 	}
+	heading := idx.Items[ord]
+	if buf := tab.Editor.Buffer; idx.Version != buf.Version() {
+		pos, ok := buf.ResolvePosition(tab.outlineSource, editor.Pos{Line: heading.SourceLine - 1})
+		if !ok {
+			a.parseOutlineNow(tab)
+			return nil, markdown.HeadingItem{}, false
+		}
+		heading.SourceLine = pos.Line + 1
+	}
 	tab.ActiveHeading.Set(ord)
-	return tab, items[ord], true
+	return tab, heading, true
 }
 
 // SyncTabText reconciles dirty status, preview text, and debounced outline parsing after buffer changes.
@@ -693,6 +702,7 @@ func (a *App) parseOutlineNow(tab *Tab) {
 			if a.TabByID(tab.ID) != tab || tab.outlineGen != gen {
 				return
 			}
+			tab.outlineSource = snap
 			tab.Outline.Set(idx)
 			a.syncCursorHeading(tab)
 		})
