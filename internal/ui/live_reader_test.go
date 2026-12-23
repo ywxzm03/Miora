@@ -879,12 +879,20 @@ func TestLiveReaderListMarkersWaitForSpace(t *testing.T) {
 	})
 
 	t.Run("unordered_after_paragraph", func(t *testing.T) {
-		const prefix = "第一行正文\n"
+		const prefix = "接入网络\n"
 		a, tt := openLiveReader(t, prefix)
 		st := a.ActiveTab().Editor
 		st.Select(len(prefix), len(prefix))
 		tt.Frame()
-		tt.Type("- ")
+		tt.Type("-")
+		tt.Frame()
+		if style, ok := liveLineStyle(st, 0); ok && style.Font.Size > markdownTheme().FontSize {
+			t.Fatalf("a single dash enlarged the preceding text: %+v", style)
+		}
+		if _, ok := liveReplacementAt(st, len(prefix)); ok {
+			t.Fatal("a single dash should remain visible before entering a space")
+		}
+		tt.Type(" ")
 		tt.Frame()
 		if got := st.Buffer.String(); got != prefix+"- " {
 			t.Fatalf("buffer = %q", got)
@@ -960,6 +968,18 @@ func TestLiveReaderListMarkersWaitForSpace(t *testing.T) {
 			t.Fatalf("dedented unordered marker did not render immediately: rep=%+v ok=%v", rep, ok)
 		}
 	})
+}
+
+func TestLiveReaderRecognizesSetextHeadingWithTwoDashes(t *testing.T) {
+	const prefix = "接入网络\n"
+	a, tt := openLiveReader(t, prefix)
+	st := a.ActiveTab().Editor
+	st.Select(len(prefix), len(prefix))
+	tt.Frame()
+	tt.Type("--")
+	if style, ok := liveLineStyle(st, 0); !ok || style.Font.Size <= markdownTheme().FontSize {
+		t.Fatalf("two dashes should style the preceding line as a heading: %+v", style)
+	}
 }
 
 func TestLiveReaderOrderedListDragSwapsLine(t *testing.T) {

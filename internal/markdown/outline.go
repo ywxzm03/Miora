@@ -43,7 +43,7 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 	cursor := 0
 	for i := 1; i < doc.Len(); i++ {
 		b := doc.Block(i)
-		if b.Kind != parser.Heading {
+		if b.Kind != parser.Heading || IsSingleDashSetextHeading(src, b) {
 			continue
 		}
 		if b.Start > cursor {
@@ -60,6 +60,20 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 		})
 	}
 	return idx
+}
+
+// IsSingleDashSetextHeading distinguishes a pending list marker from an underline.
+func IsSingleDashSetextHeading(src string, b *parser.Block) bool {
+	if b.Level != 2 {
+		return false
+	}
+	if tail, ok := strings.CutPrefix(src[b.Start:b.End], "##"); ok && (tail == "" || tail[0] == ' ' || tail[0] == '\t') {
+		return false
+	}
+	// MyGo 的 Setext 块结束于标题正文，下一行才是下划线
+	_, rest, _ := strings.Cut(src[b.End:], "\n")
+	underline, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimLeft(strings.TrimSpace(underline), "> \t") == "-"
 }
 
 // HeadingAtLine returns the ordinal of the last heading at or above 1-based line, or -1 if none.

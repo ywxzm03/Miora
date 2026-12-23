@@ -5,6 +5,14 @@ import (
 	"testing"
 )
 
+func TestOutlineIgnoresSingleDashBelowParagraph(t *testing.T) {
+	const source = "接入网络\n-\n\n> 引用正文\n> -\n\n真正的标题\n--\n\n## 显式标题\n-\n"
+	outline := ParseOutline(source, 1)
+	if len(outline.Items) != 2 || outline.Items[0].Text != "真正的标题" || outline.Items[0].SourceLine != 7 || outline.Items[1].Text != "显式标题" {
+		t.Fatalf("unexpected outline: %+v", outline.Items)
+	}
+}
+
 func TestParseOutlineHierarchyAndRepeatedHeadings(t *testing.T) {
 	src := "" +
 		"# 程序运行前\n\n" +

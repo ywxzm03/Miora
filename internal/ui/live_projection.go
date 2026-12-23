@@ -289,7 +289,7 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 					p.marker(b.Start, b.Start+prefix, "")
 				}
 				p.headings = append(p.headings, heading)
-			} else {
+			} else if !mdxmd.IsSingleDashSetextHeading(src, b) {
 				lastLine := p.source.LineOf(max(b.Start, b.End-1))
 				underlineLine := lastLine
 				if !isSetextUnderline(snap.Line(underlineLine)) && lastLine+1 < snap.LineCount() && isSetextUnderline(snap.Line(lastLine+1)) {
