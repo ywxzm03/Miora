@@ -355,12 +355,17 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 		}
 		style.Navigation.Skip = l.projection.contentLines.contains(blankLine) && !keepEditable
 		style.LineHeight = l.st.LineHeight
-		if leadingBlockGap && blankLine > 0 && blankLine != line && previous && previousStyles[0].Navigation.Skip {
-			// 清空块前的正文时，原来的分隔行仍保持紧凑
-			style.Navigation.Skip = true
-			style.LineHeight = previousStyles[0].LineHeight
-			l.blankSeparators = append(l.blankSeparators, blankLine)
-			continue
+		if previous && previousStyles[0].Navigation.Skip {
+			height := previousStyles[0].LineHeight
+			beforeLeadingBlock := leadingBlockGap && blankLine > 0 && blankLine != line
+			atDocumentEnd := blankLine > l.projection.contentLines.last && height > 0 && height < l.st.LineHeight
+			if beforeLeadingBlock || atDocumentEnd {
+				// 清空正文时保留原分隔行的高度，避免光标随空行展开而偏移
+				style.Navigation.Skip = true
+				style.LineHeight = height
+				l.blankSeparators = append(l.blankSeparators, blankLine)
+				continue
+			}
 		}
 		if !style.Navigation.Skip {
 			continue

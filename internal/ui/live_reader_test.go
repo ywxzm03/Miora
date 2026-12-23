@@ -4362,6 +4362,41 @@ func TestLiveReaderEmptyQuoteDeleteUndoKeepsCaretPosition(t *testing.T) {
 	})
 }
 
+func TestLiveReaderClearingFinalParagraphKeepsCaretBaseline(t *testing.T) {
+	const prefix = "隐私风险\n\n"
+	const source = prefix + "**接入网络**"
+	for _, tc := range []struct {
+		name string
+		key  ui.Key
+		at   int
+	}{
+		{"backspace", ui.KeyBackspace, len(source) - len("**")},
+		{"delete", ui.KeyDelete, len(prefix) + len("**")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			st.Select(tc.at, tc.at)
+			tt.Frame()
+			before, ok := st.Rect(st.Cursor())
+			if !ok {
+				t.Fatal("missing caret before deletion")
+			}
+			for range "接入网络" {
+				tt.Key(0, tc.key)
+			}
+			tt.Advance(200 * time.Millisecond)
+			if got := st.Buffer.String(); got != prefix || st.Cursor() != len(prefix) {
+				t.Fatalf("clearing the last paragraph left %q at %d", got, st.Cursor())
+			}
+			after, ok := st.Rect(st.Cursor())
+			if !ok || abs(before.Y-after.Y) > 0.5 {
+				t.Fatalf("caret moved vertically from %g to %g (visible=%t)", before.Y, after.Y, ok)
+			}
+		})
+	}
+}
+
 func TestLiveReaderInlineCodeBackgroundsStayAlignedDuringDeferredEdits(t *testing.T) {
 	const source = "- **搬运**：`mov` 赋值；`push` / `pop` 压栈与出栈；`lea` 取地址\n" +
 		"- **计算**：`add` 加；`sub` 减；`xor` 异或(常见 `xor eax, eax` 用来清零)\n" +
