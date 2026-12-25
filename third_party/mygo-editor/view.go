@@ -1802,6 +1802,7 @@ func (v *view) paintRow(p *ui.Painter, l *lineLayout, r *rowLayout, x, y, minX, 
 	}
 	baseline := y + (rowHeight-(ascent+descent))/2 + ascent
 	def := v.theme.Text
+	centerHyphen := v.font.Family != "monospace"
 	for pi := range r.pieces {
 		pc := &r.pieces[pi]
 		px := x + r.indent + pc.x
@@ -1816,17 +1817,75 @@ func (v *view) paintRow(p *ui.Painter, l *lineLayout, r *rowLayout, x, y, minX, 
 		if len(lay.Lines) == 0 {
 			continue
 		}
-		p.TextColored(lay, px, baseline-lay.Lines[0].Baseline, def, func(cluster int) (style.Color, bool) {
-			d := pc.from + cluster
+		hasHyphen := centerHyphen && strings.IndexByte(l.disp[pc.from:pc.to], '-') >= 0
+		dispOf := func(cluster int) int {
 			if bytesOf != nil && cluster < len(bytesOf) {
-				d = pc.from + bytesOf[cluster]
+				return pc.from + bytesOf[cluster]
 			}
+			return pc.from + cluster
+		}
+		colorOf := func(cluster int) style.Color {
+			d := dispOf(cluster)
 			c := cc.at(d, def)
 			if override != nil {
 				c = override(d, c)
 			}
-			return c, true
+			return c
+		}
+		p.TextColored(lay, px, baseline-lay.Lines[0].Baseline, def, func(cluster int) (style.Color, bool) {
+			if hasHyphen && isStandaloneHyphenCluster(lay, cluster) {
+				return style.Color{}, true
+			}
+			return colorOf(cluster), true
 		})
+		if hasHyphen {
+			v.paintCenteredHyphens(p, l, lay, px, y+rowHeight/2, dispOf, colorOf)
+		}
+	}
+}
+
+func isStandaloneHyphenGlyph(lay *text.Layout, g text.Glyph) bool {
+	return !g.Object && g.Runes == 1 && g.Cluster < len(lay.Runes) && lay.Runes[g.Cluster] == '-'
+}
+
+func isStandaloneHyphenCluster(lay *text.Layout, cluster int) bool {
+	if cluster >= len(lay.Runes) || lay.Runes[cluster] != '-' {
+		return false
+	}
+	for _, g := range lay.Lines[0].Glyphs {
+		if g.Cluster == cluster {
+			return isStandaloneHyphenGlyph(lay, g)
+		}
+	}
+	return false
+}
+
+func (l *lineLayout) isBoldDisp(d int) bool {
+	if len(l.faces) == 0 {
+		return false
+	}
+	i := sort.Search(len(l.faces), func(i int) bool { return l.faces[i].end > d })
+	return i < len(l.faces) && l.faces[i].face&faceBold != 0
+}
+
+func (v *view) paintCenteredHyphens(p *ui.Painter, l *lineLayout, lay *text.Layout, px, centerY float32, dispOf func(int) int, colorOf func(int) style.Color) {
+	lineBold := v.font.Weight >= 600
+	for _, g := range lay.Lines[0].Glyphs {
+		if !isStandaloneHyphenGlyph(lay, g) {
+			continue
+		}
+		c := colorOf(g.Cluster)
+		if c.A == 0 {
+			continue
+		}
+		barH := max(float32(1.2), g.Size*0.08)
+		if lineBold || l.isBoldDisp(dispOf(g.Cluster)) {
+			barH = max(float32(1.5), g.Size*0.10)
+		}
+		pad := max(float32(1.0), g.Advance*0.17)
+		barW := max(float32(2.0), g.Advance-2*pad)
+		barX := px + g.X + (g.Advance-barW)/2
+		p.Fill(ui.Rect{X: barX, Y: centerY - barH/2, W: barW, H: barH}, c, 0)
 	}
 }
 
