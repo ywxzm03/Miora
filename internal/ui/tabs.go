@@ -164,13 +164,7 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 }
 
 func typewriterToggleButton(a *app.App) {
-	ui.Box().Label(l10n.T("切换打字机模式")).Role(ui.RoleButton).Style(s.Dynamic(func() s.Attr {
-		base := iconButtonStyle()
-		if a.TypewriterMode.Get() && a.ImmersiveMode.Get() {
-			return s.Of(base, s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary))
-		}
-		return base
-	})).OnClick(a.ToggleTypewriterMode).Children(func() {
+	ui.Box().Label(l10n.T("切换打字机模式")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleTypewriterMode).Children(func() {
 		ui.DynamicOn(a.TypewriterMode.Get, func(on bool) {
 			if on {
 				ui.Icon(iconTypewriterOn).Style(s.Width(16), s.Height(16))
