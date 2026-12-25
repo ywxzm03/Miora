@@ -370,7 +370,7 @@ func TestLiveReaderCaretHeightMatchesLineText(t *testing.T) {
 		if abs(caret.H-wantHeight) > 1 {
 			t.Errorf("%s caret height = %g, want text height %g", label, caret.H, wantHeight)
 		}
-		wantY := float32(st.LineTop(style.Line)) + (rowHeight-wantHeight)/2
+		wantY := float32(st.LineTop(style.Line)) + style.PadTop + (rowHeight-wantHeight)/2
 		if abs(caret.Y-wantY) > 1 {
 			t.Errorf("%s caret top = %g, want centered at %g", label, caret.Y, wantY)
 		}

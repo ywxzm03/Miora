@@ -1002,7 +1002,7 @@ func (ed *editor) scrollBounds() (float64, float64) {
 			}
 			lastLine := hs.n - 1
 			last := hs.geometry(lastLine)
-			lastCenter := last.below - float64(hs.rowHeight(lastLine))/2
+			lastCenter := last.rows + float64(hs.rowHeight(lastLine))*(float64(hs.wraps.rows(lastLine))-0.5)
 			if last.hidden {
 				lastCenter = last.below
 			}

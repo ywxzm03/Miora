@@ -19,6 +19,8 @@ type LineStyle struct {
 	// LineHeight is the height of the line's rows as a multiple of its
 	// font's size, as State.LineHeight; 0 takes the editor's.
 	LineHeight float32
+	// PadTop and PadBottom add vertical space above and below the line's rows, in DIPs.
+	PadTop, PadBottom float32
 	// Inset reserves space at the left of every display row, in DIPs.
 	Inset float32
 	// ClipLeft and ClipWidth clip text and hosted replacements to a window
@@ -208,7 +210,12 @@ func (v *view) refreshLineHeights() {
 	hs := v.heights.styles[:0]
 	for _, s := range v.lineStyles {
 		child := v.styledView(s.LineStyle)
-		hs = append(hs, heightEntry{s.Line, child.lineHeight})
+		hs = append(hs, styleHeight{
+			line:      s.Line,
+			rowHeight: child.lineHeight,
+			padTop:    max(0, s.PadTop),
+			padBottom: max(0, s.PadBottom),
+		})
 	}
 	v.heights.styles = hs
 	v.heights.dirty = true
@@ -249,12 +256,8 @@ func (v *view) rowHeight(line int) float32 { return v.heights.rowHeight(line) }
 // rowHeight returns the height of line's rows: its style's, or the
 // view's line height.
 func (h *heights) rowHeight(line int) float32 {
-	if len(h.styles) == 0 {
-		return h.lh
-	}
-	i := sort.Search(len(h.styles), func(i int) bool { return h.styles[i].line >= line })
-	if i < len(h.styles) && h.styles[i].line == line {
-		return h.styles[i].extra
+	if s, ok := h.styleAt(line); ok {
+		return s.rowHeight
 	}
 	return h.lh
 }

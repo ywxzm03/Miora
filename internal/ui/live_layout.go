@@ -13,6 +13,7 @@ import (
 
 	"github.com/ywxzm03/Miora/internal/l10n"
 	markdownview "github.com/ywxzm03/Miora/internal/markdownview"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 type liveLineLayout struct {
@@ -38,12 +39,24 @@ func (l *liveLineLayout) at(line int) *editor.LineStyle {
 	return &l.styles[l.index[line]-1]
 }
 
+const (
+	liveHeadingTargetHeight float32 = 2.0
+	liveHeadingWrapHeight   float32 = 1.35
+)
+
 func liveHeading(th *markdownview.Theme, line, level int) editor.LineStyle {
 	style := th.Headings[level-1]
+	size := th.FontSize * style.Size
+	scale := th.LineHeight / settings.DefaultLineHeight
+	wrapHeight := max(float32(1.2), liveHeadingWrapHeight*scale)
+	targetHeight := max(wrapHeight, liveHeadingTargetHeight*scale)
+	pad := size * (targetHeight - wrapHeight) / 2
 	return editor.LineStyle{
 		Line:       line,
-		Font:       editor.Font{Size: th.FontSize * style.Size, Weight: int(style.Weight)},
-		LineHeight: th.LineHeight,
+		Font:       editor.Font{Size: size, Weight: int(style.Weight)},
+		LineHeight: wrapHeight,
+		PadTop:     pad,
+		PadBottom:  pad,
 		Navigation: editor.LineNavigation{Group: level},
 	}
 }

@@ -53,6 +53,13 @@ type heightEntry struct {
 	extra float32 // the height of blocks
 }
 
+type styleHeight struct {
+	line      int
+	rowHeight float32
+	padTop    float32
+	padBottom float32
+}
+
 // heights places lines and blocks vertically.
 type heights struct {
 	lh      float32
@@ -69,9 +76,8 @@ type heights struct {
 	// blocks owns a value snapshot: callers may reuse their row buffer.
 	// scratch sorts changed input without reflection or new allocations.
 	scratch []block
-	// styles are the heights of the rows of styled lines, by line, where
-	// they are not lh (LineStyle).
-	styles []heightEntry
+	// styles are the heights and vertical padding of styled lines, by line (LineStyle).
+	styles []styleHeight
 }
 
 // wrapRows keeps how many rows beyond the first each line wraps into.
@@ -287,7 +293,10 @@ func (h *heights) update() {
 	}
 	for _, s := range h.styles {
 		if s.line < h.n && !h.isHidden(s.line) {
-			h.entries = append(h.entries, heightEntry{s.line, (s.extra - h.lh) * float32(h.wraps.rows(s.line))})
+			extra := (s.rowHeight-h.lh)*float32(h.wraps.rows(s.line)) + s.padTop + s.padBottom
+			if extra != 0 {
+				h.entries = append(h.entries, heightEntry{s.line, extra})
+			}
 		}
 	}
 	// A styled line's rows add theirs, after the blocks of the lines.
@@ -435,6 +444,17 @@ type lineGeometry struct {
 	hidden                   bool
 }
 
+func (h *heights) styleAt(line int) (styleHeight, bool) {
+	if len(h.styles) == 0 {
+		return styleHeight{}, false
+	}
+	i := sort.Search(len(h.styles), func(i int) bool { return h.styles[i].line >= line })
+	if i < len(h.styles) && h.styles[i].line == line {
+		return h.styles[i], true
+	}
+	return styleHeight{}, false
+}
+
 func (h *heights) geometry(line int) lineGeometry {
 	g := lineGeometry{top: h.top(line)}
 	above, below := h.blocksOf(line)
@@ -443,9 +463,15 @@ func (h *heights) geometry(line int) lineGeometry {
 		g.rows += float64(b.height)
 	}
 	g.hidden = h.isHidden(line)
-	g.below = g.rows
 	if !g.hidden {
-		g.below += float64(h.rowHeight(line)) * float64(h.wraps.rows(line))
+		if s, ok := h.styleAt(line); ok {
+			g.rows += float64(s.padTop)
+			g.below = g.rows + float64(s.rowHeight)*float64(h.wraps.rows(line)) + float64(s.padBottom)
+		} else {
+			g.below = g.rows + float64(h.lh)*float64(h.wraps.rows(line))
+		}
+	} else {
+		g.below = g.rows
 	}
 	g.bottom = g.below
 	for _, b := range below {
