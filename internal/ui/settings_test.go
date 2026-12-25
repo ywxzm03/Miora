@@ -25,9 +25,6 @@ type settingsTestDialogs struct {
 
 func (d *settingsTestDialogs) OpenFiles(context.Context) ([]string, error) { return nil, nil }
 func (d *settingsTestDialogs) OpenFolder(context.Context) (string, error)  { return "", nil }
-func (d *settingsTestDialogs) ConfirmUnsaved(context.Context, []string) (app.ConfirmChoice, error) {
-	return app.ChoiceCancel, nil
-}
 func (d *settingsTestDialogs) ConfirmOverwrite(context.Context, string) (app.ConfirmChoice, error) {
 	return app.ChoiceCancel, nil
 }

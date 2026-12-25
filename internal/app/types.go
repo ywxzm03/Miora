@@ -39,6 +39,25 @@ const (
 	ChoiceDiscard
 )
 
+// UnsavedPromptKind 区分关闭单个标签页还是关闭应用时的未保存提醒。
+type UnsavedPromptKind uint8
+
+const (
+	UnsavedCloseTab UnsavedPromptKind = iota + 1
+	UnsavedCloseApp
+)
+
+// UnsavedPrompt 描述当前待确认的未保存文件提醒。
+type UnsavedPrompt struct {
+	Kind   UnsavedPromptKind
+	Titles []string
+	Saving *ui.Signal[bool]
+
+	tabID      string
+	dirtyTabs  []*Tab
+	allowClose func()
+}
+
 // WatchEvent 表示目录监听器发出的变更提示。
 type WatchEvent struct {
 	DirPath string
@@ -48,7 +67,6 @@ type WatchEvent struct {
 type DialogService interface {
 	OpenFiles(ctx context.Context) ([]string, error)
 	OpenFolder(ctx context.Context) (string, error)
-	ConfirmUnsaved(ctx context.Context, titles []string) (ConfirmChoice, error)
 	ConfirmOverwrite(ctx context.Context, title string) (ConfirmChoice, error)
 }
 

@@ -21,7 +21,7 @@ import (
 func buildMenu(a *app.App, documentWindow func() *mygo.Window) (*mygo.Menu, map[settings.ActionID]*mygo.MenuItem) {
 	documentAction := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) {
-			if !a.SettingsOpen.Peek() {
+			if !a.SettingsOpen.Peek() && a.UnsavedPrompt.Peek() == nil {
 				fn()
 			}
 		}
@@ -63,12 +63,18 @@ func buildMenu(a *app.App, documentWindow func() *mygo.Window) (*mygo.Menu, map[
 			}},
 			mygo.Separator(),
 			{Label: l10n.T("设置…"), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+				if a.UnsavedPrompt.Peek() != nil {
+					return
+				}
 				a.OpenSettings(settings.SectionGeneral)
 			}},
 			mygo.Separator(),
 			{Label: l10n.T("关闭标签页"), Accelerator: "CmdOrCtrl+W", Click: func(_ *mygo.MenuItem, focused *mygo.Window) {
 				if focused != nil && focused != documentWindow() {
 					focused.Close()
+					return
+				}
+				if a.UnsavedPrompt.Peek() != nil {
 					return
 				}
 				if id := a.ActiveTabID.Peek(); id != "" {
@@ -144,6 +150,7 @@ func main() {
 		pending      []string
 		dynamicMenus map[settings.ActionID]*mygo.MenuItem
 		menuReady    bool
+		quitResolved bool
 	)
 	syncSettingsBounds := func() {
 		if settingsWin == nil || settingsWin.IsDestroyed() || win == nil || win.IsDestroyed() {
@@ -353,12 +360,49 @@ func main() {
 			}
 		})
 
-		win.OnClose(func(e *mygo.CloseEvent) {
-			if !controller.HasDirtyTabs() {
+		promptCloseApp := func(proceed func()) {
+			if win == nil || win.IsDestroyed() {
+				proceed()
+				return
+			}
+			win.Update(func() {
+				controller.ConfirmCloseWindow(func() {
+					mygo.RunOnMain(func() {
+						quitResolved = true
+						proceed()
+					})
+				})
+				if controller.UnsavedPrompt.Peek() != nil {
+					mygo.RunOnMain(func() {
+						if win != nil && !win.IsDestroyed() {
+							win.Show()
+							win.Focus()
+						}
+					})
+				}
+			})
+		}
+
+		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+			if quitResolved || e.SessionEnding || !controller.HasDirtyTabs() {
 				return
 			}
 			e.PreventDefault()
-			controller.ConfirmCloseWindow(func() {
+			promptCloseApp(func() {
+				mygo.App.Quit()
+			})
+		})
+
+		mygo.App.OnQuitCanceled(func() {
+			quitResolved = false
+		})
+
+		win.OnClose(func(e *mygo.CloseEvent) {
+			if quitResolved || !controller.HasDirtyTabs() {
+				return
+			}
+			e.PreventDefault()
+			promptCloseApp(func() {
 				win.Destroy()
 			})
 		})

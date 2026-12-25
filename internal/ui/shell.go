@@ -122,7 +122,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		// Cross-platform shortcuts (ui.Cmd maps to Command on macOS and Ctrl on Windows/Linux).
 		whenInteractive := func(fn func()) func() {
 			return func() {
-				if a.SettingsOpen.Peek() {
+				if a.SettingsOpen.Peek() || a.UnsavedPrompt.Peek() != nil {
 					return
 				}
 				fn()
@@ -169,7 +169,12 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		}))
 		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyLeft, whenInteractive(func() { a.SelectAdjacentTab(-1) }))
 		ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyRight, whenInteractive(func() { a.SelectAdjacentTab(1) }))
-		ui.Shortcut(ui.Cmd, ui.KeyComma, func() { a.OpenSettings(settings.SectionGeneral) })
+		ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
+			if a.UnsavedPrompt.Peek() != nil {
+				return
+			}
+			a.OpenSettings(settings.SectionGeneral)
+		})
 
 		ui.Dynamic(func() {
 			st := a.Settings.Get()
@@ -200,6 +205,7 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 					workspaceView(a, vb)
 				})
 			})
+			mountUnsavedPromptDialog(a)
 
 			ui.Show(a.SettingsOpen, func() {
 				ui.Overlay(func() {

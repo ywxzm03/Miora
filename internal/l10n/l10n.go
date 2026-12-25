@@ -344,13 +344,15 @@ var enCatalog = map[string]string{
 	"关闭查找":       "Close Find",
 	"退出":         "Quit",
 
-	// Native dialogs
-	"打开 Markdown 文件":             "Open Markdown Files",
-	"未保存的更改":                     "Unsaved Changes",
-	"是否保存对“%s”的更改？":              "Save changes to \"%s\"?",
-	"如果不保存，未保存的更改将会丢失。":          "Your unsaved changes will be lost if you don't save them.",
-	"有 %d 个文档包含未保存的更改，是否在关闭前保存？": "%d documents have unsaved changes. Save before closing?",
-	"文件已在磁盘变更":                   "File Changed on Disk",
+	// Dialogs
+	"打开 Markdown 文件":         "Open Markdown Files",
+	"未保存文件":                  "Unsaved File",
+	"未保存的文件":                 "Unsaved Files",
+	"「%s」有尚未保存的更改，关闭前是否保存？":  "\"%s\" has unsaved changes. Save before closing?",
+	"有 %d 个文件尚未保存，关闭前是否保存？":  "%d files have unsaved changes. Save before closing?",
+	"全部保存":                   "Save All",
+	"保存中…":                   "Saving…",
+	"文件已在磁盘变更":               "File Changed on Disk",
 	"“%s”已被其他程序修改，是否覆盖保存？":       "\"%s\" was modified by another app. Overwrite it?",
 	"覆盖保存将替换磁盘上的外部修改。":           "Overwriting will replace the external changes on disk.",
 

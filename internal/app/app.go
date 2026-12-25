@@ -53,6 +53,7 @@ type App struct {
 	Lang              *ui.Signal[l10n.Lang]
 	Exporting         *ui.Signal[bool]
 	RecordingShortcut *ui.Signal[bool]
+	UnsavedPrompt     *ui.Signal[*UnsavedPrompt]
 
 	workspace               *workspace.Index
 	initialScansStarted     bool
@@ -154,6 +155,7 @@ func New(cfg Config) *App {
 		Lang:                    ui.NewSignal(initialLang),
 		Exporting:               ui.NewSignal(false),
 		RecordingShortcut:       ui.NewSignal(false),
+		UnsavedPrompt:           ui.NewSignal[*UnsavedPrompt](nil),
 		workspace:               ws,
 		dialogs:                 cfg.Dialogs,
 		watcher:                 cfg.Watcher,

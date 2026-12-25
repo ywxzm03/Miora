@@ -19,9 +19,6 @@ type fakeExportDialogs struct {
 
 func (f *fakeExportDialogs) OpenFiles(context.Context) ([]string, error) { return nil, nil }
 func (f *fakeExportDialogs) OpenFolder(context.Context) (string, error)  { return "", nil }
-func (f *fakeExportDialogs) ConfirmUnsaved(context.Context, []string) (ConfirmChoice, error) {
-	return ChoiceCancel, nil
-}
 func (f *fakeExportDialogs) ConfirmOverwrite(context.Context, string) (ConfirmChoice, error) {
 	return ChoiceCancel, nil
 }

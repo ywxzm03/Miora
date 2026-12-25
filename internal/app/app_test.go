@@ -24,9 +24,7 @@ type fakeDialogs struct {
 	openFiles       []string
 	openFolder      string
 	saveFile        string
-	unsavedChoice   ConfirmChoice
 	overwriteChoice ConfirmChoice
-	unsavedCalls    [][]string
 }
 
 func (d *fakeDialogs) OpenFiles(context.Context) ([]string, error) { return d.openFiles, nil }
@@ -34,26 +32,10 @@ func (d *fakeDialogs) OpenFolder(context.Context) (string, error)  { return d.op
 func (d *fakeDialogs) SaveFile(context.Context, SaveDialogOptions) (string, error) {
 	return d.saveFile, nil
 }
-func (d *fakeDialogs) ConfirmUnsaved(_ context.Context, titles []string) (ConfirmChoice, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.unsavedCalls = append(d.unsavedCalls, append([]string(nil), titles...))
-	return d.unsavedChoice, nil
-}
 func (d *fakeDialogs) ConfirmOverwrite(context.Context, string) (ConfirmChoice, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.overwriteChoice, nil
-}
-func (d *fakeDialogs) setUnsavedChoice(c ConfirmChoice) {
-	d.mu.Lock()
-	d.unsavedChoice = c
-	d.mu.Unlock()
-}
-func (d *fakeDialogs) unsavedCallCount() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.unsavedCalls)
 }
 
 type fakeWatchHandle struct {
@@ -531,24 +513,25 @@ func TestCloseDirtyTabCancelSaveDiscard(t *testing.T) {
 	h.app.SyncTabText(tab)
 
 	// 1) Cancel keeps tab open.
-	h.dialogs.setUnsavedChoice(ChoiceCancel)
 	h.app.RequestCloseTab(tab.ID)
-	h.waitUntil("cancel called", func() bool { return h.dialogs.unsavedCallCount() == 1 })
-	time.Sleep(15 * time.Millisecond)
-	for len(h.posted) > 0 {
-		(<-h.posted)()
+	if p := h.app.UnsavedPrompt.Peek(); p == nil || p.Kind != UnsavedCloseTab || len(p.Titles) != 1 || p.Titles[0] != "close.md" {
+		t.Fatalf("expected unsaved tab prompt, got %+v", p)
+	}
+	h.app.ResolveUnsavedPrompt(ChoiceCancel)
+	if h.app.UnsavedPrompt.Peek() != nil {
+		t.Fatalf("Cancel should clear unsaved prompt")
 	}
 	if len(h.app.Tabs.Peek()) != 1 {
 		t.Fatalf("Cancel should keep tab open")
 	}
 
 	// 2) Save choice with failing write keeps tab open.
-	h.dialogs.setUnsavedChoice(ChoiceSave)
 	h.app.saveFunc = func(string, []byte) (fileio.FileStamp, error) {
 		return fileio.FileStamp{}, errors.New("disk full")
 	}
 	h.app.RequestCloseTab(tab.ID)
-	h.waitUntil("failed save toast", func() bool { return h.dialogs.unsavedCallCount() == 2 && !tab.saving && h.app.StatusSeq.Peek() > 0 })
+	h.app.ResolveUnsavedPrompt(ChoiceSave)
+	h.waitUntil("failed save toast", func() bool { return h.app.UnsavedPrompt.Peek() == nil && !tab.saving && h.app.StatusSeq.Peek() > 0 })
 	if len(h.app.Tabs.Peek()) != 1 {
 		t.Fatalf("failed save must not close tab")
 	}
@@ -556,6 +539,7 @@ func TestCloseDirtyTabCancelSaveDiscard(t *testing.T) {
 	// 3) Save choice succeeding writes file, closes tab, and releases watch handle.
 	h.app.saveFunc = nil
 	h.app.RequestCloseTab(tab.ID)
+	h.app.ResolveUnsavedPrompt(ChoiceSave)
 	h.waitUntil("tab closed after save", func() bool { return len(h.app.Tabs.Peek()) == 0 })
 
 	got, _ := os.ReadFile(path)
@@ -573,8 +557,8 @@ func TestCloseDirtyTabCancelSaveDiscard(t *testing.T) {
 	tab2.Editor.Buffer.Edit(editor.Edit{Start: 0, End: 0, Text: "discard me "})
 	h.app.SyncTabText(tab2)
 
-	h.dialogs.setUnsavedChoice(ChoiceDiscard)
 	h.app.RequestCloseTab(tab2.ID)
+	h.app.ResolveUnsavedPrompt(ChoiceDiscard)
 	h.waitUntil("discard closed", func() bool { return len(h.app.Tabs.Peek()) == 0 })
 
 	got2, _ := os.ReadFile(path)

@@ -7,6 +7,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/ywxzm03/Miora/internal/fileio"
 	"github.com/ywxzm03/Miora/internal/l10n"
 )
@@ -233,39 +235,25 @@ func (a *App) applyDiskReload(tab *Tab, res fileio.ReadResult, toast string) {
 	}
 }
 
-// RequestCloseTab closes a tab immediately if clean, or asks the user when dirty.
+// RequestCloseTab closes a tab immediately if clean, or opens an unsaved-file prompt when dirty.
 func (a *App) RequestCloseTab(id string) {
 	tab := a.TabByID(id)
 	if tab == nil {
 		return
 	}
-	if !tab.Dirty.Peek() || a.dialogs == nil {
+	if !tab.Dirty.Peek() {
 		a.removeTab(tab.ID)
 		return
 	}
-	title := tab.Title
-	go func() {
-		choice, err := a.dialogs.ConfirmUnsaved(a.ctx, []string{title})
-		if err != nil {
-			return
-		}
-		a.post(func() {
-			cur := a.TabByID(id)
-			if cur == nil {
-				return
-			}
-			switch choice {
-			case ChoiceDiscard:
-				a.removeTab(cur.ID)
-			case ChoiceSave:
-				a.saveTab(cur, false, false, func(ok bool) {
-					if ok {
-						a.removeTab(cur.ID)
-					}
-				})
-			}
-		})
-	}()
+	if a.UnsavedPrompt.Peek() != nil {
+		return
+	}
+	a.UnsavedPrompt.Set(&UnsavedPrompt{
+		Kind:   UnsavedCloseTab,
+		Titles: []string{tab.Title},
+		Saving: ui.NewSignal(false),
+		tabID:  tab.ID,
+	})
 }
 
 // HasDirtyTabs reports whether any open tab has unsaved changes.
@@ -280,9 +268,6 @@ func (a *App) HasDirtyTabs() bool {
 
 // ConfirmCloseWindow shows a single aggregated prompt for all dirty tabs and calls allowClose when safe to close.
 func (a *App) ConfirmCloseWindow(allowClose func()) {
-	if a.closing {
-		return
-	}
 	var dirtyTabs []*Tab
 	var titles []string
 	for _, tab := range a.Tabs.Peek() {
@@ -291,35 +276,81 @@ func (a *App) ConfirmCloseWindow(allowClose func()) {
 			titles = append(titles, tab.Title)
 		}
 	}
-	if len(dirtyTabs) == 0 || a.dialogs == nil {
+	if len(dirtyTabs) == 0 {
 		allowClose()
 		return
 	}
-
+	if a.closing {
+		return
+	}
+	if cur := a.UnsavedPrompt.Peek(); cur != nil && cur.Saving.Peek() {
+		return
+	}
+	if a.SettingsOpen.Peek() {
+		a.CloseSettings()
+	}
 	a.closing = true
-	go func() {
-		choice, err := a.dialogs.ConfirmUnsaved(a.ctx, titles)
-		if err != nil {
-			a.post(func() { a.closing = false })
+	a.UnsavedPrompt.Set(&UnsavedPrompt{
+		Kind:       UnsavedCloseApp,
+		Titles:     titles,
+		Saving:     ui.NewSignal(false),
+		dirtyTabs:  dirtyTabs,
+		allowClose: allowClose,
+	})
+}
+
+// ResolveUnsavedPrompt applies the user's choice for the active unsaved-file prompt.
+func (a *App) ResolveUnsavedPrompt(choice ConfirmChoice) {
+	prompt := a.UnsavedPrompt.Peek()
+	if prompt == nil || prompt.Saving.Peek() {
+		return
+	}
+	switch choice {
+	case ChoiceCancel:
+		a.UnsavedPrompt.Set(nil)
+		a.closing = false
+	case ChoiceDiscard:
+		a.UnsavedPrompt.Set(nil)
+		if prompt.Kind == UnsavedCloseTab {
+			if cur := a.TabByID(prompt.tabID); cur != nil {
+				a.removeTab(cur.ID)
+			}
 			return
 		}
-		a.post(func() {
-			switch choice {
-			case ChoiceCancel:
-				a.closing = false
-			case ChoiceDiscard:
-				allowClose()
-			case ChoiceSave:
-				a.saveTabsSequentially(dirtyTabs, 0, func(allOK bool) {
-					if allOK {
-						allowClose()
-					} else {
-						a.closing = false
-					}
-				})
+		if prompt.allowClose != nil {
+			prompt.allowClose()
+		}
+	case ChoiceSave:
+		prompt.Saving.Set(true)
+		if prompt.Kind == UnsavedCloseTab {
+			cur := a.TabByID(prompt.tabID)
+			if cur == nil {
+				a.UnsavedPrompt.Set(nil)
+				return
 			}
+			a.saveTab(cur, false, false, func(ok bool) {
+				if a.UnsavedPrompt.Peek() == prompt {
+					a.UnsavedPrompt.Set(nil)
+				}
+				if ok {
+					a.removeTab(cur.ID)
+				}
+			})
+			return
+		}
+		a.saveTabsSequentially(prompt.dirtyTabs, 0, func(allOK bool) {
+			if a.UnsavedPrompt.Peek() == prompt {
+				a.UnsavedPrompt.Set(nil)
+			}
+			if allOK {
+				if prompt.allowClose != nil {
+					prompt.allowClose()
+				}
+				return
+			}
+			a.closing = false
 		})
-	}()
+	}
 }
 
 func (a *App) saveTabsSequentially(tabs []*Tab, idx int, done func(allOK bool)) {

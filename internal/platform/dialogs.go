@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"strings"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -55,40 +54,6 @@ func (d *Dialogs) PickFolder(_ context.Context, title string) (string, error) {
 		return "", err
 	}
 	return paths[0], nil
-}
-
-func (d *Dialogs) ConfirmUnsaved(_ context.Context, titles []string) (app.ConfirmChoice, error) {
-	msg := l10n.F("是否保存对“%s”的更改？", titles[0])
-	detail := l10n.T("如果不保存，未保存的更改将会丢失。")
-	if len(titles) > 1 {
-		msg = l10n.F("有 %d 个文档包含未保存的更改，是否在关闭前保存？", len(titles))
-		detail = strings.Join(titles, "、")
-		if l10n.Current() == l10n.En {
-			detail = strings.Join(titles, ", ")
-		}
-	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:             d.win.Load(),
-		Type:               mygo.MessageWarning,
-		Title:              l10n.T("未保存的更改"),
-		Message:            msg,
-		Detail:             detail,
-		Buttons:            []string{l10n.T("保存"), l10n.T("不保存"), l10n.T("取消")},
-		DefaultButton:      0,
-		CancelButton:       2,
-		DestructiveButtons: []int{1},
-	})
-	if err != nil {
-		return app.ChoiceCancel, err
-	}
-	switch res.Button {
-	case 0:
-		return app.ChoiceSave, nil
-	case 1:
-		return app.ChoiceDiscard, nil
-	default:
-		return app.ChoiceCancel, nil
-	}
 }
 
 func (d *Dialogs) ConfirmOverwrite(_ context.Context, title string) (app.ConfirmChoice, error) {
