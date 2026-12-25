@@ -249,7 +249,7 @@ func markdownTheme() *markdown.Theme {
 	headingInk := ld("#2C2C32", "#F5F5F7")
 	return &markdown.Theme{
 		FontSize:       17,
-		LineHeight:     1.7,
+		LineHeight:     settings.DefaultLineHeight,
 		CodeFont:       "monospace",
 		CodeLineHeight: 1.55,
 		Text:           ld("#44444A", "#E5E5EA"),

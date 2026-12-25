@@ -171,7 +171,7 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	}
 
 	// 验证通用页默认值
-	if def := a.Settings.Peek().General; def.Language != "" || def.FontFamily != settings.FontFamilySerif || def.FontSize != 17 || def.LineHeight != 1.7 || def.ReadingWidth != 760 || !def.CursorMotion || def.AutoSave {
+	if def := a.Settings.Peek().General; def.Language != "" || def.FontFamily != settings.FontFamilySerif || def.FontSize != 17 || def.LineHeight != settings.DefaultLineHeight || def.ReadingWidth != 760 || !def.CursorMotion || def.AutoSave {
 		t.Fatalf("unexpected default general settings: %+v", def)
 	}
 	settingsScreenshot(t, tt, "01-settings-general-default")
