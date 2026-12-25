@@ -497,13 +497,25 @@ func TestLiveImageMenuOpensAndClosesWithoutAnimation(t *testing.T) {
 	area := image.Rect(int(row.X+10), int(row.Y+4), int(row.X+75), int(row.Y+row.H-4))
 	opened := tt.Image()
 	tt.Advance(200 * time.Millisecond)
-	if !bytes.Equal(opened.SubImage(area).(*image.RGBA).Pix, tt.Image().SubImage(area).(*image.RGBA).Pix) {
+	if !sameRectPixels(opened, tt.Image(), area) {
 		t.Error("the first menu frame differs from the settled frame")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if !bytes.Equal(rest.SubImage(area).(*image.RGBA).Pix, tt.Image().SubImage(area).(*image.RGBA).Pix) {
+	if !sameRectPixels(rest, tt.Image(), area) {
 		t.Error("menu pixels remain in the frame after closing")
 	}
+}
+
+func sameRectPixels(a, b *image.RGBA, area image.Rectangle) bool {
+	width := area.Dx() * 4
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		offA := a.PixOffset(area.Min.X, y)
+		offB := b.PixOffset(area.Min.X, y)
+		if !bytes.Equal(a.Pix[offA:offA+width], b.Pix[offB:offB+width]) {
+			return false
+		}
+	}
+	return true
 }
 
 func TestLiveImageMenuCopiesLocalAndRemoteImage(t *testing.T) {

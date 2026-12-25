@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -20,9 +21,39 @@ const (
 )
 
 var (
+	fileFooterMotion = s.Of(
+		ui.Animate(&ui.Transition{
+			Pose:         true,
+			Opacity:      true,
+			Animation:    ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
+			ExitDuration: 150 * time.Millisecond,
+			ExitEase:     ui.EaseOut,
+		}),
+		s.Enter(s.Translate(0, 6), s.Opacity(0)),
+		s.Exit(s.Translate(0, 6), s.Opacity(0)),
+	)
+	fileFooterButtonMotion = ui.Animate(&ui.Transition{
+		Colors:    true,
+		Pose:      true,
+		Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut},
+	})
 	fileFooterHover = s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary))
 	fileFooterPress = s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.96))
 )
+
+func fileFooterButtonStyle(open *ui.Signal[bool], base s.Attr) s.Attr {
+	return s.Of(
+		base,
+		fileFooterButtonMotion,
+		s.Dynamic(func() s.Attr {
+			if open.Get() {
+				return s.Of(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary))
+			}
+			return s.Of(s.Background(s.Transparent), s.TextColor(appPalette.TextSecondary), fileFooterHover)
+		}),
+		fileFooterPress,
+	)
+}
 
 // fileFooterView 在文件页底部显示导入/新建、最近打开和文件操作三段工具栏。
 // 当侧栏为空时常驻显示，有条目后仅在悬停侧栏下部或菜单展开时显示。
@@ -47,14 +78,20 @@ func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 	ui.Watch(recentMenu.Get, restoreAfterMenu)
 	ui.Watch(actionsMenu.Get, restoreAfterMenu)
 
-	ui.Box().Style(s.Width(s.Fill), s.Height(fileFooterHeight), s.NoShrink(true)).Children(func() {
-		ui.Show(func() bool {
-			return !a.HasRoots.Get() || hovered() || addMenu.Get() || recentMenu.Get() || actionsMenu.Get()
-		}, func() {
+	// 用单键 For 挂载底栏，隐藏未结束时再次悬停会从当前位置平滑反向滑回。
+	footerItems := ui.NewMemoFunc(func() []struct{} {
+		if !a.HasRoots.Get() || hovered() || addMenu.Get() || recentMenu.Get() || actionsMenu.Get() {
+			return []struct{}{{}}
+		}
+		return nil
+	}, func(a, b []struct{}) bool { return len(a) == len(b) })
+
+	ui.Box().Style(s.Width(s.Fill), s.Height(fileFooterHeight), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+		ui.For(footerItems, func(struct{}) string { return "footer" }, func(struct{}) {
 			ui.Row().Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 8), s.Gap(4), s.Align(s.Center),
 				s.BorderWidth(1, 0, 0, 0), s.BorderStyle(s.Solid), s.BorderColor(appPalette.Hairline),
-				hoverRevealMotion,
+				fileFooterMotion,
 			).Children(func() {
 				fileAddMenu(a, addMenu)
 				fileRecentMenu(a, recentMenu)
@@ -65,11 +102,12 @@ func fileFooterView(a *app.App, hovered func() bool, restoreFocus func()) {
 }
 
 func fileAddMenu(a *app.App, open *ui.Signal[bool]) {
-	ui.Box().Label(l10n.T("导入与新建")).Tooltip(l10n.T("导入与新建")).Style(
+	base := s.Of(
 		s.Width(30), s.Height(30), s.Radius(appPalette.RowRadius), s.NoShrink(true),
-		s.Align(s.Center), s.Justify(s.Center),
-		s.TextColor(appPalette.TextSecondary), s.Cursor(s.CursorPointer),
-		fileFooterHover, fileFooterPress,
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+	)
+	ui.Box().Label(l10n.T("导入与新建")).Tooltip(l10n.T("导入与新建")).Style(
+		fileFooterButtonStyle(open, base),
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		fileImportAndCreateMenuItems(m, a)
@@ -82,10 +120,12 @@ func fileAddMenu(a *app.App, open *ui.Signal[bool]) {
 
 func fileRecentMenu(a *app.App, open *ui.Signal[bool]) {
 	c := ui.Current()
-	ui.Box().Label(l10n.T("最近打开")).Style(
+	base := s.Of(
 		s.Grow(1), s.MinWidth(0), s.Height(30), s.Padding(0, 10), s.Radius(appPalette.RowRadius),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.TextColor(appPalette.TextSecondary), fileFooterHover, fileFooterPress,
+	)
+	ui.Box().Label(l10n.T("最近打开")).Style(
+		fileFooterButtonStyle(open, base),
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		m.MaxWidth(folderMenuWidth).Style(s.Width(folderMenuWidth))
@@ -158,11 +198,12 @@ func recentRemoveButton(path string, color func() s.Color, onRemove func()) {
 }
 
 func fileActionsMenu(a *app.App, open *ui.Signal[bool]) {
-	ui.Box().Label(l10n.T("文件操作")).Style(
+	base := s.Of(
 		s.Width(30), s.Height(30), s.Radius(appPalette.RowRadius), s.NoShrink(true),
-		s.Align(s.Center), s.Justify(s.Center),
-		s.TextColor(appPalette.TextSecondary), s.Cursor(s.CursorPointer),
-		fileFooterHover, fileFooterPress,
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+	)
+	ui.Box().Label(l10n.T("文件操作")).Style(
+		fileFooterButtonStyle(open, base),
 	).PopoverMenuButton(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		m.Item(l10n.T("打开文件")).Shortcut(ui.Cmd, ui.KeyO).OnClick(a.OpenFilesDialog)

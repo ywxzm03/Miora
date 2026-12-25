@@ -240,3 +240,69 @@ func TestFooterMenuCloseRestoresSelectedFileTreeFocus(t *testing.T) {
 
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestFileFooterRevealAndHideMotion(t *testing.T) {
+	dir := t.TempDir()
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	t.Cleanup(tt.Close)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return a.HasRoots.Peek() })
+	tt.Advance(220 * time.Millisecond)
+
+	// Enter: footer rises smoothly from below into its resting position.
+	tt.MoveTo(ui.Point{X: 120, Y: 680})
+	if !tt.Animating() {
+		t.Fatal("revealing the file footer should animate")
+	}
+	tt.Advance(40 * time.Millisecond)
+	mid, ok := tt.Find("最近打开")
+	if !ok {
+		t.Fatal("missing footer button during reveal")
+	}
+	tt.Advance(220 * time.Millisecond)
+	settled, ok := tt.Find("最近打开")
+	if !ok {
+		t.Fatal("missing footer button after reveal")
+	}
+	if mid.Y <= settled.Y {
+		t.Fatalf("footer should glide upward on reveal: mid.Y=%g settled.Y=%g", mid.Y, settled.Y)
+	}
+
+	// Exit: leaving lower third starts an exit animation rather than snapping away.
+	tt.MoveTo(ui.Point{X: 120, Y: 200})
+	if tt.HasText("最近打开") {
+		t.Fatal("exiting footer should be hidden from accessibility/text queries immediately")
+	}
+	if !tt.Animating() {
+		t.Fatal("hiding the file footer should animate out")
+	}
+
+	// Re-entering mid-exit smoothly revives the footer without snapping to the end.
+	tt.Advance(60 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: 120, Y: 680})
+	revived, ok := tt.Find("最近打开")
+	if !ok {
+		t.Fatal("footer did not revive on re-hover")
+	}
+	if revived.Y <= settled.Y {
+		t.Fatalf("revived footer should return from its mid-exit offset: revived.Y=%g settled.Y=%g", revived.Y, settled.Y)
+	}
+	tt.Advance(220 * time.Millisecond)
+	if end, _ := tt.Find("最近打开"); end.Y != settled.Y {
+		t.Fatalf("revived footer did not settle back: got %g, want %g", end.Y, settled.Y)
+	}
+
+	// ReduceMotion settles vertical offset immediately.
+	tt.SetReduceMotion(true)
+	tt.MoveTo(ui.Point{X: 120, Y: 200})
+	tt.Advance(220 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: 120, Y: 680})
+	tt.Frame()
+	if reduced, ok := tt.Find("最近打开"); !ok || reduced.Y != settled.Y {
+		t.Fatalf("reduced-motion footer reveal = %+v (ok=%v), want Y=%g", reduced, ok, settled.Y)
+	}
+
+	assertNoReactiveIssues(t, tt)
+}
