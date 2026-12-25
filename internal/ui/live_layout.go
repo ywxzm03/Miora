@@ -40,8 +40,8 @@ func (l *liveLineLayout) at(line int) *editor.LineStyle {
 }
 
 const (
-	liveHeadingTargetHeight float32 = 2.0
-	liveHeadingWrapHeight   float32 = 1.35
+	liveHeadingTargetHeight float32 = 2.5
+	liveHeadingWrapHeight   float32 = 1.32
 )
 
 func liveHeading(th *markdownview.Theme, line, level int) editor.LineStyle {
@@ -50,13 +50,17 @@ func liveHeading(th *markdownview.Theme, line, level int) editor.LineStyle {
 	scale := th.LineHeight / settings.DefaultLineHeight
 	wrapHeight := max(float32(1.2), liveHeadingWrapHeight*scale)
 	targetHeight := max(wrapHeight, liveHeadingTargetHeight*scale)
-	pad := size * (targetHeight - wrapHeight) / 2
+	extra := size * (targetHeight - wrapHeight)
+	padTop := extra * 0.55
+	if line == 0 {
+		padTop = 0
+	}
 	return editor.LineStyle{
 		Line:       line,
 		Font:       editor.Font{Size: size, Weight: int(style.Weight)},
 		LineHeight: wrapHeight,
-		PadTop:     pad,
-		PadBottom:  pad,
+		PadTop:     padTop,
+		PadBottom:  extra * 0.45,
 		Navigation: editor.LineNavigation{Group: level},
 	}
 }

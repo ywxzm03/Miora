@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	liveBlankLineHeight float32 = 0.55
+	liveBlankLineHeight float32 = 0.45
 	liveQuoteGapHeight  float32 = 0.42
 	// 压到实际渲染为 0 的极小行高，避免块前输入或删除文字时推动块
 	liveCollapsedLineHeight    float32 = 0.001

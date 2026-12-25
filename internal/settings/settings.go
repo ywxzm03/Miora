@@ -168,7 +168,7 @@ const (
 	DefaultFontSize     = 17
 	MinFontSize         = 12
 	MaxFontSize         = 28
-	DefaultLineHeight   = float32(1.7)
+	DefaultLineHeight   = float32(1.6)
 	MinLineHeight       = float32(1.2)
 	MaxLineHeight       = float32(2.4)
 	DefaultReadingWidth = 760
