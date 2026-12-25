@@ -398,7 +398,7 @@ func (ed *editor) stepTo(s sel, fn func(sel) int, skipSeparators bool) int {
 		return to
 	}
 	fwd := to > off
-	if from, ok := ed.view.passHidden(off, fwd); ok {
+	if from, ok := ed.view.passHidden(off, fwd, false); ok {
 		s.head = from
 		if s.empty() || s.anchor == off {
 			s.anchor = from
@@ -408,7 +408,7 @@ func (ed *editor) stepTo(s sel, fn func(sel) int, skipSeparators bool) int {
 	for range 4 {
 		next := ed.overReplacements(off, ed.overFolds(off, to))
 		if (next > off) == fwd && next != off {
-			next, _ = ed.view.passHidden(next, fwd)
+			next, _ = ed.view.passHidden(next, fwd, true)
 			if skipSeparators && ed.view.text.LineOf(next) != ed.view.text.LineOf(off) {
 				next = ed.view.pastSeparators(next, fwd)
 			}
@@ -445,8 +445,9 @@ func (v *view) pastSeparatorLine(line, direction int) int {
 
 // passHidden returns where a caret at off going forward, or back, is past
 // the replacements next to it there that show nothing within a line, and
-// whether there were any.
-func (v *view) passHidden(off int, fwd bool) (int, bool) {
+// whether there were any. When stopAtCaretAfter is set, backward passes
+// stop at the end of a CaretAfter replacement.
+func (v *view) passHidden(off int, fwd, stopAtCaretAfter bool) (int, bool) {
 	moved := false
 	for range len(v.repls) {
 		var i int
@@ -459,7 +460,7 @@ func (v *view) passHidden(off int, fwd bool) (int, bool) {
 			break
 		}
 		r := &v.repls[i]
-		if fwd && r.Start != off || !fwd && r.End != off || !v.hides(r) {
+		if fwd && r.Start != off || !fwd && (r.End != off || stopAtCaretAfter && r.CaretAfter) || !v.hides(r) {
 			break
 		}
 		if fwd {
@@ -484,7 +485,7 @@ func (v *view) hides(r *Replacement) bool {
 func (ed *editor) deletion(s sel, fn func(sel) int) (int, int) {
 	to := fn(s)
 	if to != s.head {
-		if from, ok := ed.view.passHidden(s.head, to > s.head); ok {
+		if from, ok := ed.view.passHidden(s.head, to > s.head, false); ok {
 			s.anchor, s.head = from, from
 			to = fn(s)
 		}

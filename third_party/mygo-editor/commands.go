@@ -458,6 +458,9 @@ func (ed *editor) smartHome(off int) int {
 		}
 	}
 	a := r.LineStart(line)
+	if after := v.afterCaretReplacement(a); after > a && after <= r.LineEnd(line) {
+		return after
+	}
 	first := a + len(indentOf(l.text))
 	if off == first {
 		return a

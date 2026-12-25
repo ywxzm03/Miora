@@ -617,7 +617,7 @@ func (ed *editor) backspace() bool {
 			edits = append(edits, Edit{Start: s.start(), End: s.end()})
 			continue
 		}
-		head, _ := ed.view.passHidden(s.head, false)
+		head, _ := ed.view.passHidden(s.head, false, false)
 		line := r.LineOf(head)
 		a := r.LineStart(line)
 		before := r.Slice(a, head)

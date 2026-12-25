@@ -956,7 +956,7 @@ func (ed *editor) verticalMove(off int, goal float32, rows int, navigate bool) (
 				if prev < 0 {
 					// Clamp to the first shown row or stand-in, not a
 					// hidden prefix, including one ending within a line.
-					return ed.overReplacements(0, first), goal
+					return v.afterCaretReplacement(ed.overReplacements(0, first)), goal
 				}
 				line, l = prev, v.line(prev)
 				ri = len(l.rows) - 1

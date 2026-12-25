@@ -279,14 +279,16 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 			prefix := liveHeadingPrefix(snap.Slice(b.Start, lineEnd))
 			if prefix > 0 {
 				heading := liveHeadingLine{line: line, level: b.Level}
+				prefixStart := headingPrefixStart(snap, line, b.Start)
 				in := d.Inlines(i)
+				prefixEnd := b.Start + prefix
 				if len(in) > 0 {
-					heading.textStart = in[0].Start - lineStart
-					p.marker(b.Start, in[0].Start, "")
+					prefixEnd = in[0].Start
 					p.marker(in[len(in)-1].End, snap.LineEnd(p.source.LineOf(b.End)), "")
-				} else {
-					heading.textStart = (b.Start - lineStart) + prefix
-					p.marker(b.Start, b.Start+prefix, "")
+				}
+				heading.textStart = prefixEnd - lineStart
+				if mark := p.marker(prefixStart, prefixEnd, ""); mark != nil {
+					mark.CaretAfter = true
 				}
 				p.headings = append(p.headings, heading)
 			} else if !mdxmd.IsSingleDashSetextHeading(src, b) {
@@ -1066,6 +1068,22 @@ func (p *liveProjection) entityMarkers(node parser.Inline) {
 			i = semi
 		}
 	}
+}
+
+func headingPrefixStart(snap editor.Snapshot, line, blockStart int) int {
+	minStart := snap.LineStart(line)
+	if prefix, _, quoted := nestedQuoteLineContent(snap.Line(line)); quoted {
+		minStart += len(prefix)
+	}
+	if blockStart <= minStart || blockStart-minStart > 3 {
+		return blockStart
+	}
+	for _, b := range snap.Slice(minStart, blockStart) {
+		if b != ' ' {
+			return blockStart
+		}
+	}
+	return minStart
 }
 
 func liveHeadingPrefix(line string) int {

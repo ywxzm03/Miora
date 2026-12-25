@@ -3633,6 +3633,121 @@ func TestLiveReaderHeadingDeleteInsideTextKeepsHeading(t *testing.T) {
 	}
 }
 
+func TestLiveReaderHeadingLeftEdgeTypingKeepsHeading(t *testing.T) {
+	th := markdownTheme()
+
+	t.Run("left_arrow_and_ime_across_h1_to_h6", func(t *testing.T) {
+		for level := 1; level <= 6; level++ {
+			prefix := strings.Repeat("#", level) + " "
+			source := "# Vless\n\n" + prefix + "概念\n"
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			afterFirstRune := strings.Index(source, "念")
+			st.Select(afterFirstRune, afterFirstRune)
+			tt.Frame()
+
+			tt.Key(0, ui.KeyLeft)
+			wantCaret := strings.Index(source, "概念")
+			if got := st.Cursor(); got != wantCaret {
+				t.Fatalf("H%d Left to heading start = %d, want %d", level, got, wantCaret)
+			}
+
+			tt.Compose("jianyao", len("jianyao"))
+			tt.Type("简要")
+			want := "# Vless\n\n" + prefix + "简要概念\n"
+			if got := st.Buffer.String(); got != want {
+				t.Fatalf("H%d typing at left edge = %q, want %q", level, got, want)
+			}
+			if style, ok := liveLineStyle(st, 2); !ok || style.Font.Size != liveHeading(th, 2, level).Font.Size {
+				t.Fatalf("H%d heading style lost after typing: %+v", level, style)
+			}
+
+			// Moving left past the heading start still reaches the previous line.
+			st.Select(wantCaret, wantCaret)
+			tt.Frame()
+			tt.Key(0, ui.KeyLeft)
+			if got, wantPrev := st.Cursor(), len("# Vless"); got != wantPrev {
+				t.Fatalf("H%d second Left = %d, want previous line end %d", level, got, wantPrev)
+			}
+		}
+	})
+
+	t.Run("home_and_selection_preserve_heading_prefix", func(t *testing.T) {
+		const source = "## 概念\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		st.Select(strings.Index(source, "念"), strings.Index(source, "念"))
+		tt.Frame()
+
+		tt.Key(0, ui.KeyHome)
+		tt.Type("简要")
+		if got, want := st.Buffer.String(), "## 简要概念\n"; got != want {
+			t.Fatalf("typing after Home = %q, want %q", got, want)
+		}
+
+		st.Select(strings.Index(st.Buffer.String(), "概念"), strings.Index(st.Buffer.String(), "概念"))
+		tt.Frame()
+		tt.Key(ui.Shift, ui.KeyHome)
+		tt.Type("核心")
+		if got, want := st.Buffer.String(), "## 核心概念\n"; got != want {
+			t.Fatalf("replacing Shift+Home selection = %q, want %q", got, want)
+		}
+
+		st.Select(strings.Index(st.Buffer.String(), "心"), strings.Index(st.Buffer.String(), "心"))
+		tt.Frame()
+		tt.Key(ui.Shift, ui.KeyLeft)
+		tt.Type("简")
+		if got, want := st.Buffer.String(), "## 简心概念\n"; got != want {
+			t.Fatalf("replacing Shift+Left selection = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("empty_indented_quoted_and_formatted_headings", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, source, typed, want string
+		}{
+			{"empty", "## \n", "概念", "## 概念\n"},
+			{"indented", "  ## 概念\n", "简要", "  ## 简要概念\n"},
+			{"quoted", "> ## 概念\n", "简要", "> ## 简要概念\n"},
+			{"formatted", "## **概念**\n", "简要", "## 简要**概念**\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				a, tt := openLiveReader(t, tc.source)
+				st := a.ActiveTab().Editor
+				st.Select(0, 0)
+				tt.Frame()
+				tt.Type(tc.typed)
+				if got := st.Buffer.String(); got != tc.want {
+					t.Fatalf("typing at start of %s heading = %q, want %q", tc.name, got, tc.want)
+				}
+				if style, ok := liveLineStyle(st, 0); !ok || style.Font.Size != liveHeading(th, 0, 2).Font.Size {
+					t.Fatalf("%s heading style lost after typing: %+v", tc.name, style)
+				}
+			})
+		}
+	})
+
+	t.Run("left_arrow_then_delete_still_removes_hashes", func(t *testing.T) {
+		for _, key := range []ui.Key{ui.KeyBackspace, ui.KeyDelete} {
+			for level := 1; level <= 6; level++ {
+				source := strings.Repeat("#", level) + " 概念\n"
+				a, tt := openLiveReader(t, source)
+				st := a.ActiveTab().Editor
+				st.Select(strings.Index(source, "念"), strings.Index(source, "念"))
+				tt.Frame()
+				tt.Key(0, ui.KeyLeft)
+				tt.Key(0, key)
+				if got, want := st.Buffer.String(), "概念\n"; got != want {
+					t.Fatalf("key %v after Left on H%d = %q, want %q", key, level, got, want)
+				}
+				if got := st.Cursor(); got != 0 {
+					t.Fatalf("caret after key %v on H%d = %d, want 0", key, level, got)
+				}
+			}
+		}
+	})
+}
+
 func TestLiveReaderFormatShortcuts(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, want string

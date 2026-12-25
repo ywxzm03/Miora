@@ -299,8 +299,8 @@ func TestEditOutlineClickScrollsSmoothly(t *testing.T) {
 	if err := tt.Click("第二节"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ed.CursorPos(); got != (editor.Pos{Line: line}) {
-		t.Fatalf("editor cursor after outline click = %+v, want start of line %d", got, line)
+	if got, want := ed.CursorPos(), (editor.Pos{Line: line, Col: len("# ")}); got != want {
+		t.Fatalf("editor cursor after outline click = %+v, want %+v", got, want)
 	}
 	start := ed.ScrollY()
 	tt.Advance(64 * time.Millisecond)
