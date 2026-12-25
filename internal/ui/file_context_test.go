@@ -1097,6 +1097,177 @@ func TestFileTreeFocusAfterCreateRenameAndOpenFolder(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestFileTreeSelectionPillGlidesAndRespectsReduceMotion(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"alpha.md", "beta.md", "gamma.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	t.Cleanup(tt.Close)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("gamma.md") })
+	tt.Advance(220 * time.Millisecond)
+
+	if err := tt.Click("alpha.md"); err != nil {
+		t.Fatal(err)
+	}
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
+	tt.Advance(220 * time.Millisecond)
+
+	gammaRow, ok := tt.AccessByRole(ui.RoleButton, "gamma.md")
+	if !ok {
+		t.Fatal("missing gamma.md row")
+	}
+	sampleX := int(gammaRow.Bounds.X + gammaRow.Bounds.W - 8)
+	sampleY := int(gammaRow.Bounds.Center().Y)
+	wantSel := mioraLightUITheme.Resolve(appPalette.SelectionBg)
+	selRGBA := color.RGBA{R: wantSel.R, G: wantSel.G, B: wantSel.B, A: wantSel.A}
+
+	// Move selection via keyboard so hover tint does not overlap the sampled pixel.
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyDown)
+	if !tt.Animating() {
+		t.Fatal("changing file tree selection should animate the selection pill")
+	}
+	tt.Advance(40 * time.Millisecond)
+	if got := tt.Image().RGBAAt(sampleX, sampleY); got == selRGBA {
+		t.Fatalf("selection pill jumped immediately to gamma.md before settling: %v", got)
+	}
+	tt.Advance(220 * time.Millisecond)
+	if got := tt.Image().RGBAAt(sampleX, sampleY); got != selRGBA {
+		t.Fatalf("selection pill did not settle on gamma.md: got %v, want %v", got, selRGBA)
+	}
+
+	tt.SetReduceMotion(true)
+	alphaRow, ok := tt.AccessByRole(ui.RoleButton, "alpha.md")
+	if !ok {
+		t.Fatal("missing alpha.md row")
+	}
+	tt.Key(0, ui.KeyUp)
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	if got := tt.Image().RGBAAt(int(alphaRow.Bounds.X+alphaRow.Bounds.W-8), int(alphaRow.Bounds.Center().Y)); got != selRGBA {
+		t.Fatalf("reduced-motion selection did not settle immediately on alpha.md: got %v, want %v", got, selRGBA)
+	}
+
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestFileTreeInlineValidationKeepsEditorOpenOnDuplicateName(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"alpha.md", "beta.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	t.Cleanup(tt.Close)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("alpha.md") && tt.HasText("beta.md") })
+	tt.Advance(220 * time.Millisecond)
+
+	// 1. Duplicate name during draft creation keeps input focused and increments RenameErrorSeq.
+	if err := tt.RightClick(filepath.Base(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(createFile); err != nil {
+		t.Fatal(err)
+	}
+	waitFileDraft(t, tt, "Untitled.md")
+	beforeSeq := a.RenameErrorSeq.Peek()
+	tt.Type("alpha")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return a.RenameErrorSeq.Peek() > beforeSeq })
+	if a.RenamingPath.Peek() == "" {
+		t.Fatal("duplicate draft name should keep inline input open")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("gamma.md")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("gamma.md") })
+
+	// 2. Duplicate name during inline rename keeps input open so user can correct it without losing input.
+	tt.Advance(220 * time.Millisecond)
+	if err := tt.RightClick("beta.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("重命名"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() != "" })
+	beforeSeq = a.RenameErrorSeq.Peek()
+	tt.Type("alpha")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return a.RenameErrorSeq.Peek() > beforeSeq })
+	if a.RenamingPath.Peek() == "" {
+		t.Fatal("duplicate rename should keep inline input open for correction")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("delta.md")
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("delta.md") })
+
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestFileTreeDeleteFocusesSiblingThenParent(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "chapter")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"01.md", "02.md", "03.md"} {
+		if err := os.WriteFile(filepath.Join(sub, name), []byte("# "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	t.Cleanup(tt.Close)
+	a.OpenFolderPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("chapter") })
+	if err := tt.Click("chapter"); err != nil {
+		t.Fatal(err)
+	}
+	waitApp(t, tt, func() bool { return tt.HasText("03.md") })
+	tt.Advance(220 * time.Millisecond)
+
+	// Deleting middle sibling (02.md) shows relative path in dialog and moves focus to next sibling (03.md).
+	if err := tt.Click("02.md"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyBackspace)
+	if !tt.HasText(filepath.Join("chapter", "02.md")) {
+		t.Fatalf("expected relative path in delete dialog, texts=%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return !tt.HasText("02.md") && fileTreeRowFocused(tt, "03.md") })
+
+	// Deleting last sibling (03.md) moves focus to previous sibling (01.md).
+	tt.Advance(220 * time.Millisecond)
+	tt.Key(ui.Cmd, ui.KeyBackspace)
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return !tt.HasText("03.md") && fileTreeRowFocused(tt, "01.md") })
+
+	// Deleting the remaining child (01.md) returns focus to its parent folder (chapter).
+	tt.Advance(220 * time.Millisecond)
+	tt.Key(ui.Cmd, ui.KeyBackspace)
+	tt.Key(0, ui.KeyEnter)
+	waitApp(t, tt, func() bool { return !tt.HasText("01.md") && fileTreeRowFocused(tt, "chapter") })
+
+	assertNoReactiveIssues(t, tt)
+}
+
 func fileTreeRowFocused(tt *ui.Tester, name string) bool {
 	row, ok := tt.AccessByRole(ui.RoleButton, name)
 	return ok && row.Focused

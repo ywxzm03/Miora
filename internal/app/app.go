@@ -42,6 +42,7 @@ type App struct {
 	FileTreeFocus     *ui.Signal[string]
 	FileTreeSelected  *ui.Signal[string]
 	RenamingPath      *ui.Signal[string]
+	RenameErrorSeq    *ui.Signal[uint64]
 	RecentItems       *ui.Signal[[]RecentItem]
 	ScanTruncated     *ui.Signal[bool]
 	StatusMessage     *ui.Signal[string]
@@ -75,6 +76,7 @@ type App struct {
 	opening                 map[*pendingOpen]struct{}
 	renames                 []*pendingRename
 	fileDraft               *fileDraft
+	draftSeq                uint64
 	savingPaths             map[*Tab]string
 	saveFunc                func(path string, content []byte) (fileio.FileStamp, error)
 	postMu                  sync.RWMutex
@@ -144,6 +146,7 @@ func New(cfg Config) *App {
 		FileTreeFocus:           ui.NewSignal(""),
 		FileTreeSelected:        ui.NewSignal(""),
 		RenamingPath:            ui.NewSignal(""),
+		RenameErrorSeq:          ui.NewSignal[uint64](0),
 		RecentItems:             ui.NewSignalFunc(initialRecent, nil),
 		ScanTruncated:           ui.NewSignal(false),
 		StatusMessage:           ui.NewSignal(""),

@@ -106,19 +106,27 @@ func (a *App) ImportPath(path string) {
 
 // RemoveNoteRoot 将顶层挂载项从常驻笔记区移除，不删除磁盘文件，不关闭已打开标签。
 func (a *App) RemoveNoteRoot(path string) {
+	nextSelected, moveSelection := a.removalFallback(path, true)
 	if !a.workspace.RemoveNote(path) {
 		return
 	}
 	a.persistNotes()
 	a.RebuildFileRows()
+	if moveSelection {
+		a.applyRemovalSelection(nextSelected)
+	}
 }
 
 // RemoveTempRoot 将顶层挂载项从临时打开区移除，不删除磁盘文件，不关闭已打开标签。
 func (a *App) RemoveTempRoot(path string) {
+	nextSelected, moveSelection := a.removalFallback(path, true)
 	if !a.workspace.RemoveTemp(path) {
 		return
 	}
 	a.RebuildFileRows()
+	if moveSelection {
+		a.applyRemovalSelection(nextSelected)
+	}
 }
 
 // ClearTempRoots 清空临时打开区的全部条目。
@@ -188,6 +196,11 @@ func (a *App) CancelRename(path string) {
 	if a.RenamingPath.Peek() == path {
 		a.RenamingPath.Set("")
 	}
+}
+
+func (a *App) notifyRenameError(message string) {
+	a.RenameErrorSeq.Update(func(v uint64) uint64 { return v + 1 })
+	a.NotifyStatus(message)
 }
 
 // CreateUntitledItemIn 在已挂载目录中发起行内新建
@@ -388,19 +401,21 @@ func (a *App) RenameWorkspaceItem(oldPath, newName string, directory bool) {
 		}
 		a.post(func() {
 			defer a.finishRename(rename)
-			a.CancelRename(oldPath)
-			a.CancelRename(oldCanon)
 			if err != nil {
 				switch {
 				case errors.Is(err, fileio.ErrInvalidEntryName):
-					a.NotifyStatus(l10n.T("请输入有效的名称"))
+					a.notifyRenameError(l10n.T("请输入有效的名称"))
 				case errors.Is(err, fs.ErrExist):
-					a.NotifyStatus(l10n.T("当前文件夹已有同名项目"))
+					a.notifyRenameError(l10n.T("当前文件夹已有同名项目"))
 				default:
+					a.CancelRename(oldPath)
+					a.CancelRename(oldCanon)
 					a.NotifyStatus(l10n.F("重命名失败：%s", err.Error()))
 				}
 				return
 			}
+			a.CancelRename(oldPath)
+			a.CancelRename(oldCanon)
 			if newCanon != oldCanon {
 				for request := range a.opening {
 					if path, ok := remapPath(request.path, oldCanon, newCanon, directory); ok {
@@ -437,6 +452,7 @@ func (a *App) DeleteWorkspaceItem(targetPath string, directory bool, done func(e
 		err := fileio.DeleteWorkspaceItem(targetCanon, directory)
 		a.post(func() {
 			if err == nil {
+				nextSelected, moveSelection := a.removalFallback(targetCanon, directory)
 				a.closeTabsUnder(targetCanon, directory)
 				a.RemoveRecentItem(targetCanon)
 				if a.workspace.HandleDeletedPath(targetCanon, directory) {
@@ -450,8 +466,8 @@ func (a *App) DeleteWorkspaceItem(targetPath string, directory bool, done func(e
 					a.FileTreeFocus.Set("")
 					a.FileTreeSelected.Set("")
 					a.RebuildFileRows()
-				} else if a.FileTreeSelected.Peek() == targetCanon {
-					a.focusFileTree(filepath.Dir(targetCanon))
+				} else if moveSelection {
+					a.applyRemovalSelection(nextSelected)
 				}
 			}
 			done(err)
@@ -520,14 +536,28 @@ func remapPath(p, oldPath, newPath string, directory bool) (string, bool) {
 
 func (a *App) RebuildFileRows() {
 	draftPath := ""
+	var draftID uint64
 	if draft := a.fileDraft; draft != nil && draft.path != "" {
 		if a.RenamingPath.Peek() == draft.path {
 			draftPath = draft.path
+			draftID = draft.id
 		} else {
 			a.fileDraft = nil
 		}
 	}
 	notes, temps, all := a.workspace.VisibleSections(a.SearchQuery.Peek(), draftPath)
+	if draftID != 0 {
+		stampDraftID := func(rows []workspace.FileTreeRow) {
+			for i := range rows {
+				if rows[i].IsDraft {
+					rows[i].DraftID = draftID
+				}
+			}
+		}
+		stampDraftID(notes)
+		stampDraftID(temps)
+		stampDraftID(all)
+	}
 	draftHidden := draftPath != "" && !slices.ContainsFunc(all, func(row workspace.FileTreeRow) bool { return row.IsDraft })
 	if draftHidden {
 		a.fileDraft = nil
@@ -541,6 +571,77 @@ func (a *App) RebuildFileRows() {
 	if draftHidden && a.FileTreeSelected.Peek() == draftPath {
 		a.focusFileTree(filepath.Dir(draftPath))
 	}
+}
+
+// removalFallback 在删除或移除前，优先挑选同级相邻行（否则退回父级或最近保留行）。
+func (a *App) removalFallback(targetPath string, directory bool) (string, bool) {
+	selected := a.FileTreeSelected.Peek()
+	if selected == "" {
+		return "", false
+	}
+	if _, affected := remapPath(selected, targetPath, targetPath, directory); !affected {
+		return "", false
+	}
+	rows := a.FileRows.Peek()
+	idx := -1
+	for i, row := range rows {
+		if row.Path == targetPath {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return filepath.Dir(targetPath), true
+	}
+	target := rows[idx]
+	survives := func(row workspace.FileTreeRow) bool {
+		_, removed := remapPath(row.Path, targetPath, targetPath, directory)
+		return !removed
+	}
+	for i := idx + 1; i < len(rows); i++ {
+		row := rows[i]
+		if !survives(row) {
+			continue
+		}
+		if row.Section != target.Section || row.Depth < target.Depth {
+			break
+		}
+		if row.Depth == target.Depth {
+			return row.Path, true
+		}
+	}
+	for i := idx - 1; i >= 0; i-- {
+		row := rows[i]
+		if !survives(row) {
+			continue
+		}
+		if row.Section != target.Section {
+			break
+		}
+		if row.Depth <= target.Depth {
+			return row.Path, true
+		}
+	}
+	for i := idx + 1; i < len(rows); i++ {
+		if survives(rows[i]) {
+			return rows[i].Path, true
+		}
+	}
+	for i := idx - 1; i >= 0; i-- {
+		if survives(rows[i]) {
+			return rows[i].Path, true
+		}
+	}
+	return "", true
+}
+
+func (a *App) applyRemovalSelection(nextPath string) {
+	if nextPath == "" {
+		a.FileTreeFocus.Set("")
+		a.FileTreeSelected.Set("")
+		return
+	}
+	a.focusFileTree(nextPath)
 }
 
 // focusFileTree keeps keyboard focus in the file tree after opening or changing a workspace item.

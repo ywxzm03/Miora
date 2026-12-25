@@ -3,6 +3,7 @@ package ui
 import (
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -14,7 +15,47 @@ import (
 	"github.com/ywxzm03/Miora/internal/workspace"
 )
 
-var openInFileManager = platform.OpenInFileManager
+var (
+	openInFileManager = platform.OpenInFileManager
+
+	inlineInputFocusBorder = ld("#3B82F6", "#60A5FA")
+	inlineInputFocusGlow   = s.LightDark(s.RGBA(59, 130, 246, 0.16), s.RGBA(96, 165, 250, 0.22))
+	inlineInputDangerGlow  = s.LightDark(s.RGBA(220, 38, 38, 0.16), s.RGBA(248, 113, 113, 0.22))
+
+	inlineInputTransition = &ui.Transition{
+		Colors:    true,
+		Shadow:    true,
+		Opacity:   true,
+		Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut},
+	}
+
+	inlineErrorShakeFrames = []ui.Keyframe{
+		{At: 0, Value: 0},
+		{At: 40 * time.Millisecond, Value: -3.5, Ease: ui.EaseOut},
+		{At: 90 * time.Millisecond, Value: 3, Ease: ui.EaseInOut},
+		{At: 140 * time.Millisecond, Value: -2, Ease: ui.EaseInOut},
+		{At: 190 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
+		{At: 230 * time.Millisecond, Value: 0, Ease: ui.EaseOut},
+	}
+
+	deleteDialogMotion = s.Of(
+		ui.Animate(&ui.Transition{
+			Opacity:      true,
+			Pose:         true,
+			Animation:    ui.Animation{Duration: 170 * time.Millisecond, Ease: ui.EaseOut},
+			ExitDuration: 120 * time.Millisecond,
+			ExitEase:     ui.EaseOut,
+		}),
+		s.Enter(s.Opacity(0), s.Scale(0.96), s.Translate(0, 4)),
+		s.Exit(s.Opacity(0), s.Scale(0.97), s.Translate(0, 2)),
+	)
+
+	dialogButtonMotion = ui.Animate(&ui.Transition{
+		Colors:    true,
+		Pose:      true,
+		Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut},
+	})
+)
 
 type fileActionTarget struct {
 	Path    string
@@ -26,18 +67,25 @@ type fileActionTarget struct {
 }
 
 type fileTreeDialogs struct {
-	deleting *ui.Signal[fileActionTarget]
+	deleting     *ui.Signal[fileActionTarget]
+	deletingBusy *ui.Signal[bool]
 }
 
 func newFileTreeDialogs() *fileTreeDialogs {
 	return &fileTreeDialogs{
-		deleting: ui.NewSignal(fileActionTarget{}),
+		deleting:     ui.NewSignal(fileActionTarget{}),
+		deletingBusy: ui.NewSignal(false),
 	}
 }
 
 func mountFileTreeDialogs(a *app.App, d *fileTreeDialogs) {
+	ui.Watch(d.deleting.Get, func(cur, prev fileActionTarget) {
+		if prev.Path != "" && cur.Path == "" && d.deletingBusy.Peek() {
+			d.deleting.Set(prev)
+		}
+	})
 	ui.DialogFor(d.deleting, func(target fileActionTarget, panel ui.Element) {
-		workspaceDeleteDialog(a, d.deleting, target, panel)
+		workspaceDeleteDialog(a, d, target, panel)
 	})
 }
 
@@ -140,17 +188,29 @@ func fileCreateBaseDir(row workspace.FileTreeRow) string {
 // fileInlineRenameInput 在文件树当前行内原地编辑文件或文件夹名称
 func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 	draft := ui.NewSignal(row.Name)
-	finished := false
+	invalid := ui.NewSignal(false)
+	shakeX := ui.NewAnimated(0, ui.Animation{})
+	submitting := false
+	lastErrorSeq := a.RenameErrorSeq.Peek()
+
+	ui.Watch(a.RenameErrorSeq.Get, func(seq, _ uint64) {
+		if seq == 0 || seq == lastErrorSeq {
+			return
+		}
+		lastErrorSeq = seq
+		submitting = false
+		invalid.Set(true)
+		shakeX.Play(inlineErrorShakeFrames)
+	})
 
 	cancel := func() {
 		if row.IsDraft {
 			a.CancelFileDraft(row.Path)
 			return
 		}
-		if finished {
+		if submitting {
 			return
 		}
-		finished = true
 		a.CancelRename(row.Path)
 	}
 	commit := func() {
@@ -158,19 +218,20 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 			a.CommitFileDraft(row.Path, draft.Peek())
 			return
 		}
-		if finished {
+		if submitting {
 			return
 		}
-		finished = true
 		next := strings.TrimSpace(draft.Peek())
 		if next == "" || next == row.Name {
 			a.CancelRename(row.Path)
 			return
 		}
+		submitting = true
 		a.RenameWorkspaceItem(row.Path, next, row.IsDir)
 	}
 
 	in := ui.TextInputBase(draft).
+		OnChange(func() { invalid.Set(false) }).
 		OnSubmit(commit).
 		OnTextKey(func(k ui.TextKey) bool {
 			switch k.Key {
@@ -191,21 +252,42 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 		s.Grow(1),
 		s.MinWidth(0),
 		s.Height(22),
-		s.Padding(1, 6),
+		s.Padding(0, 6),
 		s.Radius(5),
 		s.Overflow(s.Clip),
 		s.Background(appPalette.SurfaceElevated),
-		s.BorderWidth(1.5),
-		s.BorderColor(popoverMenuAccentBlue),
+		s.BorderWidth(1),
+		s.BorderStyle(s.Solid),
 		s.FontSize(13),
 		s.FontWeight(s.Weight(400)),
 		s.TextColor(appPalette.TextPrimary),
 		s.CaretColor(appPalette.TextPrimary),
+		s.Dynamic(func() s.Attr {
+			if invalid.Get() {
+				return s.Of(
+					s.BorderColor(appPalette.DangerText),
+					s.Shadow(s.BoxShadow{Spread: 2, Color: inlineInputDangerGlow}),
+				)
+			}
+			return s.Of(
+				s.BorderColor(inlineInputFocusBorder),
+				s.Shadow(s.BoxShadow{Spread: 2, Color: inlineInputFocusGlow}),
+			)
+		}),
+		ui.Animate(inlineInputTransition),
+		s.Enter(s.Opacity(0)),
+		ui.LivePose(ui.AnimatedPose{X: shakeX}),
 	)
 	if row.IsDraft {
 		in.OnPressOutside(cancel)
 	} else {
-		in.OnPressOutside(commit)
+		in.OnPressOutside(func() {
+			if invalid.Peek() {
+				cancel()
+				return
+			}
+			commit()
+		})
 	}
 	in.Focus()
 	in.SetTextSelection(0, renameSelectionEnd(row.Name, row.IsDir))
@@ -233,17 +315,24 @@ func relativeWorkspacePath(root, target string) string {
 	return rel
 }
 
-func workspaceDeleteDialog(a *app.App, deleting *ui.Signal[fileActionTarget], target fileActionTarget, panel ui.Element) {
+func workspaceDeleteDialog(a *app.App, d *fileTreeDialogs, target fileActionTarget, panel ui.Element) {
 	failure := ui.NewSignal("")
-	busy := ui.NewSignal(false)
+	busy := d.deletingBusy
 	closed := false
 	ui.OnCleanup(func() { closed = true })
 
 	title := l10n.T("删除文件")
-	message := l10n.F("确定要删除「%s」吗？此操作无法撤销。", target.Name)
+	message := l10n.T("此操作将永久删除磁盘上的文件，且无法撤销。")
 	if target.IsDir {
 		title = l10n.T("删除文件夹")
-		message = l10n.F("确定要删除文件夹「%s」及其全部内容吗？此操作无法撤销。", target.Name)
+		message = l10n.T("此操作将永久删除该文件夹及其全部内容，且无法撤销。")
+	}
+
+	subtitle := ""
+	if root, rootIsDir, _, ok := a.RootForPath(target.Path); ok && rootIsDir {
+		if rel := relativeWorkspacePath(root, target.Path); rel != "" && rel != "." && rel != target.Name {
+			subtitle = rel
+		}
 	}
 
 	confirm := func() {
@@ -253,21 +342,22 @@ func workspaceDeleteDialog(a *app.App, deleting *ui.Signal[fileActionTarget], ta
 		busy.Set(true)
 		failure.Set("")
 		a.DeleteWorkspaceItem(target.Path, target.IsDir, func(err error) {
+			busy.Set(false)
 			if closed {
 				return
 			}
-			busy.Set(false)
 			if err != nil {
 				failure.Set(l10n.F("删除失败：%s", err.Error()))
 				return
 			}
-			deleting.Set(fileActionTarget{})
+			d.deleting.Set(fileActionTarget{})
 		})
 	}
 
+	cardBg := ld("#F5F5F7", "#2F2F34")
 	panel.Label(title).Style(
-		s.Width(360),
-		s.Padding(20),
+		s.Width(372),
+		s.Padding(20, 22, 18, 22),
 		s.Gap(12),
 		s.Radius(14),
 		s.Background(appPalette.SurfaceElevated),
@@ -275,28 +365,92 @@ func workspaceDeleteDialog(a *app.App, deleting *ui.Signal[fileActionTarget], ta
 		s.BorderStyle(s.Solid),
 		s.BorderColor(appPalette.PopoverBorder),
 		popoverElevation(),
+		deleteDialogMotion,
 	).Children(func() {
-		ui.Text(title).Style(s.FontSize(15.5), s.FontWeight(s.Semibold), s.TextColor(appPalette.TextPrimary))
-		ui.Text(message).Style(s.FontSize(13), s.TextColor(appPalette.TextSecondary), s.LineHeight(1.5))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(title).Style(
+				s.FontSize(15.5),
+				s.FontWeight(s.Semibold),
+				s.TextColor(appPalette.TextPrimary),
+			)
+			ui.Text(message).Style(
+				s.FontSize(13),
+				s.LineHeight(1.5),
+				s.TextColor(appPalette.TextSecondary),
+			)
+		})
+
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Align(s.Center),
+			s.Gap(9),
+			s.Padding(9, 11),
+			s.Radius(appPalette.CardRadius),
+			s.Background(cardBg),
+		).Children(func() {
+			if target.IsDir {
+				icon := iconFolder
+				iconColor := appPalette.FolderIcon
+				if target.Section == workspace.SectionTemp {
+					icon = iconFolderOutline
+					iconColor = appPalette.TextMuted
+				}
+				ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(iconColor), s.NoShrink(true))
+			} else {
+				ui.Icon(iconDoc).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
+			}
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+				ui.Text(target.Name).Style(
+					s.FontSize(13),
+					s.FontWeight(s.Weight(500)),
+					s.TextColor(appPalette.TextPrimary),
+					s.SingleLine(true),
+					s.Ellipsis("…"),
+				)
+				if subtitle != "" {
+					ui.Text(subtitle).Style(
+						s.FontSize(11.5),
+						s.TextColor(appPalette.TextMuted),
+						s.SingleLine(true),
+						s.Ellipsis("…"),
+					)
+				}
+			})
+		})
+
 		ui.Show(func() bool { return failure.Get() != "" }, func() {
 			ui.Text(failure).Style(s.TextColor(appPalette.DangerText), s.FontSize(12))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.MarginTop(4)).Children(func() {
 			ui.Button(l10n.T("取消")).Disabled(busy).Style(
+				s.Padding(6, 14),
 				s.Radius(appPalette.CardRadius),
 				s.Background(appPalette.ControlBg),
 				s.BorderWidth(1),
 				s.BorderColor(appPalette.ButtonBorder),
+				s.FontSize(13),
+				s.FontWeight(s.Weight(500)),
 				s.TextColor(appPalette.TextPrimary),
 				s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
 				s.Pressed(s.Background(appPalette.ControlPressedBg), s.Scale(0.97)),
-			).OnClick(func() { deleting.Set(fileActionTarget{}) })
-			ui.Button(l10n.T("确认删除")).Disabled(busy).Style(
+				dialogButtonMotion,
+			).OnClick(func() { d.deleting.Set(fileActionTarget{}) })
+			ui.Button(func() string {
+				if busy.Get() {
+					return l10n.T("删除中…")
+				}
+				return l10n.T("确认删除")
+			}).Disabled(busy).Style(
+				s.Padding(6, 14),
 				s.Radius(appPalette.CardRadius),
-				s.Background(s.Hex("#DC2626")),
+				s.Background(ld("#DC2626", "#E03E3E")),
+				s.BorderWidth(0),
+				s.FontSize(13),
+				s.FontWeight(s.Weight(500)),
 				s.TextColor(s.RGB(255, 255, 255)),
-				s.Hover(s.Background(s.Hex("#B91C1C"))),
-				s.Pressed(s.Background(s.Hex("#991B1B")), s.Scale(0.97)),
+				s.Hover(s.Background(ld("#B91C1C", "#DC2626"))),
+				s.Pressed(s.Background(ld("#991B1B", "#B91C1C")), s.Scale(0.97)),
+				dialogButtonMotion,
 			).OnClick(confirm).Focus()
 		})
 	})

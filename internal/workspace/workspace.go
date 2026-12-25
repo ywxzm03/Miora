@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,6 +56,7 @@ type FileTreeRow struct {
 	IsRoot      bool
 	Missing     bool
 	IsDraft     bool // 仅用于展示的待命名文件
+	DraftID     uint64
 	IsDir       bool
 	HasChildren bool
 	Expanded    bool
@@ -66,7 +68,7 @@ type FileTreeRow struct {
 // Key 返回区分分区与视图的稳定行标识，避免迁移或搜索切换时发生键/焦点冲突。
 func (r FileTreeRow) Key() string {
 	if r.IsDraft {
-		return "draft:" + sectionKey(r.Section, r.Path)
+		return fmt.Sprintf("draft:%d:%s", r.DraftID, sectionKey(r.Section, r.Path))
 	}
 	if r.SearchHit {
 		return "s:" + r.Path

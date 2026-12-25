@@ -17,28 +17,67 @@ const (
 	fileRowDoubleClickWindow = 200 * time.Millisecond
 	fileFolderRowHeight      = float32(30)
 	fileDocumentRowHeight    = float32(30)
+	filePillHeight           = float32(28)
+	fileSectionDividerHeight = float32(28)
 )
 
-var fileTreeFoldTransition = &ui.Transition{
-	Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut},
-}
+var (
+	fileTreeFoldTransition = &ui.Transition{
+		Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut},
+	}
 
-var fileTreeFoldStyle = s.Of(
-	ui.Animate(fileTreeFoldTransition),
-	s.Enter(s.Collapse(true)),
-	s.Exit(s.Collapse(true)),
+	fileTreeFoldStyle = s.Of(
+		ui.Animate(fileTreeFoldTransition),
+		s.Enter(s.Collapse(true), s.Opacity(0)),
+		s.Exit(s.Collapse(true), s.Opacity(0)),
+	)
+
+	fileTreeSelectionPillTransition = &ui.Transition{
+		Position:  true,
+		Width:     true,
+		Colors:    true,
+		Opacity:   true,
+		Animation: ui.Animation{Duration: 170 * time.Millisecond, Ease: ui.EaseOut},
+	}
+
+	fileTreeRowColorTransition = ui.Animate(&ui.Transition{
+		Colors:    true,
+		Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut},
+	})
+
+	fileTreeScrollMotion = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
 )
 
 var fileDocumentPillStyle = s.Of(
 	s.Grow(1),
 	s.MinWidth(0),
-	s.Height(28),
+	s.Height(filePillHeight),
 	s.Padding(0, 6, 0, 9),
 	s.Gap(7),
 	s.Align(s.Center),
 	s.Radius(appPalette.RowRadius),
 	s.Cursor(s.CursorPointer),
 )
+
+func fileTreePillStyle(selected bool, base s.Attr) s.Attr {
+	if selected {
+		return s.Of(
+			base,
+			fileTreeRowColorTransition,
+			s.Background(s.Transparent),
+			s.TextColor(appPalette.TextPrimary),
+			s.Pressed(s.Background(appPalette.PressedBg.Alpha(0.45))),
+		)
+	}
+	return s.Of(
+		base,
+		fileTreeRowColorTransition,
+		s.Background(s.Transparent),
+		s.TextColor(appPalette.TextSecondary),
+		s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary)),
+		s.Pressed(s.Background(appPalette.PressedBg), s.TextColor(appPalette.TextPrimary)),
+	)
+}
 
 type fileRowClickTracker struct {
 	path string
@@ -182,19 +221,22 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 					s.MinHeight(0),
 					s.Padding(4, 8, 14, 10),
 				).Children(func() {
-					ui.Show(searching, func() {
-						ui.ForStore(a.FileRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
-							fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
-						})
-					}, func() {
-						ui.ForStore(a.NoteRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
-							fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
-						})
-						ui.Show(func() bool { return len(a.NoteRows.Get()) > 0 && len(a.TempRows.Get()) > 0 }, func() {
-							tempSectionDivider(a)
-						})
-						ui.ForStore(a.TempRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
-							fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
+					ui.Column().Style(s.Width(s.Fill)).Children(func() {
+						fileSelectionPill(a, searching, dialogs)
+						ui.Show(searching, func() {
+							ui.ForStore(a.FileRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
+								fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
+							})
+						}, func() {
+							ui.ForStore(a.NoteRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
+								fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
+							})
+							ui.Show(func() bool { return len(a.NoteRows.Get()) > 0 && len(a.TempRows.Get()) > 0 }, func() {
+								tempSectionDivider(a)
+							})
+							ui.ForStore(a.TempRows, func(r workspace.FileTreeRow) string { return r.Key() }, func(row *ui.Store[workspace.FileTreeRow]) {
+								fileRowView(c, a, row, isSelected, isRenaming, dialogs, menuOpeners, clicks)
+							})
 						})
 					})
 				})
@@ -205,12 +247,107 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 	})
 }
 
+// fileSelectionPill 在文件树背后用同一个胶囊平滑跟随当前选中项，并在删除确认时提示目标行。
+func fileSelectionPill(a *app.App, searching func() bool, dialogs *fileTreeDialogs) {
+	type selectionPos struct {
+		top      float32
+		depth    int
+		found    bool
+		missing  bool
+		deleting bool
+	}
+	pillOffset := (fileDocumentRowHeight - filePillHeight) / 2
+	pos := ui.NewMemo(func() selectionPos {
+		selectedPath := a.FileTreeSelected.Get()
+		if selectedPath == "" {
+			selectedPath = a.ActiveTabID.Get()
+		}
+		if selectedPath == "" {
+			return selectionPos{}
+		}
+		deletingPath := dialogs.deleting.Get().Path
+		if searching() {
+			for i, row := range a.FileRows.Get() {
+				if row.Path == selectedPath {
+					return selectionPos{
+						top:      float32(i)*fileDocumentRowHeight + pillOffset,
+						depth:    row.Depth,
+						found:    true,
+						missing:  row.Missing,
+						deleting: deletingPath != "" && deletingPath == row.Path,
+					}
+				}
+			}
+			return selectionPos{}
+		}
+		notes := a.NoteRows.Get()
+		for i, row := range notes {
+			if row.Path == selectedPath {
+				return selectionPos{
+					top:      float32(i)*fileDocumentRowHeight + pillOffset,
+					depth:    row.Depth,
+					found:    true,
+					missing:  row.Missing,
+					deleting: deletingPath != "" && deletingPath == row.Path,
+				}
+			}
+		}
+		temps := a.TempRows.Get()
+		baseY := float32(len(notes)) * fileDocumentRowHeight
+		if len(notes) > 0 && len(temps) > 0 {
+			baseY += fileSectionDividerHeight
+		}
+		for i, row := range temps {
+			if row.Path == selectedPath {
+				return selectionPos{
+					top:      baseY + float32(i)*fileDocumentRowHeight + pillOffset,
+					depth:    row.Depth,
+					found:    true,
+					missing:  row.Missing,
+					deleting: deletingPath != "" && deletingPath == row.Path,
+				}
+			}
+		}
+		return selectionPos{}
+	})
+
+	ui.Show(func() bool { return pos.Get().found }, func() {
+		ui.Box().PassThrough(true).Style(
+			s.Position(s.Absolute),
+			s.Top(func() float32 { return pos.Get().top }),
+			s.Left(func() float32 { return float32(pos.Get().depth) * fileGuideSpec.indent }),
+			s.Right(0),
+			s.Height(filePillHeight),
+			s.Radius(appPalette.RowRadius),
+			s.BorderWidth(1),
+			s.BorderStyle(s.Solid),
+			s.Dynamic(func() s.Attr {
+				p := pos.Get()
+				bg := appPalette.SelectionBg
+				border := s.Transparent
+				if p.deleting {
+					bg = appPalette.DangerBg
+					border = appPalette.DangerBorder
+				}
+				opacity := float32(1)
+				if p.missing {
+					opacity = 0.55
+				}
+				return s.Of(s.Background(bg), s.BorderColor(border), s.Opacity(opacity))
+			}),
+			ui.Animate(fileTreeSelectionPillTransition),
+			s.Enter(s.Opacity(0)),
+			s.Exit(s.Opacity(0)),
+		)
+	})
+}
+
 // tempSectionDivider 在笔记区与临时区并存时渲染极简分割线与临时区提示。
 func tempSectionDivider(a *app.App) {
 	hovered := ui.NewSignal(false)
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Height(28),
+		s.Height(fileSectionDividerHeight),
 		s.Padding(8, 4, 2, 4),
 		s.Gap(6),
 		s.Align(s.Center),
@@ -313,9 +450,13 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 	rowData := row.Peek()
 	if rowData.IsDraft {
 		el := fileDocumentRow(row)
+		el.ScrollIntoView(ui.ScrollIntoViewOptions{
+			Animation:        &fileTreeScrollMotion,
+			NearestContainer: true,
+		})
 		el.Children(func() {
 			treeRowIndent(rowData.Depth, fileGuideSpec.indent)
-			ui.Row().Style(selectablePillStyle(true, fileDocumentPillStyle)).Children(func() {
+			ui.Row().Style(fileDocumentPillStyle, s.TextColor(appPalette.TextPrimary)).Children(func() {
 				fileDocumentIcon(rowData.Section)
 				fileInlineRenameInput(a, rowData)
 			})
@@ -386,7 +527,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 		base := s.Of(
 			s.Grow(1),
 			s.MinWidth(0),
-			s.Height(28),
+			s.Height(filePillHeight),
 			s.Padding(0, 6, 0, 2),
 			s.Align(s.Center),
 			s.Radius(appPalette.RowRadius),
@@ -402,13 +543,16 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 			c.Post(func() { menuOpen.Set(true) })
 		}).OnPointer(onRowContextPointer)
 		drawFileTreeGuides(el, row)
+		revealSelectedRow(el, func() bool { return isSelected(rowPath) })
 		el.Children(func() {
 			fileRowMenuAnchor(rowMenu, menuOpen, fileFolderRowHeight)
 			treeRowIndent(rowData.Depth, fileGuideSpec.indent)
 			var pill ui.Element
-			pillEl := ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).Focusable().FocusRing(false).Style(
+			pillEl := ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).AccessSelected(func() bool {
+				return isSelected(rowPath)
+			}).Focusable().FocusRing(false).Style(
 				s.Dynamic(func() s.Attr {
-					st := selectablePillStyle(isSelected(rowPath), base)
+					st := fileTreePillStyle(isSelected(rowPath), base)
 					if missing.Get() {
 						st = s.Of(st, s.Opacity(0.48))
 					}
@@ -481,12 +625,15 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 	el := fileDocumentRow(row).PopoverMenu(func(*ui.Menu) {
 		c.Post(func() { menuOpen.Set(true) })
 	}).OnPointer(onRowContextPointer)
+	revealSelectedRow(el, func() bool { return isSelected(rowPath) })
 	el.Children(func() {
 		fileRowMenuAnchor(rowMenu, menuOpen, fileDocumentRowHeight)
 		treeRowIndent(rowData.Depth, fileGuideSpec.indent)
 		var pill ui.Element
-		pillEl := ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).Focusable().FocusRing(false).Style(s.Dynamic(func() s.Attr {
-			st := selectablePillStyle(isSelected(rowPath), fileDocumentPillStyle)
+		pillEl := ui.Row().Ref(&pill).Role(ui.RoleButton).Label(rowData.Name).AccessSelected(func() bool {
+			return isSelected(rowPath)
+		}).Focusable().FocusRing(false).Style(s.Dynamic(func() s.Attr {
+			st := fileTreePillStyle(isSelected(rowPath), fileDocumentPillStyle)
 			if missing.Get() {
 				st = s.Of(st, s.Opacity(0.48))
 			}
@@ -541,14 +688,25 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 
 func fileDocumentRow(row *ui.Store[workspace.FileTreeRow]) ui.Element {
 	el := ui.Row().Style(
-		s.Width(s.Fill), s.Height(fileDocumentRowHeight), s.Align(s.Center),
+		s.Width(s.Fill),
+		s.Height(fileDocumentRowHeight),
+		s.Align(s.Center),
 		s.Overflow(s.Clip),
+		fileTreeFoldStyle,
 	)
-	if !row.Peek().IsDraft {
-		el.Style(fileTreeFoldStyle)
-	}
 	drawFileTreeGuides(el, row)
 	return el
+}
+
+func revealSelectedRow(el ui.Element, selected func() bool) {
+	ui.Watch(selected, func(on, prev bool) {
+		if on && !prev {
+			el.ScrollIntoView(ui.ScrollIntoViewOptions{
+				Animation:        &fileTreeScrollMotion,
+				NearestContainer: true,
+			})
+		}
+	})
 }
 
 func fileDocumentIcon(section workspace.Section) {

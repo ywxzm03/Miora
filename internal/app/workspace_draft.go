@@ -10,13 +10,15 @@ import (
 )
 
 type fileDraft struct {
+	id        uint64
 	dir, path string
 	creating  bool
 }
 
 // beginFileDraft 展开目标目录并显示待命名文件
 func (a *App) beginFileDraft(dir string) {
-	draft := &fileDraft{dir: dir}
+	a.draftSeq++
+	draft := &fileDraft{id: a.draftSeq, dir: dir}
 	a.fileDraft = draft
 	go func() {
 		path, err := fileio.SuggestUntitledFilePath(dir)
@@ -78,11 +80,11 @@ func (a *App) CommitFileDraft(path, name string) {
 			}
 			switch {
 			case errors.Is(err, fileio.ErrInvalidEntryName):
-				a.NotifyStatus(l10n.T("请输入有效的名称"))
+				a.notifyRenameError(l10n.T("请输入有效的名称"))
 			case errors.Is(err, fs.ErrExist):
-				a.NotifyStatus(l10n.T("当前文件夹已有同名项目"))
+				a.notifyRenameError(l10n.T("当前文件夹已有同名项目"))
 			case err != nil:
-				a.NotifyStatus(l10n.F("新建失败：%s", err.Error()))
+				a.notifyRenameError(l10n.F("新建失败：%s", err.Error()))
 			default:
 				a.fileDraft = nil
 				a.CancelRename(path)

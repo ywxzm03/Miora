@@ -154,11 +154,12 @@ var enCatalog = map[string]string{
 	"暂无大纲":               "No outline",
 	"收起 %s":              "Collapse %s",
 	"展开 %s":              "Expand %s",
-	"删除文件":               "Delete File",
-	"删除文件夹":              "Delete Folder",
-	"确定要删除「%s」吗？此操作无法撤销。":          "Delete \"%s\"? This action cannot be undone.",
-	"确定要删除文件夹「%s」及其全部内容吗？此操作无法撤销。": "Delete folder \"%s\" and all its contents? This action cannot be undone.",
-	"删除失败：%s":   "Delete failed: %s",
+	"删除文件":                    "Delete File",
+	"删除文件夹":                   "Delete Folder",
+	"删除中…":                    "Deleting…",
+	"此操作将永久删除磁盘上的文件，且无法撤销。":     "This will permanently delete the file from disk and cannot be undone.",
+	"此操作将永久删除该文件夹及其全部内容，且无法撤销。": "This will permanently delete the folder and all its contents and cannot be undone.",
+	"删除失败：%s":                 "Delete failed: %s",
 	"打开位置失败：%s": "Failed to open location: %s",
 
 	// Tabs & Header controls
