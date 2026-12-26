@@ -323,9 +323,94 @@ func parseOrderedMarkerColumns(line string) (markerEnd int, ok bool) {
 	return end, true
 }
 
+// listIndentSelection indents or unindents selected list lines using tabs so
+// nested ordered/unordered items always clear parent marker width and renumber.
+func (l *liveReader) listIndentSelection(sel editor.Selection, indent bool) bool {
+	start, end := min(sel.Anchor, sel.Head), max(sel.Anchor, sel.Head)
+	if l.inCode(start) {
+		return false
+	}
+	snap := l.st.Buffer.Snapshot()
+	l.projection.read(snap)
+	fromLine, toLine := snap.LineOf(start), snap.LineOf(end)
+	if end > start && end == snap.LineStart(toLine) && toLine > fromLine {
+		toLine--
+	}
+	markersByLine := map[int]liveMarker{}
+	for _, mark := range l.projection.markers {
+		if !mark.CaretAfter || (!mark.ordered && !mark.unordered && mark.task == parser.NoTask) {
+			continue
+		}
+		ln := snap.LineOf(mark.Start)
+		if ln >= fromLine && ln <= toLine {
+			markersByLine[ln] = mark
+		}
+	}
+	if len(markersByLine) == 0 {
+		return false
+	}
+	if indent {
+		firstMark, ok := markersByLine[fromLine]
+		if !ok {
+			for ln := fromLine; ln <= toLine; ln++ {
+				if m, found := markersByLine[ln]; found {
+					firstMark = m
+					ok = true
+					break
+				}
+			}
+		}
+		if ok {
+			if firstMark.synthetic && !firstMark.canIndent {
+				return true
+			}
+			if !firstMark.synthetic && !listCanIndent(l.projection.doc, snap, firstMark.block) {
+				return true
+			}
+		}
+	}
+	var edits []editor.Edit
+	for ln := fromLine; ln <= toLine; ln++ {
+		text := snap.Line(ln)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		content := snap.LineStart(ln)
+		if prefix, _, quoted := nestedQuoteLineContent(text); quoted {
+			content += len(prefix)
+		}
+		if indent {
+			edits = append(edits, editor.Edit{Start: content, End: content, Text: "\t"})
+			continue
+		}
+		removeLen := 0
+		if mark, ok := markersByLine[ln]; ok {
+			removeLen = listUnindentBytes(l.projection.doc, snap, mark, content)
+		} else if content < snap.LineEnd(ln) && snap.Slice(content, content+1) == "\t" {
+			removeLen = 1
+		}
+		if removeLen > 0 {
+			edits = append(edits, editor.Edit{Start: content, End: content + removeLen})
+		}
+	}
+	if len(edits) == 0 {
+		return true
+	}
+	before := l.captureOrderedListStarts(snap, fromLine, toLine, false)
+	l.st.Buffer.Transact(func() {
+		l.applyMappedEdits(edits)
+		if indent {
+			l.repairIndentedOrderedStart(fromLine)
+		}
+		l.renumberOrderedListsAt(fromLine, toLine, before)
+	})
+	return true
+}
+
 func isOrderedListEditCommand(cmd editor.Command) bool {
 	switch cmd {
 	case editor.Newline,
+		editor.Indent, editor.Outdent,
 		editor.Backspace, editor.Delete,
 		editor.DeleteWordLeft, editor.DeleteWordRight,
 		editor.DeleteSubwordLeft, editor.DeleteSubwordRight,
@@ -334,6 +419,26 @@ func isOrderedListEditCommand(cmd editor.Command) bool {
 		return true
 	}
 	return false
+}
+
+func (l *liveReader) repairIndentedOrderedStart(line int) {
+	snap := l.st.Buffer.Snapshot()
+	if line < 0 || line >= snap.LineCount() {
+		return
+	}
+	l.projection.read(snap)
+	recognized := recognizedListLines(l.projection.doc, snap)
+	if _, ok := recognized[line]; ok {
+		return
+	}
+	info, ok := parseListMarkerLine(snap, line)
+	if !ok || !info.ordered || info.indentBytes == 0 {
+		return
+	}
+	digitsEnd := info.tokenEnd - 1
+	if digitsEnd > info.markerStart && snap.Slice(info.markerStart, digitsEnd) != "1" {
+		l.applyMappedEdits([]editor.Edit{{Start: info.markerStart, End: digitsEnd, Text: "1"}})
+	}
 }
 
 // orderedListInput wraps structural ordered-list edits in a single undo
@@ -392,6 +497,10 @@ func (l *liveReader) orderedListInput(ev editor.InputEvent, cmd editor.Command) 
 			l.renumberOrderedListsAt(min(fromLine, afterLine), max(toLine, afterLine), before)
 		})
 		return true
+	}
+
+	if cmd == editor.Indent || cmd == editor.Outdent {
+		return l.listIndentSelection(sel, cmd == editor.Indent)
 	}
 
 	delStart, delEnd := start, end

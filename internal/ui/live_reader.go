@@ -180,6 +180,9 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 	}
 	sel := l.st.Selection()
 	if sel.Anchor != sel.Head {
+		if indent || shiftUnindent {
+			return l.listIndentSelection(sel, indent)
+		}
 		return false
 	}
 	head := sel.Head

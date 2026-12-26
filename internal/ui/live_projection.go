@@ -1267,7 +1267,7 @@ func updateListStack(stack *[]liveListStackEntry, info liveListLine) {
 		if info.depth > top.depth {
 			break
 		}
-		if info.depth == top.depth && info.indentCols == top.indentCols {
+		if info.depth == top.depth {
 			break
 		}
 		s = s[:len(s)-1]
@@ -1281,7 +1281,7 @@ func updateListStack(stack *[]liveListStackEntry, info liveListLine) {
 		ordered:       info.ordered,
 		marker:        info.marker,
 	}
-	if len(s) > 0 && s[len(s)-1].depth == info.depth && s[len(s)-1].indentCols == info.indentCols {
+	if len(s) > 0 && s[len(s)-1].depth == info.depth {
 		s[len(s)-1] = entry
 	} else {
 		s = append(s, entry)
@@ -1352,7 +1352,7 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSy
 				}
 				if len(stack) > 0 {
 					top := stack[len(stack)-1]
-					if info.indentCols == top.indentCols {
+					if info.indentCols == top.indentCols || (top.depth > 0 && info.indentCols > top.indentCols && info.indentCols < top.contentIndent) {
 						info.depth = top.depth
 						if top.ordered == info.ordered && (!info.ordered || top.marker == info.marker) {
 							info.ordinal = top.ordinal + 1

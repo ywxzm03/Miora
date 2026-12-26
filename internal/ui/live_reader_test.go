@@ -3410,6 +3410,42 @@ func TestLiveReaderOrderedListSourceRenumbering(t *testing.T) {
 		if got := st2.Buffer.String(); got != nested {
 			t.Fatalf("undo after Shift+Tab = %q, want %q", got, nested)
 		}
+
+		// Tab on an empty item below a space-indented nested list renumbers to next sibling.
+		const spaced = "3. 验证与密钥交换：\n   1. 客户端验证证书\n   2. 客户端生成预主密钥\n"
+		a3, tt3 := openLiveReader(t, spaced)
+		st3 := a3.ActiveTab().Editor
+		st3.Select(len(spaced), len(spaced))
+		tt3.Frame()
+		tt3.Type("1.")
+		tt3.Type(" ")
+		tt3.Key(0, ui.KeyTab)
+		if got, want := st3.Buffer.String(), spaced+"\t3. "; got != want {
+			t.Fatalf("Tab on empty item after space-indented nested list = %q, want %q", got, want)
+		}
+
+		// Multi-line selection Tab / Shift+Tab indents and renumbers both nested and outer lists.
+		const multi = "3. 验证与密钥交换：\n4. 客户端验证证书\n5. 客户端生成预主密钥\n6. 双方算出密钥\n7. 结束\n"
+		a4, tt4 := openLiveReader(t, multi)
+		st4 := a4.ActiveTab().Editor
+		snap4 := st4.Buffer.Snapshot()
+		st4.Select(snap4.LineStart(1), snap4.LineEnd(3))
+		tt4.Frame()
+		tt4.Key(0, ui.KeyTab)
+		got4 := st4.Buffer.String()
+		for _, wantLine := range []string{"1. 客户端验证证书", "2. 客户端生成预主密钥", "3. 双方算出密钥", "\n4. 结束\n"} {
+			if !strings.Contains(got4, wantLine) {
+				t.Fatalf("multi-line Tab = %q, missing %q", got4, wantLine)
+			}
+		}
+		tt4.Key(ui.Shift, ui.KeyTab)
+		if got := st4.Buffer.String(); got != multi {
+			t.Fatalf("multi-line Shift+Tab = %q, want %q", got, multi)
+		}
+		tt4.Key(ui.Cmd, ui.KeyZ)
+		if got := st4.Buffer.String(); got != got4 {
+			t.Fatalf("undo after multi-line Shift+Tab = %q, want %q", got, got4)
+		}
 	})
 
 	t.Run("delete_renumbers_and_preserves_custom_start", func(t *testing.T) {
