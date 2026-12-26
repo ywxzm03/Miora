@@ -152,20 +152,20 @@ func listItemMarkerView(th *markdown.Theme, ordered bool, num int, marker byte, 
 				s.Align(s.Center),
 				s.Padding(0, 0, 0, 4),
 			).Children(func() {
-				listBulletDotView(depth)
+				listBulletDotView(depth, th.Text)
 			})
 		}
 	})
 }
 
-func listBulletDotView(depth int) {
+func listBulletDotView(depth int, color s.Color) {
 	switch depth % 4 {
 	case 0:
 		ui.Box().Label(l10n.T("无序列表圆点")).Role(ui.RoleNone).Style(
 			s.Width(listBulletSize),
 			s.Height(listBulletSize),
 			s.Radius(999),
-			s.Background(listMarkerColor),
+			s.Background(color),
 			s.Translate(0, 1),
 			s.NoShrink(true),
 		)
@@ -176,7 +176,7 @@ func listBulletDotView(depth int) {
 			s.Radius(999),
 			s.BorderWidth(1.5),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(listMarkerColor),
+			s.BorderColor(color),
 			s.Translate(0, 1),
 			s.NoShrink(true),
 		)
@@ -185,7 +185,7 @@ func listBulletDotView(depth int) {
 			s.Width(listBulletSize-1),
 			s.Height(listBulletSize-1),
 			s.Radius(1.5),
-			s.Background(listMarkerColor),
+			s.Background(color),
 			s.Translate(0, 1),
 			s.NoShrink(true),
 		)
@@ -196,7 +196,7 @@ func listBulletDotView(depth int) {
 			s.Radius(1.5),
 			s.BorderWidth(1.5),
 			s.BorderStyle(s.Solid),
-			s.BorderColor(listMarkerColor),
+			s.BorderColor(color),
 			s.Translate(0, 1),
 			s.NoShrink(true),
 		)

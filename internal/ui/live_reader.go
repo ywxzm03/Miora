@@ -781,11 +781,12 @@ func (l *liveReader) orderedListReplacement(rep editor.Replacement, line int, la
 	})
 }
 
-func (l *liveReader) unorderedListReplacement(rep editor.Replacement, _ int, depth int) editor.Replacement {
-	rep.ContentKey = fmt.Sprintf("ul:%d", depth)
+func (l *liveReader) unorderedListReplacement(rep editor.Replacement, line int, depth int) editor.Replacement {
+	color := l.textColor(line, appPalette.TextPrimary)
+	rep.ContentKey = fmt.Sprintf("ul:%d:%v", depth, color)
 	return l.listReplacement(rep, l10n.T("拖动无序列表项"), 20, 20, 10, func(badge ui.Element) {
 		badge.Children(func() {
-			listBulletDotView(depth)
+			listBulletDotView(depth, color)
 		})
 	})
 }
