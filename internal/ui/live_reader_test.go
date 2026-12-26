@@ -3215,6 +3215,93 @@ func TestLiveReaderListMarkersRequireLineStart(t *testing.T) {
 	}
 }
 
+func TestLiveReaderTopLevelListDisallowsLeadingSpace(t *testing.T) {
+	t.Run("indented_top_level_stays_plain_text", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, source string
+			markerOffset int
+		}{
+			{"unordered_one_space", " - 列表项\n", 1},
+			{"ordered_one_space", " 1. 列表项\n", 1},
+			{"empty_unordered_one_space", " - \n", 1},
+			{"empty_ordered_one_space", " 1. \n", 1},
+			{"indented_parent_and_child", " - 父项\n   - 子项\n", strings.Index(" - 父项\n   - 子项\n", "- 子项")},
+			{"quoted_extra_space", ">  - 引用内空格列表\n", len(">  ")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				a, tt := openLiveReader(t, tc.source)
+				st := a.ActiveTab().Editor
+				tt.Frame()
+				if rep, ok := liveReplacementAt(st, tc.markerOffset); ok {
+					t.Fatalf("%s rendered marker at %d as %+v, want literal text", tc.name, tc.markerOffset, rep)
+				}
+				if _, ok := tt.Find("无序列表圆点"); ok {
+					t.Fatalf("%s unexpectedly rendered unordered bullet", tc.name)
+				}
+				if _, ok := tt.Find("拖动有序列表项 1."); ok {
+					t.Fatalf("%s unexpectedly rendered ordered badge", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("enter_on_unrendered_indented_marker_inserts_plain_newline", func(t *testing.T) {
+		for _, source := range []string{" - 内容", " 1. 内容"} {
+			a, tt := openLiveReader(t, source)
+			st := a.ActiveTab().Editor
+			st.Select(len(source), len(source))
+			tt.Frame()
+			tt.Key(0, ui.KeyEnter)
+			if got, want := st.Buffer.String(), source+"\n"; got != want {
+				t.Fatalf("Enter on %q = %q, want %q", source, got, want)
+			}
+		}
+	})
+
+	t.Run("tab_from_line_start_nests_under_previous_item", func(t *testing.T) {
+		const source = "4. Finished\n- 发信号\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "发信号")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		if got, want := st.Buffer.String(), "4. Finished\n\t- 发信号\n"; got != want {
+			t.Fatalf("Tab at list item = %q, want %q", got, want)
+		}
+		if _, ok := tt.Find("无序列表空心圆点"); !ok {
+			t.Fatal("tabbed item did not render as nested depth-1 bullet")
+		}
+	})
+
+	t.Run("one_space_below_ordered_item_stays_plain_text", func(t *testing.T) {
+		const source = "4. Finished\n - 发信号\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		tt.Frame()
+		at := strings.Index(source, "- 发信号")
+		if rep, ok := liveReplacementAt(st, at); ok {
+			t.Fatalf("one-space marker below ordered item rendered as %+v", rep)
+		}
+		if _, ok := tt.Find("无序列表圆点"); ok {
+			t.Fatal("one-space marker below ordered item rendered unordered bullet")
+		}
+	})
+
+	t.Run("tab_does_not_indent_under_unrendered_indented_item", func(t *testing.T) {
+		const source = " - 假父级\n- 正常项\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "正常项")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("Tab indented under unrendered item: %q", got)
+		}
+	})
+}
+
 func TestLiveReaderListTabIndentsAndBackspaceUnindents(t *testing.T) {
 	const source = "- 一\n- 二\n"
 	a, tt := openLiveReader(t, source)

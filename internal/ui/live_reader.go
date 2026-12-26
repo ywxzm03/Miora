@@ -1257,7 +1257,7 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		return true
 	}
 	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 {
-		if l.quoteEnter() || l.createTableOnEnter() {
+		if l.quoteEnter() || l.createTableOnEnter() || l.plainEnterOnUnrenderedList() {
 			return true
 		}
 	}
@@ -1346,6 +1346,42 @@ func (l *liveReader) keepCaretInEmptyQuote(ev editor.InputEvent) bool {
 	}
 	_, content, marked := quoteLineContent(snap.Line(line))
 	return marked && strings.TrimSpace(content) == "" && len(l.st.Selections()) == 1
+}
+
+func (l *liveReader) hasListMarkerOnLine(snap editor.Snapshot, line int) bool {
+	for _, mark := range l.projection.markers {
+		if (mark.ordered || mark.unordered || mark.task != parser.NoTask) && snap.LineOf(mark.Start) == line {
+			return true
+		}
+	}
+	return false
+}
+
+// plainEnterOnUnrenderedList prevents Markdown list auto-continuation on
+// indented list markers that were not rendered as lists.
+func (l *liveReader) plainEnterOnUnrenderedList() bool {
+	if !l.ready || l.st.ReadOnly || len(l.st.Selections()) != 1 {
+		return false
+	}
+	sel := l.st.Selection()
+	if sel.Anchor != sel.Head || l.inCode(sel.Head) {
+		return false
+	}
+	snap := l.st.Buffer.Snapshot()
+	line := snap.LineOf(sel.Head)
+	info, ok := parseListMarkerLine(snap, line)
+	if !ok || info.indentBytes == 0 || sel.Head < info.markerEnd || l.hasListMarkerOnLine(snap, line) {
+		return false
+	}
+	l.markPreserveBlank(snap, line)
+	if _, quoted := l.projection.quoteAt(line); quoted {
+		if prefix, _, ok := quoteLineContent(snap.Line(line)); ok {
+			l.st.Insert("\n" + strings.TrimRight(prefix, " \t") + " ")
+			return true
+		}
+	}
+	l.st.Insert("\n")
+	return true
 }
 
 func (l *liveReader) quoteEnter() bool {

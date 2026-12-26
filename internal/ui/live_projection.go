@@ -308,7 +308,7 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 				}
 			}
 		case parser.Item:
-			if !listMarkerAtLineStart(snap, b.Start) {
+			if !listItemRenderable(d, snap, i) {
 				continue
 			}
 			list := d.Block(b.Parent)
@@ -1225,7 +1225,7 @@ func recognizedListLines(d *parser.Document, snap editor.Snapshot) map[int]liveL
 	ordinals := map[int]int{}
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)
-		if b.Kind != parser.Item || !listMarkerAtLineStart(snap, b.Start) {
+		if b.Kind != parser.Item || !listItemRenderable(d, snap, i) {
 			continue
 		}
 		line := snap.LineOf(b.Start)
@@ -1297,6 +1297,9 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSy
 				skip[ln] = true
 			}
 		case parser.Item:
+			if !listItemRenderable(d, snap, i) {
+				continue
+			}
 			first := p.source.LineOf(b.Start)
 			last := p.source.LineOf(max(b.Start, b.End-1))
 			for ln := first; ln <= last && ln < lineCount; ln++ {
@@ -1389,8 +1392,8 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSy
 						continue
 					}
 				}
-				// 顶层空列表项（如紧跟在段落后的 "- " 或 "1. "）立即渲染，不等待后续输入文字
-				if info.indentCols < 4 {
+				// 顶层空列表项仅在行首无前置缩进时立即渲染
+				if info.indentBytes == 0 {
 					ordinal := 1
 					allow := !info.ordered
 					if info.ordered {
@@ -1457,21 +1460,32 @@ func (p *liveProjection) addSyntheticLists(snap editor.Snapshot, lists map[int]l
 	}
 }
 
-// listMarkerAtLineStart reports whether a list item's marker is the
-// line's first content, after indentation and quote markers: a marker
-// after other text, as in 1. - or - 1., stays text.
-func listMarkerAtLineStart(snap editor.Snapshot, at int) bool {
-	line := snap.LineOf(at)
+// listItemRenderable reports whether an item may render as a list:
+// top-level items must sit flush at the content edge with no leading spaces,
+// while nested items require a renderable parent item.
+func listItemRenderable(d *parser.Document, snap editor.Snapshot, itemIdx int) bool {
+	b := d.Block(itemIdx)
+	if b.Kind != parser.Item {
+		return false
+	}
+	line := snap.LineOf(b.Start)
 	text := snap.Line(line)
 	content := 0
 	if prefix, _, _, ok := quoteLinePrefix(text); ok {
 		content = len(prefix)
 	}
-	rel := at - snap.LineStart(line)
-	if rel < content || rel > len(text) {
+	rel := b.Start - snap.LineStart(line)
+	if rel < content || rel > len(text) || strings.Trim(text[content:rel], " \t") != "" {
 		return false
 	}
-	return strings.Trim(text[content:rel], " \t") == ""
+	list := d.Block(b.Parent)
+	if list.Kind != parser.List {
+		return false
+	}
+	if list.Parent > 0 && d.Block(list.Parent).Kind == parser.Item {
+		return listItemRenderable(d, snap, list.Parent)
+	}
+	return rel == content
 }
 
 // listPrevSiblingItem returns the preceding Item block that block can nest under,
@@ -1480,7 +1494,7 @@ func listPrevSiblingItem(d *parser.Document, snap editor.Snapshot, block int) (i
 	item := d.Block(block)
 	prev := 0
 	for i := item.Parent + 1; i < block; i++ {
-		if b := d.Block(i); b.Parent == item.Parent && b.Kind == parser.Item {
+		if b := d.Block(i); b.Parent == item.Parent && b.Kind == parser.Item && listItemRenderable(d, snap, i) {
 			prev = i
 		}
 	}
@@ -1505,7 +1519,7 @@ func listPrevSiblingItem(d *parser.Document, snap editor.Snapshot, block int) (i
 	}
 	lastItem := 0
 	for i := range d.Children(prevSibling) {
-		if d.Block(i).Kind == parser.Item {
+		if d.Block(i).Kind == parser.Item && listItemRenderable(d, snap, i) {
 			lastItem = i
 		}
 	}
