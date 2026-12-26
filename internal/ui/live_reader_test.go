@@ -4222,6 +4222,46 @@ func TestLiveReaderHeadingLeftEdgeTypingKeepsHeading(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("trailing_space_and_backspace_at_heading_end", func(t *testing.T) {
+		const source = "## TLS\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		end := len("## TLS")
+		st.Select(end, end)
+		tt.Frame()
+		beforeRect, ok := st.Rect(st.Cursor())
+		if !ok {
+			t.Fatal("heading caret before space has no layout")
+		}
+
+		tt.Type(" ")
+		tt.Frame()
+		if got, want := st.Buffer.String(), "## TLS \n"; got != want || st.Cursor() != end+1 {
+			t.Fatalf("typing space at heading end = %q at %d, want %q at %d", got, st.Cursor(), want, end+1)
+		}
+		if rep, hidden := liveReplacementAt(st, end); hidden {
+			t.Fatalf("trailing space in heading was hidden by %+v", rep)
+		}
+		afterRect, ok := st.Rect(st.Cursor())
+		if !ok || afterRect.X <= beforeRect.X {
+			t.Fatalf("caret did not advance after space in heading: before=%g after=%g (ok=%v)", beforeRect.X, afterRect.X, ok)
+		}
+
+		tt.Key(0, ui.KeyBackspace)
+		tt.Key(0, ui.KeyBackspace)
+		if got, want := st.Buffer.String(), "## TL\n"; got != want {
+			t.Fatalf("backspace at heading trailing space = %q, want %q", got, want)
+		}
+
+		// Closing ATX hashes remain hidden.
+		a2, tt2 := openLiveReader(t, "## TLS ##\n")
+		st2 := a2.ActiveTab().Editor
+		tt2.Frame()
+		if _, hidden := liveReplacementAt(st2, len("## TLS")); !hidden {
+			t.Fatal("closing ATX heading hashes were not hidden")
+		}
+	})
 }
 
 func TestLiveReaderFormatShortcuts(t *testing.T) {

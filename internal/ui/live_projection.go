@@ -284,7 +284,15 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 				prefixEnd := b.Start + prefix
 				if len(in) > 0 {
 					prefixEnd = in[0].Start
-					p.marker(in[len(in)-1].End, snap.LineEnd(p.source.LineOf(b.End)), "")
+					tailStart := in[0].End
+					for _, node := range in[1:] {
+						if node.End > tailStart {
+							tailStart = node.End
+						}
+					}
+					if tailEnd := snap.LineEnd(p.source.LineOf(b.End)); tailStart < tailEnd && strings.Contains(snap.Slice(tailStart, tailEnd), "#") {
+						p.marker(tailStart, tailEnd, "")
+					}
 				}
 				heading.textStart = prefixEnd - lineStart
 				if mark := p.marker(prefixStart, prefixEnd, ""); mark != nil {
