@@ -73,6 +73,7 @@ type liveListLine struct {
 	marker        byte
 	depth         int
 	ordinal       int
+	listBlock     int
 	empty         bool
 }
 
@@ -83,6 +84,11 @@ type liveSyntheticList struct {
 	unindentNum  int
 }
 
+type liveSyntheticListShift struct {
+	startNum   int
+	sourceLine int
+}
+
 type liveListStackEntry struct {
 	indentCols    int
 	contentIndent int
@@ -91,6 +97,8 @@ type liveListStackEntry struct {
 	ordinal       int
 	ordered       bool
 	marker        byte
+	synthetic     bool
+	sourceLine    int
 }
 
 type liveBlock struct {
@@ -200,7 +208,7 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 	d.Set(snap.String())
 	src := d.Source()
 	p.source.Reset(src)
-	syntheticLists := p.findSyntheticLists(snap)
+	syntheticLists, syntheticShifts := p.findSyntheticLists(snap)
 	p.markers = p.markers[:0]
 	p.headings = p.headings[:0]
 	p.blocks = p.blocks[:0]
@@ -327,7 +335,11 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 					end++
 				}
 				end++
-				mark = orderedListLabel(list.Number+ordinals[b.Parent], mdxmd.ListDepth(d, b.Parent), list.Marker)
+				startNum := list.Number
+				if shift, ok := syntheticShifts[b.Parent]; ok {
+					startNum = shift.startNum
+				}
+				mark = orderedListLabel(startNum+ordinals[b.Parent], mdxmd.ListDepth(d, b.Parent), list.Marker)
 				ordinals[b.Parent]++
 			}
 			if end >= b.End || src[end] != ' ' && src[end] != '\t' {
@@ -1249,6 +1261,7 @@ func recognizedListLines(d *parser.Document, snap editor.Snapshot) map[int]liveL
 		info.ordered = list.Ordered
 		info.marker = list.Marker
 		info.depth = mdxmd.ListDepth(d, listIdx)
+		info.listBlock = listIdx
 		if list.Ordered {
 			info.ordinal = list.Number + ordinals[listIdx]
 			ordinals[listIdx]++
@@ -1289,7 +1302,7 @@ func updateListStack(stack *[]liveListStackEntry, info liveListLine) {
 	*stack = s
 }
 
-func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSyntheticList {
+func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) (map[int]liveSyntheticList, map[int]liveSyntheticListShift) {
 	d := p.doc
 	lineCount := snap.LineCount()
 	recognized := recognizedListLines(d, snap)
@@ -1318,6 +1331,7 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSy
 	var stack []liveListStackEntry
 	quoteDepth := 0
 	out := map[int]liveSyntheticList{}
+	shifts := map[int]liveSyntheticListShift{}
 	for line, text := range p.source.Lines {
 		prefix, qd, _, quoted := quoteLinePrefix(text)
 		if qd != quoteDepth {
@@ -1332,6 +1346,21 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSy
 			continue
 		}
 		if info, ok := recognized[line]; ok {
+			for len(stack) > 0 && stack[len(stack)-1].depth > info.depth {
+				stack = stack[:len(stack)-1]
+			}
+			if len(stack) > 0 && stack[len(stack)-1].synthetic {
+				top := stack[len(stack)-1]
+				if top.depth == info.depth && top.ordered && info.ordered && top.marker == info.marker {
+					if _, exists := shifts[info.listBlock]; !exists {
+						shifts[info.listBlock] = liveSyntheticListShift{startNum: top.ordinal + 1, sourceLine: top.sourceLine}
+					}
+				}
+			}
+			if shift, exists := shifts[info.listBlock]; exists {
+				list := d.Block(info.listBlock)
+				info.ordinal = shift.startNum + (info.ordinal - list.Number)
+			}
 			updateListStack(&stack, info)
 			continue
 		}
@@ -1345,63 +1374,69 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSy
 			continue
 		}
 		if mayStartList(text[contentRel:]) {
-			info, ok := parseListMarkerLine(snap, line)
-			if ok && info.empty {
+			if info, ok := parseListMarkerLine(snap, line); ok {
 				for len(stack) > 0 && info.indentCols < stack[len(stack)-1].indentCols {
 					stack = stack[:len(stack)-1]
 				}
 				if len(stack) > 0 {
 					top := stack[len(stack)-1]
-					if info.indentCols == top.indentCols || (top.depth > 0 && info.indentCols > top.indentCols && info.indentCols < top.contentIndent) {
-						info.depth = top.depth
-						if top.ordered == info.ordered && (!info.ordered || top.marker == info.marker) {
-							info.ordinal = top.ordinal + 1
-						} else {
-							info.ordinal = 1
-						}
-						parentIndent := 0
-						if top.depth > 0 {
-							for j := len(stack) - 2; j >= 0; j-- {
-								if stack[j].depth == top.depth-1 {
-									parentIndent = stack[j].indentBytes
-									break
+					// 空列表项与紧随其后被 CommonMark 吸收的非空同级项均按合成列表延续
+					if info.empty || top.synthetic {
+						if info.indentCols == top.indentCols || (top.depth > 0 && info.indentCols > top.indentCols && info.indentCols < top.contentIndent) {
+							info.depth = top.depth
+							if top.ordered == info.ordered && (!info.ordered || top.marker == info.marker) {
+								info.ordinal = top.ordinal + 1
+							} else {
+								info.ordinal = 1
+							}
+							parentIndent := 0
+							if top.depth > 0 {
+								for j := len(stack) - 2; j >= 0; j-- {
+									if stack[j].depth == top.depth-1 {
+										parentIndent = stack[j].indentBytes
+										break
+									}
 								}
 							}
+							out[line] = liveSyntheticList{liveListLine: info, parentIndent: parentIndent, canIndent: true}
+							top.ordinal = info.ordinal
+							top.ordered = info.ordered
+							top.marker = info.marker
+							top.contentIndent = info.contentIndent
+							top.indentBytes = info.indentBytes
+							top.synthetic = true
+							top.sourceLine = line
+							stack[len(stack)-1] = top
+							continue
 						}
-						out[line] = liveSyntheticList{liveListLine: info, parentIndent: parentIndent, canIndent: true}
-						top.ordinal = info.ordinal
-						top.ordered = info.ordered
-						top.marker = info.marker
-						top.contentIndent = info.contentIndent
-						top.indentBytes = info.indentBytes
-						stack[len(stack)-1] = top
-						continue
-					}
-					if info.indentCols >= top.contentIndent {
-						info.depth = top.depth + 1
-						info.ordinal = 1
-						unindentNum := 0
-						if info.ordered {
-							unindentNum = 1
-							if top.ordered && top.marker == info.marker {
-								unindentNum = top.ordinal + 1
+						if info.indentCols >= top.contentIndent {
+							info.depth = top.depth + 1
+							info.ordinal = 1
+							unindentNum := 0
+							if info.ordered {
+								unindentNum = 1
+								if top.ordered && top.marker == info.marker {
+									unindentNum = top.ordinal + 1
+								}
 							}
+							out[line] = liveSyntheticList{liveListLine: info, parentIndent: top.indentBytes, unindentNum: unindentNum}
+							stack = append(stack, liveListStackEntry{
+								indentCols:    info.indentCols,
+								contentIndent: info.contentIndent,
+								indentBytes:   info.indentBytes,
+								depth:         info.depth,
+								ordinal:       info.ordinal,
+								ordered:       info.ordered,
+								marker:        info.marker,
+								synthetic:     true,
+								sourceLine:    line,
+							})
+							continue
 						}
-						out[line] = liveSyntheticList{liveListLine: info, parentIndent: top.indentBytes, unindentNum: unindentNum}
-						stack = append(stack, liveListStackEntry{
-							indentCols:    info.indentCols,
-							contentIndent: info.contentIndent,
-							indentBytes:   info.indentBytes,
-							depth:         info.depth,
-							ordinal:       info.ordinal,
-							ordered:       info.ordered,
-							marker:        info.marker,
-						})
-						continue
 					}
 				}
 				// 顶层空列表项仅在行首无前置缩进时立即渲染
-				if info.indentBytes == 0 {
+				if info.empty && info.indentBytes == 0 {
 					ordinal := 1
 					allow := !info.ordered
 					if info.ordered {
@@ -1422,6 +1457,8 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSy
 							ordinal:       info.ordinal,
 							ordered:       info.ordered,
 							marker:        info.marker,
+							synthetic:     true,
+							sourceLine:    line,
 						})
 						continue
 					}
@@ -1435,7 +1472,7 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) map[int]liveSy
 			}
 		}
 	}
-	return out
+	return out, shifts
 }
 
 func (p *liveProjection) addSyntheticLists(snap editor.Snapshot, lists map[int]liveSyntheticList) {

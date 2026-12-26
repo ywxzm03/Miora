@@ -65,6 +65,25 @@ func (l *liveReader) captureOrderedListStarts(snap editor.Snapshot, fromLine, to
 			items:    positions,
 		})
 	}
+	if !direct {
+		syntheticLists, _ := l.projection.findSyntheticLists(snap)
+		if len(syntheticLists) > 0 {
+			byDepth := map[int][]editor.Pos{}
+			runFrom, runTo := syntheticRunBounds(syntheticLists, snap, fromLine, toLine)
+			for ln := runFrom; ln <= runTo; ln++ {
+				if info, ok := syntheticLists[ln]; ok && info.ordered {
+					byDepth[info.depth] = append(byDepth[info.depth], snap.Pos(info.markerStart))
+				}
+			}
+			for depth, positions := range byDepth {
+				out.anchors = append(out.anchors, liveOrderedListAnchor{
+					startNum: 1,
+					depth:    depth,
+					items:    positions,
+				})
+			}
+		}
+	}
 	return out
 }
 
@@ -110,14 +129,16 @@ func (l *liveReader) renumberOrderedListsAt(fromLine, toLine int, before liveOrd
 		}
 	}
 
-	if edits := collectOrderedListRenumberEdits(l.projection.doc, snap, fromLine, toLine, preserved, preservedLines); len(edits) > 0 {
+	syntheticLists, syntheticShifts := l.projection.findSyntheticLists(snap)
+	if edits := collectOrderedListRenumberEdits(l.projection.doc, snap, fromLine, toLine, preserved, preservedLines, syntheticShifts); len(edits) > 0 {
 		if l.applyMappedEdits(edits) {
 			snap = l.st.Buffer.Snapshot()
 			l.projection.read(snap)
+			syntheticLists, _ = l.projection.findSyntheticLists(snap)
 		}
 	}
 
-	if edits := collectSyntheticOrderedListEdits(l.projection.findSyntheticLists(snap), snap, fromLine, toLine); len(edits) > 0 {
+	if edits := collectSyntheticOrderedListEdits(syntheticLists, snap, fromLine, toLine); len(edits) > 0 {
 		l.applyMappedEdits(edits)
 	}
 }
@@ -173,7 +194,7 @@ func collectBrokenOrderedListStartEdits(d *parser.Document, snap editor.Snapshot
 	return edits
 }
 
-func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, fromLine, toLine int, preserved map[orderedListKey]int, preservedLines map[int]bool) []editor.Edit {
+func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, fromLine, toLine int, preserved map[orderedListKey]int, preservedLines map[int]bool, syntheticShifts map[int]liveSyntheticListShift) []editor.Edit {
 	src := d.Source()
 	var edits []editor.Edit
 	for i := 1; i < d.Len(); i++ {
@@ -192,6 +213,10 @@ func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, f
 			parentLine := snap.LineOf(d.Block(list.Parent).Start)
 			affected = parentLine >= fromLine && parentLine <= toLine
 		}
+		shift, hasShift := syntheticShifts[i]
+		if !affected && hasShift && shift.sourceLine >= fromLine && shift.sourceLine <= toLine {
+			affected = true
+		}
 		if !affected {
 			for _, itemIdx := range items {
 				if preservedLines[snap.LineOf(d.Block(itemIdx).Start)] {
@@ -205,7 +230,9 @@ func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, f
 		}
 		startNum := list.Number
 		depth := mdxmd.ListDepth(d, i)
-		if prevStart, ok := preserved[orderedListKey{line: listFirst, depth: depth}]; ok {
+		if hasShift {
+			startNum = shift.startNum
+		} else if prevStart, ok := preserved[orderedListKey{line: listFirst, depth: depth}]; ok {
 			startNum = prevStart
 		}
 		for idx, itemIdx := range items {
@@ -227,12 +254,36 @@ func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, f
 	return edits
 }
 
+func syntheticRunBounds(lists map[int]liveSyntheticList, snap editor.Snapshot, fromLine, toLine int) (int, int) {
+	n := snap.LineCount()
+	lo := max(0, fromLine)
+	hi := min(toLine, n-1)
+	for lo > 0 {
+		prev := lo - 1
+		if _, ok := lists[prev]; ok || strings.TrimSpace(snap.Line(prev)) == "" {
+			lo = prev
+			continue
+		}
+		break
+	}
+	for hi+1 < n {
+		next := hi + 1
+		if _, ok := lists[next]; ok || strings.TrimSpace(snap.Line(next)) == "" {
+			hi = next
+			continue
+		}
+		break
+	}
+	return lo, hi
+}
+
 func collectSyntheticOrderedListEdits(lists map[int]liveSyntheticList, snap editor.Snapshot, fromLine, toLine int) []editor.Edit {
 	if len(lists) == 0 {
 		return nil
 	}
+	lo, hi := syntheticRunBounds(lists, snap, fromLine, toLine)
 	var edits []editor.Edit
-	for line := max(0, fromLine); line <= min(toLine, snap.LineCount()-1); line++ {
+	for line := lo; line <= hi; line++ {
 		info, ok := lists[line]
 		if !ok || !info.ordered {
 			continue
@@ -463,7 +514,18 @@ func (l *liveReader) orderedListInput(ev editor.InputEvent, cmd editor.Command) 
 		lineText := snap.Line(line)
 		candidate := lineText[:start-lineStart] + ev.Text + lineText[end-lineStart:]
 		markerEnd, ok := parseOrderedMarkerColumns(candidate)
-		if !ok || start-lineStart >= markerEnd {
+		if !ok {
+			return false
+		}
+		// 触发条件：正在编辑有序标记本身，或向空有序项写入首个非空白字符（促使其从合成项转为正式 AST 列表项）
+		editingMarker := start-lineStart < markerEnd
+		fillingEmptyItem := false
+		if !editingMarker && strings.TrimSpace(ev.Text) != "" {
+			if oldEnd, oldOK := parseOrderedMarkerColumns(lineText); oldOK && strings.TrimSpace(lineText[oldEnd:]) == "" {
+				fillingEmptyItem = true
+			}
+		}
+		if !editingMarker && !fillingEmptyItem {
 			return false
 		}
 		before := l.captureOrderedListStarts(snap, line, line, false)
