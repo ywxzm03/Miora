@@ -3302,6 +3302,205 @@ func TestLiveReaderTopLevelListDisallowsLeadingSpace(t *testing.T) {
 	})
 }
 
+func TestLiveReaderOrderedListSourceRenumbering(t *testing.T) {
+	t.Run("typing_one_dot_space_updates_source_and_nested_lists", func(t *testing.T) {
+		const base = "1. 第一项\n\n"
+		a, tt := openLiveReader(t, base)
+		st := a.ActiveTab().Editor
+		st.Select(len(base), len(base))
+		tt.Frame()
+
+		tt.Type("1.")
+		tt.Type(" ")
+		if got, want := st.Buffer.String(), "1. 第一项\n\n2. "; got != want || st.Cursor() != len(want) {
+			t.Fatalf("typing 1. space = %q at %d, want %q at %d", got, st.Cursor(), want, len(want))
+		}
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if got, want := st.Buffer.String(), "1. 第一项\n\n1."; got != want {
+			t.Fatalf("single undo after typing 1. space = %q, want %q", got, want)
+		}
+		tt.Type(" ")
+		tt.Type("第二项")
+
+		// Nested ordered list under item 2: typing "\t1. " after "\t1. 子项一" renumbers to "\t2. ".
+		const nested = "1. 第一项\n\n2. 第二项\n\n\t1. 子项一\n\n\t1."
+		a2, tt2 := openLiveReader(t, nested)
+		st2 := a2.ActiveTab().Editor
+		st2.Select(len(nested), len(nested))
+		tt2.Frame()
+		tt2.Type(" ")
+		const wantNested = "1. 第一项\n\n2. 第二项\n\n\t1. 子项一\n\n\t2. "
+		if got := st2.Buffer.String(); got != wantNested || st2.Cursor() != len(wantNested) {
+			t.Fatalf("nested 1. space = %q at %d, want %q at %d", got, st2.Cursor(), wantNested, len(wantNested))
+		}
+
+		// Returning to outer level after nested list renumbers "1. " to "3. ".
+		tt2.Type("子项二")
+		tt2.Key(0, ui.KeyEnter)
+		tt2.Key(0, ui.KeyEnter)
+		tt2.Key(0, ui.KeyEnter)
+		tt2.Type("1.")
+		tt2.Type(" ")
+		if got := st2.Buffer.String(); !strings.HasSuffix(got, "\n3. ") {
+			t.Fatalf("outer 1. space after nested list = %q, want suffix %q", got, "\n3. ")
+		}
+	})
+
+	t.Run("enter_in_middle_renumbers_following_items", func(t *testing.T) {
+		const source = "1. 甲\n2. 乙\n3. 丙\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		end0 := st.Buffer.Snapshot().LineEnd(0)
+		st.Select(end0, end0)
+		tt.Frame()
+
+		tt.Key(0, ui.KeyEnter)
+		const inserted = "1. 甲\n2. \n3. 乙\n4. 丙\n"
+		if got := st.Buffer.String(); got != inserted {
+			t.Fatalf("Enter in middle = %q, want %q", got, inserted)
+		}
+
+		tt.Key(0, ui.KeyEnter)
+		const exited = "1. 甲\n\n2. 乙\n3. 丙\n"
+		if got := st.Buffer.String(); got != exited {
+			t.Fatalf("second Enter clearing empty item = %q, want %q", got, exited)
+		}
+
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if got := st.Buffer.String(); got != inserted {
+			t.Fatalf("first undo = %q, want %q", got, inserted)
+		}
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("second undo = %q, want %q", got, source)
+		}
+	})
+
+	t.Run("tab_and_unindent_renumber_both_lists", func(t *testing.T) {
+		const source = "1. 甲\n2. 乙\n3. 丙\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "乙")
+		st.Select(at, at)
+		tt.Frame()
+
+		tt.Key(0, ui.KeyTab)
+		const tabbed = "1. 甲\n\t1. 乙\n2. 丙\n"
+		if got := st.Buffer.String(); got != tabbed {
+			t.Fatalf("Tab in ordered list = %q, want %q", got, tabbed)
+		}
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("undo after Tab = %q, want %q", got, source)
+		}
+
+		const nested = "1. 甲\n\t1. 乙\n\t2. 丙\n2. 丁\n"
+		a2, tt2 := openLiveReader(t, nested)
+		st2 := a2.ActiveTab().Editor
+		at2 := strings.Index(nested, "乙")
+		st2.Select(at2, at2)
+		tt2.Frame()
+
+		tt2.Key(ui.Shift, ui.KeyTab)
+		const unindented = "1. 甲\n2. 乙\n\t1. 丙\n3. 丁\n"
+		if got := st2.Buffer.String(); got != unindented {
+			t.Fatalf("Shift+Tab in nested ordered list = %q, want %q", got, unindented)
+		}
+		tt2.Key(ui.Cmd, ui.KeyZ)
+		if got := st2.Buffer.String(); got != nested {
+			t.Fatalf("undo after Shift+Tab = %q, want %q", got, nested)
+		}
+	})
+
+	t.Run("delete_renumbers_and_preserves_custom_start", func(t *testing.T) {
+		const source = "1. 甲\n2. 乙\n3. 丙\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "乙")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyBackspace)
+		if got, want := st.Buffer.String(), "1. 甲\n乙\n2. 丙\n"; got != want {
+			t.Fatalf("Backspace removing item 2 marker = %q, want %q", got, want)
+		}
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("undo after Backspace = %q, want %q", got, source)
+		}
+
+		// Deleting first item preserves the list's starting number (1 or custom 5),
+		// and removing the first item of a nested list keeps remaining sub-items valid.
+		for _, tc := range []struct {
+			name, src, want string
+			delLine         int
+		}{
+			{"start_1", "1. 甲\n2. 乙\n3. 丙\n", "1. 乙\n2. 丙\n", 0},
+			{"custom_start_5", "5. 甲\n6. 乙\n7. 丙\n", "5. 乙\n6. 丙\n", 0},
+			{"nested_first_item", "1. 甲\n\t1. 乙\n\t2. 丙\n\t3. 丁\n", "1. 甲\n\t1. 丙\n\t2. 丁\n", 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				a, tt := openLiveReader(t, tc.src)
+				st := a.ActiveTab().Editor
+				snap := st.Buffer.Snapshot()
+				st.Select(snap.LineStart(tc.delLine), snap.LineStart(tc.delLine+1))
+				tt.Frame()
+				tt.Key(0, ui.KeyBackspace)
+				if got := st.Buffer.String(); got != tc.want {
+					t.Fatalf("deleting item %d = %q, want %q", tc.delLine, got, tc.want)
+				}
+				tt.Key(ui.Cmd, ui.KeyZ)
+				if got := st.Buffer.String(); got != tc.src {
+					t.Fatalf("undo after deleting item = %q, want %q", got, tc.src)
+				}
+			})
+		}
+	})
+
+	t.Run("drag_reorder_renumbers_ordered_list", func(t *testing.T) {
+		const source = "1. 甲\n2. 乙\n3. 丙\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		badge, ok := tt.Find("拖动有序列表项 1.")
+		if !ok {
+			t.Fatal("ordered-list badge is missing")
+		}
+		field, ok := tt.AccessByRole(ui.RoleTextField, "")
+		if !ok {
+			t.Fatal("live editor is missing")
+		}
+		target, placed := st.Rect(strings.Index(source, "丙"))
+		if !placed {
+			t.Fatal("drop target is outside the editor")
+		}
+		to := ui.Point{X: field.Bounds.X + target.X + 12, Y: field.Bounds.Y + target.Y + target.H/2}
+		tt.Drag(badge.Center(), to)
+		if got, want := st.Buffer.String(), "1. 丙\n2. 乙\n3. 甲\n"; got != want {
+			t.Fatalf("drag reorder = %q, want %q", got, want)
+		}
+		tt.Key(ui.Cmd, ui.KeyZ)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("undo after drag reorder = %q, want %q", got, source)
+		}
+	})
+
+	t.Run("untouched_lists_and_file_open_stay_unmodified", func(t *testing.T) {
+		const source = "1. 列表一甲\n1. 列表一乙\n\n中间正文\n\n1. 列表二甲\n1. 列表二乙\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		if st.Buffer.Modified() {
+			t.Fatal("opening a file with unnumbered ordered lists modified the buffer")
+		}
+		end1 := st.Buffer.Snapshot().LineEnd(1)
+		st.Select(end1, end1)
+		tt.Frame()
+		tt.Key(0, ui.KeyEnter)
+		const want = "1. 列表一甲\n2. 列表一乙\n3. \n\n中间正文\n\n1. 列表二甲\n1. 列表二乙\n"
+		if got := st.Buffer.String(); got != want {
+			t.Fatalf("editing first list = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestLiveReaderListTabIndentsAndBackspaceUnindents(t *testing.T) {
 	const source = "- 一\n- 二\n"
 	a, tt := openLiveReader(t, source)

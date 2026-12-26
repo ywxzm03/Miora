@@ -225,7 +225,11 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 					}
 				}
 			}
-			l.st.ApplyEdits(edits, end, end)
+			before := l.captureOrderedListStarts(snap, line, line, false)
+			l.st.Buffer.Transact(func() {
+				l.st.ApplyEdits(edits, end, end)
+				l.renumberOrderedListsAt(line, line, before)
+			})
 			return true
 		}
 		removeLen := listUnindentBytes(l.projection.doc, snap, mark, content)
@@ -251,7 +255,11 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 					}
 				}
 			}
-			l.st.ApplyEdits(edits, end, end)
+			before := l.captureOrderedListStarts(snap, line, line, false)
+			l.st.Buffer.Transact(func() {
+				l.st.ApplyEdits(edits, end, end)
+				l.renumberOrderedListsAt(line, line, before)
+			})
 			return true
 		}
 		return shiftUnindent
@@ -1118,7 +1126,11 @@ func (l *liveReader) reorderBlocks(fromFirst, fromLast, targetFirst, targetLast 
 		reordered = append(reordered, targetLines...)
 		reordered = append(reordered, lines[fromTo:]...)
 	}
-	l.st.ReplaceRange(start, end, strings.Join(reordered, "\n"), start)
+	before := l.captureOrderedListStarts(snap, snapFirst, snapLast, true)
+	l.st.Buffer.Transact(func() {
+		l.st.ReplaceRange(start, end, strings.Join(reordered, "\n"), start)
+		l.renumberOrderedListsAt(snapFirst, snapLast, before)
+	})
 	l.st.Refresh()
 }
 
@@ -1284,6 +1296,9 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		command == editor.Paste && strings.TrimSpace(ui.Current().Clipboard().Text()) != "" {
 		sel := l.st.Selection()
 		l.keepBlocksAroundBlankLine(sel.Anchor, sel.Head)
+	}
+	if l.orderedListInput(ev, command) {
+		return true
 	}
 	if deferEdit {
 		l.deferVersion = l.st.Buffer.Version() + 1

@@ -302,11 +302,15 @@ func (l *liveReader) toggleLineListPrefix(kind string) bool {
 
 	newStart := max(from, start+deltaStart)
 	newEnd := max(newStart, end+deltaEnd)
-	if start == end {
-		l.st.ReplaceRange(from, to, b.String(), newEnd)
-	} else {
-		l.st.ApplyEdits([]editor.Edit{{Start: from, End: to, Text: b.String()}}, newStart, newEnd)
-	}
+	before := l.captureOrderedListStarts(snap, firstLine, lastLine, false)
+	l.st.Buffer.Transact(func() {
+		if start == end {
+			l.st.ReplaceRange(from, to, b.String(), newEnd)
+		} else {
+			l.st.ApplyEdits([]editor.Edit{{Start: from, End: to, Text: b.String()}}, newStart, newEnd)
+		}
+		l.renumberOrderedListsAt(firstLine, lastLine, before)
+	})
 	return true
 }
 
