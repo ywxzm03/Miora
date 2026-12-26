@@ -1278,7 +1278,7 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		}
 	}
 	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyDelete && ev.Mods == 0 {
-		if l.deleteHeadingHash() || l.deleteEmptyQuote() || l.deleteQuoteAtCaret(ev, previousQuoteDelete) {
+		if l.deleteHeadingHash() || l.deleteEmptyQuote() || l.deleteQuoteAtCaret(ev, previousQuoteDelete) || l.deleteAcrossBlankSeparator() {
 			return true
 		}
 		if l.deleteInlineSyntax(ev) || l.moveAcrossInlineMarker(ev) || l.protectMarkerBoundary(ev) {
@@ -1500,6 +1500,51 @@ func (l *liveReader) isBlankSeparator(line int) bool {
 	return i < len(l.blankSeparators) && l.blankSeparators[i] == line
 }
 
+func (l *liveReader) isSeparatorBlockLine(snap editor.Snapshot, line int) bool {
+	if l.tableRowAt(line) >= 0 || l.renderedBlockEndsAt(snap, line) || l.imageStartsAt(snap, line) {
+		return true
+	}
+	if _, ok := l.codeAtLine(line); ok {
+		return true
+	}
+	start := snap.LineStart(line)
+	return l.inCode(start) || l.opaqueBlockAt(snap, start)
+}
+
+func (l *liveReader) leadingInlineStart(at, lineStart int) int {
+	for at > lineStart {
+		moved := false
+		for _, mark := range l.projection.markers {
+			if mark.inline && !mark.image && mark.End == at && mark.Start >= lineStart {
+				at = mark.Start
+				moved = true
+				break
+			}
+		}
+		if !moved {
+			break
+		}
+	}
+	return at
+}
+
+func (l *liveReader) trailingInlineEnd(at, lineEnd int) int {
+	for at < lineEnd {
+		moved := false
+		for _, mark := range l.projection.markers {
+			if mark.inline && !mark.image && mark.Start == at && mark.End <= lineEnd {
+				at = mark.End
+				moved = true
+				break
+			}
+		}
+		if !moved {
+			break
+		}
+	}
+	return at
+}
+
 func (l *liveReader) backspaceAcrossBlankSeparator() bool {
 	if l.st.ReadOnly || len(l.st.Selections()) != 1 {
 		return false
@@ -1510,29 +1555,73 @@ func (l *liveReader) backspaceAcrossBlankSeparator() bool {
 	}
 	snap := l.st.Buffer.Snapshot()
 	line := snap.LineOf(sel.Head)
-	if line < 2 || sel.Head != snap.LineStart(line) || sel.Head != snap.LineEnd(line) || snap.Line(line-1) != "" {
+	if line < 2 {
 		return false
 	}
-	if quote, ok := l.projection.quoteAt(line - 2); ok && quote.last == line-2 {
-		// Remove both newlines around the separator inserted when leaving a quote.
-		at := snap.LineEnd(quote.last)
-		return l.st.ReplaceRange(at, sel.Head, "", at)
-	}
-	if !l.isBlankSeparator(line-1) || strings.TrimSpace(snap.Line(line-2)) == "" {
+	lineStart, lineEnd := snap.LineStart(line), snap.LineEnd(line)
+	if l.leadingInlineStart(sel.Head, lineStart) != lineStart {
 		return false
 	}
-	if l.tableRowAt(line-2) >= 0 || l.inCode(snap.LineStart(line-2)) || l.renderedBlockEndsAt(snap, line-2) {
+	if sel.Head == lineEnd {
+		if snap.Line(line-1) != "" {
+			return false
+		}
+		if quote, ok := l.projection.quoteAt(line - 2); ok && quote.last == line-2 {
+			// Remove both newlines around the separator inserted when leaving a quote.
+			at := snap.LineEnd(quote.last)
+			return l.st.ReplaceRange(at, sel.Head, "", at)
+		}
+		if !l.isBlankSeparator(line-1) || strings.TrimSpace(snap.Line(line-2)) == "" {
+			return false
+		}
+		if l.tableRowAt(line-2) >= 0 || l.inCode(snap.LineStart(line-2)) || l.renderedBlockEndsAt(snap, line-2) {
+			return false
+		}
+		at := snap.LineEnd(line - 2)
+		if line+1 < snap.LineCount() && snap.Line(line+1) == "" {
+			return l.st.ReplaceRange(at, sel.Head, "", at)
+		}
+		if line+1 < snap.LineCount() && (l.tableRowAt(line+1) >= 0 || l.imageStartsAt(snap, line+1) || l.opaqueBlockAt(snap, snap.LineStart(line+1))) {
+			return false
+		}
+		// Preserve the remaining Markdown separator while moving the caret onto the line above.
+		return l.st.ReplaceRange(sel.Head-1, sel.Head, "", at)
+	}
+	if strings.TrimSpace(snap.Line(line-1)) != "" || !l.isBlankSeparator(line-1) || strings.TrimSpace(snap.Line(line-2)) == "" {
+		return false
+	}
+	if l.isSeparatorBlockLine(snap, line-2) || l.isSeparatorBlockLine(snap, line) {
 		return false
 	}
 	at := snap.LineEnd(line - 2)
-	if line+1 < snap.LineCount() && snap.Line(line+1) == "" {
-		return l.st.ReplaceRange(at, sel.Head, "", at)
-	}
-	if line+1 < snap.LineCount() && (l.tableRowAt(line+1) >= 0 || l.imageStartsAt(snap, line+1) || l.opaqueBlockAt(snap, snap.LineStart(line+1))) {
+	return l.st.ReplaceRange(at, lineStart, "", at)
+}
+
+func (l *liveReader) deleteAcrossBlankSeparator() bool {
+	if l.st.ReadOnly || len(l.st.Selections()) != 1 {
 		return false
 	}
-	// Preserve the remaining Markdown separator while moving the caret onto the line above.
-	return l.st.ReplaceRange(sel.Head-1, sel.Head, "", at)
+	sel := l.st.Selection()
+	if sel.Anchor != sel.Head {
+		return false
+	}
+	snap := l.st.Buffer.Snapshot()
+	line := snap.LineOf(sel.Head)
+	if line+2 >= snap.LineCount() {
+		return false
+	}
+	lineEnd := snap.LineEnd(line)
+	if l.trailingInlineEnd(sel.Head, lineEnd) != lineEnd {
+		return false
+	}
+	if strings.TrimSpace(snap.Line(line)) == "" || strings.TrimSpace(snap.Line(line+1)) != "" ||
+		!l.isBlankSeparator(line+1) || strings.TrimSpace(snap.Line(line+2)) == "" {
+		return false
+	}
+	if l.isSeparatorBlockLine(snap, line) || l.isSeparatorBlockLine(snap, line+2) {
+		return false
+	}
+	return l.st.ReplaceRange(lineEnd, snap.LineStart(line+2), "", lineEnd)
 }
 
 func (l *liveReader) clearQuoteLine(snap editor.Snapshot, line int) bool {

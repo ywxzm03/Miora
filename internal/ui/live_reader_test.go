@@ -2156,6 +2156,87 @@ func TestLiveReaderCompactsParagraphSeparators(t *testing.T) {
 	tt.Frame()
 }
 
+func TestLiveReaderDeleteAcrossBlankSeparatorMergesParagraph(t *testing.T) {
+	cases := []struct {
+		name      string
+		source    string
+		caret     int
+		key       ui.Key
+		want      string
+		wantCaret int
+	}{
+		{
+			name:      "backspace_after_nested_list",
+			source:    "2. 建立隧道\n\t- 外层握手：\n\n伪装身份：内容\n",
+			caret:     strings.Index("2. 建立隧道\n\t- 外层握手：\n\n伪装身份：内容\n", "伪装"),
+			key:       ui.KeyBackspace,
+			want:      "2. 建立隧道\n\t- 外层握手：伪装身份：内容\n",
+			wantCaret: len("2. 建立隧道\n\t- 外层握手："),
+		},
+		{
+			name:      "backspace_between_paragraphs",
+			source:    "第一段\n\n第二段\n",
+			caret:     len("第一段\n\n"),
+			key:       ui.KeyBackspace,
+			want:      "第一段第二段\n",
+			wantCaret: len("第一段"),
+		},
+		{
+			name:      "backspace_at_leading_bold_marker",
+			source:    "第一段\n\n**第二段**\n",
+			caret:     len("第一段\n\n**"),
+			key:       ui.KeyBackspace,
+			want:      "第一段**第二段**\n",
+			wantCaret: len("第一段"),
+		},
+		{
+			name:      "forward_delete_between_paragraphs",
+			source:    "第一段\n\n第二段\n",
+			caret:     len("第一段"),
+			key:       ui.KeyDelete,
+			want:      "第一段第二段\n",
+			wantCaret: len("第一段"),
+		},
+		{
+			name:      "multiple_blank_lines_removes_one_row",
+			source:    "第一段\n\n\n第二段\n",
+			caret:     len("第一段\n\n\n"),
+			key:       ui.KeyBackspace,
+			want:      "第一段\n\n第二段\n",
+			wantCaret: len("第一段\n\n"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, tc.source)
+			st := a.ActiveTab().Editor
+			st.Select(tc.caret, tc.caret)
+			tt.Frame()
+			tt.Key(0, tc.key)
+			if got := st.Buffer.String(); got != tc.want || st.Cursor() != tc.wantCaret {
+				t.Fatalf("%v = %q at %d, want %q at %d", tc.key, got, st.Cursor(), tc.want, tc.wantCaret)
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if got := st.Buffer.String(); got != tc.source {
+				t.Fatalf("undo = %q, want %q", got, tc.source)
+			}
+		})
+	}
+
+	t.Run("does_not_merge_into_code_block", func(t *testing.T) {
+		const source = "```go\nalpha\n```\n\nAfter\n"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "After")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); strings.Contains(got, "```After") {
+			t.Fatalf("backspace merged prose into closing code fence: %q", got)
+		}
+	})
+}
+
 func TestLiveReaderShowsOneEditableBlankRowAfterList(t *testing.T) {
 	const source = "5. **特殊情况强制放内存**\n\n   - 变量取了地址，必须放在内存里\n\n\n\n用一段c语言代码来走一遍：\n"
 	a, tt := openLiveReader(t, source)
