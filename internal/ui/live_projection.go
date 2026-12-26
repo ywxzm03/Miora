@@ -54,6 +54,7 @@ type liveMarker struct {
 	block        int
 	dragLine     int
 	inline       bool
+	code         bool
 	image        bool
 	formula      string
 	footnote     string
@@ -128,6 +129,11 @@ type liveInlineSyntax struct {
 	content liveRange
 }
 
+type liveCodeSpan struct {
+	full  liveRange
+	inner liveRange
+}
+
 type liveProjection struct {
 	doc            *parser.Document
 	version        uint64
@@ -150,7 +156,7 @@ type liveProjection struct {
 	contentLines   liveLines
 	tables         [][]liveTableRow
 	strikes        []liveRange
-	codeSpans      []liveRange
+	codeSpans      []liveCodeSpan
 	inlineSpans    []liveRange
 	inlineSyntax   []liveInlineSyntax
 	formats        liveFormatSpans
@@ -856,20 +862,29 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 			}
 			if innerStart < innerEnd {
 				inner := liveRange{innerStart, innerEnd}
-				p.codeSpans = append(p.codeSpans, inner)
+				p.codeSpans = append(p.codeSpans, liveCodeSpan{
+					full:  liveRange{node.Start, node.End},
+					inner: inner,
+				})
 				p.inlineSpans = append(p.inlineSpans, inner)
 			}
 			if mark := p.marker(node.Start, innerStart, ""); mark != nil {
 				mark.inline = true
+				mark.code = true
 				if before, _ := utf8.DecodeLastRuneInString(src[:node.Start]); node.Start > 0 && innerStart < innerEnd {
 					mark.space = !unicode.IsSpace(before)
 				}
 			}
 			if mark := p.marker(innerEnd, node.End, ""); mark != nil {
 				mark.inline = true
+				mark.code = true
 				mark.ClickAfter = true
-				if after, _ := utf8.DecodeRuneInString(src[node.End:]); node.End < len(src) && innerStart < innerEnd {
-					mark.space = !unicode.IsSpace(after)
+				if innerStart < innerEnd {
+					if node.End >= len(src) {
+						mark.space = true
+					} else if after, _ := utf8.DecodeRuneInString(src[node.End:]); after == '\n' || after == '\r' || !unicode.IsSpace(after) {
+						mark.space = true
+					}
 				}
 			}
 		case parser.FootnoteRef:
@@ -935,6 +950,14 @@ func (p *liveProjection) addInlineSyntax(src string, node parser.Inline) {
 		open, close = liveDelimiterEdges(src, node.Start, node.End, 2)
 	case parser.Code:
 		open, close = liveDelimiterEdges(src, node.Start, node.End, node.End-node.Start)
+		if open > 0 && close > 0 {
+			innerStart, innerEnd := node.Start+open, node.End-close
+			if innerEnd-innerStart >= 2 && src[innerStart] == ' ' && src[innerEnd-1] == ' ' &&
+				strings.Trim(src[innerStart:innerEnd], " ") != "" {
+				open++
+				close++
+			}
+		}
 	case parser.Link:
 		if node.Auto {
 			if src[node.Start] != '<' || src[node.End-1] != '>' {

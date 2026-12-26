@@ -377,6 +377,20 @@ func (st *State) Select(start, end int) { st.SetSelections(Selection{Anchor: sta
 // Cursor returns the offset of the newest caret.
 func (st *State) Cursor() int { return st.Selection().Head }
 
+// GraphemeLeft returns the byte offset one grapheme cluster before off.
+func (st *State) GraphemeLeft(off int) int {
+	st.ensure()
+	st.ed.sync()
+	return graphemeLeft(st.ed.view.text, off)
+}
+
+// GraphemeRight returns the byte offset one grapheme cluster after off.
+func (st *State) GraphemeRight(off int) int {
+	st.ensure()
+	st.ed.sync()
+	return graphemeRight(st.ed.view.text, off)
+}
+
 // CursorPos returns the line and column of the newest caret.
 func (st *State) CursorPos() Pos {
 	st.ensure()

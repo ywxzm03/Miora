@@ -278,14 +278,15 @@ func (ed *editor) paintCarets(p *ui.Painter, r ui.Rect) {
 			continue
 		}
 		d := l.toDisp(head-l.start, true)
-		ri := l.rowOf(d, head > s.anchor)
+		dx, edgeUpstream := ed.caretEdgeStyle(head)
+		ri := l.rowOf(d, head > s.anchor || edgeUpstream)
 		row := &l.rows[ri]
 		ox := r.X + ed.textX - ed.scrollX
 		g := v.heights.geometry(line)
 		rowHeight := l.rowHeight
 		height := ed.caretHeight(rowHeight, l.ascent, l.descent)
 		y := r.Y + ed.lineY(g) + float32(g.rows-g.top) + float32(ri)*rowHeight + (rowHeight-height)/2
-		x := ox + v.xOf(l, row, d)
+		x := ox + v.xOf(l, row, d) + dx
 		cr := ui.Rect{X: x - 1, Y: y, W: 2, H: height}
 		if ed.o.cursorShape == CursorBlock || ed.o.cursorShape == CursorUnderline {
 			cr.X, cr.W = x, ed.caretWidth(l, row, head, x-ox)

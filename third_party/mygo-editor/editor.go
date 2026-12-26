@@ -4,6 +4,7 @@ import (
 	"hash/maphash"
 	"math"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -768,13 +769,74 @@ func (ed *editor) caretRect(off int) (ui.Rect, bool) {
 		return r, true
 	}
 	d := l.toDisp(off-l.start, true)
-	ri := l.rowOf(d, false)
+	dx, edgeUpstream := ed.caretEdgeStyle(off)
+	ri := l.rowOf(d, edgeUpstream)
 	r := &l.rows[ri]
-	x := v.xOf(l, r, d)
+	x := v.xOf(l, r, d) + dx
 	rowHeight := v.rowHeight(line)
 	height := ed.caretHeight(rowHeight, l.ascent, l.descent)
 	y := ed.rowTop(line) + float64(ri)*float64(l.rowHeight) + float64(rowHeight-height)/2
 	return ui.Rect{X: x, Y: float32(y), W: 2, H: height}, true
+}
+
+// caretEdgeStyle returns a visual X offset and soft-wrap row affinity when a
+// caret sits on the outer side of a hidden delimiter beside a padded text box.
+func (ed *editor) caretEdgeStyle(off int) (dx float32, upstream bool) {
+	v := &ed.view
+	if len(v.textBgs) == 0 || len(v.repls) == 0 {
+		return 0, false
+	}
+	hasBoxAt := func(at int, end bool) (float32, bool) {
+		if !end {
+			i := sort.Search(len(v.textBgs), func(i int) bool { return v.textBgs[i].Start >= at })
+			for ; i < len(v.textBgs) && v.textBgs[i].Start == at; i++ {
+				if v.textBgs[i].PadX > 0 {
+					return v.textBgs[i].PadX, true
+				}
+			}
+			return 0, false
+		}
+		if !v.textBgsOverlap {
+			i := sort.Search(len(v.textBgs), func(i int) bool { return v.textBgs[i].End >= at })
+			if i < len(v.textBgs) && v.textBgs[i].End == at && v.textBgs[i].PadX > 0 {
+				return v.textBgs[i].PadX, true
+			}
+			return 0, false
+		}
+		for _, box := range v.textBgs {
+			if box.Start >= at {
+				break
+			}
+			if box.End == at && box.PadX > 0 {
+				return box.PadX, true
+			}
+		}
+		return 0, false
+	}
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End >= off })
+	for ; i < len(v.repls) && v.repls[i].Start <= off; i++ {
+		r := &v.repls[i]
+		if !v.hides(r) {
+			continue
+		}
+		if r.End == off {
+			if padX, ok := hasBoxAt(r.Start, true); ok {
+				if !r.Space {
+					dx = padX + 1.5
+				}
+				return dx, true
+			}
+		}
+		if r.Start == off {
+			if padX, ok := hasBoxAt(r.End, false); ok {
+				if !r.Space {
+					dx = -(padX + 1.5)
+				}
+				return dx, false
+			}
+		}
+	}
+	return 0, false
 }
 
 // caretHeight returns the caret height from the row or the text metrics.

@@ -688,8 +688,8 @@ func (l *liveReader) codeBackgrounds() []editor.TextBackground {
 	out := make([]editor.TextBackground, 0, len(l.projection.codeSpans))
 	for _, span := range l.projection.codeSpans {
 		out = append(out, editor.TextBackground{
-			Start:  span.start,
-			End:    span.end,
+			Start:  span.inner.start,
+			End:    span.inner.end,
 			Color:  l.ctx.th.CodeBackground,
 			Radius: 4,
 			PadX:   2,
@@ -1270,6 +1270,9 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		return true
 	}
 	if l.codeInput(ev, previousCodeDelete) {
+		return true
+	}
+	if l.inlineCodeArrow(ev) {
 		return true
 	}
 	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 {
@@ -1986,6 +1989,98 @@ func (l *liveReader) formatShortcut(ev editor.InputEvent) bool {
 		}
 	}
 	return false
+}
+
+// inlineCodeArrow keeps both sides of each hidden inline-code backtick
+// reachable with Left/Right instead of skipping straight past them.
+func (l *liveReader) inlineCodeArrow(ev editor.InputEvent) bool {
+	if !l.ready || ev.Kind != editor.InputKeyDown || ev.Mods != 0 || len(l.st.Selections()) != 1 {
+		return false
+	}
+	if ev.Key != ui.KeyLeft && ev.Key != ui.KeyRight {
+		return false
+	}
+	sel := l.st.Selection()
+	if sel.Anchor != sel.Head || len(l.projection.codeSpans) == 0 {
+		return false
+	}
+	snap := l.st.Buffer.Snapshot()
+	if l.version != snap.Version() {
+		l.syncProjection()
+	}
+	head := sel.Head
+	right := ev.Key == ui.KeyRight
+
+	for _, span := range l.projection.codeSpans {
+		if right {
+			if head == span.full.start {
+				l.st.Select(span.inner.start, span.inner.start)
+				return true
+			}
+			if head == span.inner.end {
+				l.st.Select(span.full.end, span.full.end)
+				return true
+			}
+		} else {
+			if head == span.full.end {
+				l.st.Select(span.inner.end, span.inner.end)
+				return true
+			}
+			if head == span.inner.start {
+				l.st.Select(span.full.start, span.full.start)
+				return true
+			}
+		}
+	}
+
+	var next int
+	if right {
+		next = l.st.GraphemeRight(head)
+	} else {
+		next = l.st.GraphemeLeft(head)
+	}
+	if next == head {
+		return false
+	}
+	next = l.passNonCodeInline(next, right)
+	for _, span := range l.projection.codeSpans {
+		if right {
+			if next == span.full.start || next == span.inner.end {
+				l.st.Select(next, next)
+				return true
+			}
+		} else {
+			if next == span.full.end || next == span.inner.start {
+				l.st.Select(next, next)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (l *liveReader) passNonCodeInline(at int, right bool) int {
+	for {
+		moved := false
+		for _, mark := range l.projection.markers {
+			if !mark.inline || mark.code || mark.image || mark.Text != "" || mark.formula != "" {
+				continue
+			}
+			if right && mark.Start == at && mark.End > at {
+				at = mark.End
+				moved = true
+				break
+			}
+			if !right && mark.End == at && mark.Start < at {
+				at = mark.Start
+				moved = true
+				break
+			}
+		}
+		if !moved {
+			return at
+		}
+	}
 }
 
 // collapseOutOfInlineFormat puts an arrow key that collapses a selected

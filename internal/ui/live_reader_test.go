@@ -637,6 +637,181 @@ func TestLiveReaderInlineCodeMatchesSpacingWithAndWithoutSourceSpaces(t *testing
 	}
 }
 
+func TestLiveReaderInlineCodeBoundaryNavigationAndDelete(t *testing.T) {
+	const source = "回`Server Hello`你的\n"
+	fullStart := strings.Index(source, "`")
+	innerStart := fullStart + 1
+	innerEnd := strings.Index(source, "Hello") + len("Hello")
+	fullEnd := innerEnd + 1
+	afterNi := fullEnd + len("你")
+
+	t.Run("right_and_left_stop_on_both_sides_of_each_backtick", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+
+		// Walk right across the right edge: innerEnd-1 -> innerEnd -> fullEnd -> afterNi.
+		st.Select(innerEnd-1, innerEnd-1)
+		tt.Frame()
+		for _, want := range []int{innerEnd, fullEnd, afterNi} {
+			tt.Key(0, ui.KeyRight)
+			if got := st.Cursor(); got != want {
+				t.Fatalf("Right reached %d, want %d", got, want)
+			}
+		}
+
+		// Walk left across the right edge: afterNi -> fullEnd -> innerEnd -> innerEnd-1.
+		for _, want := range []int{fullEnd, innerEnd, innerEnd - 1} {
+			tt.Key(0, ui.KeyLeft)
+			if got := st.Cursor(); got != want {
+				t.Fatalf("Left reached %d, want %d", got, want)
+			}
+		}
+
+		// Walk right across the left edge: 0 -> fullStart -> innerStart -> innerStart+1.
+		st.Select(0, 0)
+		tt.Frame()
+		for _, want := range []int{fullStart, innerStart, innerStart + 1} {
+			tt.Key(0, ui.KeyRight)
+			if got := st.Cursor(); got != want {
+				t.Fatalf("Right across left edge reached %d, want %d", got, want)
+			}
+		}
+
+		// Walk left across the left edge: innerStart+1 -> innerStart -> fullStart -> 0.
+		for _, want := range []int{innerStart, fullStart, 0} {
+			tt.Key(0, ui.KeyLeft)
+			if got := st.Cursor(); got != want {
+				t.Fatalf("Left across left edge reached %d, want %d", got, want)
+			}
+		}
+	})
+
+	t.Run("typing_outside_edges_stays_outside_inline_code", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		st.Select(afterNi, afterNi)
+		tt.Frame()
+		tt.Key(0, ui.KeyLeft)
+		tt.Type("右")
+		if got, want := st.Buffer.String(), "回`Server Hello`右你的\n"; got != want {
+			t.Fatalf("typing at fullEnd = %q, want %q", got, want)
+		}
+
+		st.Select(0, 0)
+		tt.Frame()
+		tt.Key(0, ui.KeyRight)
+		tt.Type("左")
+		if got, want := st.Buffer.String(), "回左`Server Hello`右你的\n"; got != want {
+			t.Fatalf("typing at fullStart = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("eol_spaced_and_soft_wrap_keep_outer_edge_visible_on_same_row", func(t *testing.T) {
+		// 1. End of line: Right from innerEnd visibly steps outside the pill on line 0.
+		const eolSource = "的`Client`\n下一行\n"
+		a, tt := openLiveReader(t, eolSource)
+		st := a.ActiveTab().Editor
+		eolInnerEnd := strings.Index(eolSource, "Client") + len("Client")
+		eolFullEnd := eolInnerEnd + 1
+		st.Select(eolInnerEnd, eolInnerEnd)
+		tt.Frame()
+		inRect, ok1 := st.Rect(eolInnerEnd)
+		tt.Key(0, ui.KeyRight)
+		if got := st.Cursor(); got != eolFullEnd {
+			t.Fatalf("Right at EOL innerEnd = %d, want fullEnd %d", got, eolFullEnd)
+		}
+		outRect, ok2 := st.Rect(eolFullEnd)
+		if !ok1 || !ok2 || abs(outRect.Y-inRect.Y) > 0.5 || outRect.X <= inRect.X+1 {
+			t.Fatalf("EOL outer caret = %+v, inner = %+v; want same row and strictly right of inner", outRect, inRect)
+		}
+		tt.Key(0, ui.KeyRight)
+		if got, want := st.Cursor(), strings.Index(eolSource, "下一行"); got != want {
+			t.Fatalf("second Right at EOL = %d, want next line %d", got, want)
+		}
+
+		// 2. Spaced inline code: outer edges stay visually outside the pill padding.
+		const spacedSource = "的 `Client` 你的\n"
+		a2, tt2 := openLiveReader(t, spacedSource)
+		st2 := a2.ActiveTab().Editor
+		sFullStart := strings.Index(spacedSource, "`")
+		sInnerStart := sFullStart + 1
+		sInnerEnd := strings.Index(spacedSource, "Client") + len("Client")
+		sFullEnd := sInnerEnd + 1
+		tt2.Frame()
+		lOut, _ := st2.Rect(sFullStart)
+		lIn, _ := st2.Rect(sInnerStart)
+		rIn, _ := st2.Rect(sInnerEnd)
+		rOut, _ := st2.Rect(sFullEnd)
+		if lOut.X >= lIn.X-1 {
+			t.Fatalf("spaced left outer X = %g, inner X = %g; want strictly left", lOut.X, lIn.X)
+		}
+		if rOut.X <= rIn.X+1 {
+			t.Fatalf("spaced right outer X = %g, inner X = %g; want strictly right", rOut.X, rIn.X)
+		}
+
+		// 3. Soft wrap immediately after inline code: Right from innerEnd stays on row 0.
+		for n := 15; n <= 45; n++ {
+			wrapped := strings.Repeat("测", n) + "的`Client`后续很多用来触发换行的中文内容\n"
+			a3, tt3 := openLiveReader(t, wrapped)
+			st3 := a3.ActiveTab().Editor
+			wInnerEnd := strings.Index(wrapped, "Client") + len("Client")
+			wFullEnd := wInnerEnd + 1
+			nextChar := wFullEnd + len("后")
+			tt3.Frame()
+			rInner, okA := st3.Rect(wInnerEnd)
+			rNext, okB := st3.Rect(nextChar)
+			if !okA || !okB || rNext.Y <= rInner.Y+1 {
+				continue
+			}
+			// Found a width where `Client` sits at the end of row 0 and "后续..." wraps to row 1.
+			st3.Select(wInnerEnd, wInnerEnd)
+			tt3.Frame()
+			tt3.Key(0, ui.KeyRight)
+			if got := st3.Cursor(); got != wFullEnd {
+				t.Fatalf("soft-wrap Right at innerEnd = %d, want fullEnd %d", got, wFullEnd)
+			}
+			rOuter, okC := st3.Rect(wFullEnd)
+			if !okC || abs(rOuter.Y-rInner.Y) > 0.5 || rOuter.X <= rInner.X+1 {
+				t.Fatalf("soft-wrap outer caret = %+v, inner = %+v; want same row and strictly right", rOuter, rInner)
+			}
+			return
+		}
+		t.Fatal("failed to construct soft-wrap right after inline code")
+	})
+
+	t.Run("delete_and_backspace_remove_text_and_empty_backticks", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			source string
+			caret  int
+			key    ui.Key
+			want   string
+		}{
+			{"backspace_outside_right_deletes_text", "回`test`你的\n", len("回`test`"), ui.KeyBackspace, "回`tes`你的\n"},
+			{"backspace_inside_right_deletes_text", "回`test`你的\n", len("回`test"), ui.KeyBackspace, "回`tes`你的\n"},
+			{"backspace_outside_right_last_char_removes_backticks", "回`a`你的\n", len("回`a`"), ui.KeyBackspace, "回你的\n"},
+			{"backspace_inside_last_char_removes_backticks", "回`a`你的\n", len("回`a"), ui.KeyBackspace, "回你的\n"},
+			{"backspace_padded_double_backticks_removes_all", "回`` a ``你的\n", len("回`` a ``"), ui.KeyBackspace, "回你的\n"},
+			{"delete_outside_left_deletes_text", "回`test`你的\n", len("回"), ui.KeyDelete, "回`est`你的\n"},
+			{"delete_outside_left_last_char_removes_backticks", "回`a`你的\n", len("回"), ui.KeyDelete, "回你的\n"},
+			{"backspace_inside_left_deletes_prev_text", "回`test`你的\n", len("回`"), ui.KeyBackspace, "`test`你的\n"},
+			{"delete_inside_right_deletes_next_text", "回`test`你的\n", len("回`test"), ui.KeyDelete, "回`test`的\n"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				a, tt := openLiveReader(t, tc.source)
+				st := a.ActiveTab().Editor
+				st.Select(tc.caret, tc.caret)
+				tt.Frame()
+				tt.Key(0, tc.key)
+				if got := st.Buffer.String(); got != tc.want {
+					t.Fatalf("%s = %q, want %q", tc.name, got, tc.want)
+				}
+			})
+		}
+	})
+}
+
 func TestLiveReaderTypingAfterInlineFormatStaysOutside(t *testing.T) {
 	cases := []struct {
 		name     string
