@@ -1932,6 +1932,196 @@ func TestLiveReaderDeleteRemovesOnlyEmptyQuote(t *testing.T) {
 	}
 }
 
+func TestLiveReaderDeleteAtQuoteLineStart(t *testing.T) {
+	keys := []struct {
+		name string
+		code ui.Key
+	}{
+		{"backspace", ui.KeyBackspace},
+		{"delete", ui.KeyDelete},
+	}
+
+	t.Run("non_first_line_merges_into_previous", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			source    string
+			caretAt   string
+			want      string
+			wantCaret int
+		}{
+			{
+				name:      "empty_previous_quote_line",
+				source:    "> \n> 本地随机数生成器",
+				caretAt:   "本地",
+				want:      "> 本地随机数生成器",
+				wantCaret: len("> "),
+			},
+			{
+				name:      "text_previous_quote_line",
+				source:    "> 第一行\n> 本地随机数生成器",
+				caretAt:   "本地",
+				want:      "> 第一行本地随机数生成器",
+				wantCaret: len("> 第一行"),
+			},
+			{
+				name:      "bare_quote_gap_above",
+				source:    "> 第一行\n>\n> 本地随机数生成器",
+				caretAt:   "本地",
+				want:      "> 第一行\n> 本地随机数生成器",
+				wantCaret: len("> 第一行\n> "),
+			},
+		}
+		for _, tc := range cases {
+			for _, key := range keys {
+				t.Run(tc.name+"/"+key.name, func(t *testing.T) {
+					a, tt := openLiveReader(t, tc.source)
+					st := a.ActiveTab().Editor
+					at := strings.Index(tc.source, tc.caretAt)
+					st.Select(at, at)
+					tt.Frame()
+					tt.Key(0, key.code)
+					if got := st.Buffer.String(); got != tc.want || st.Cursor() != tc.wantCaret {
+						t.Fatalf("%s = %q at %d, want %q at %d", key.name, got, st.Cursor(), tc.want, tc.wantCaret)
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("first_line_requires_rapid_double_delete", func(t *testing.T) {
+		const source = "> 本地随机数生成器\n"
+		for _, key := range keys {
+			t.Run(key.name, func(t *testing.T) {
+				a, tt := openLiveReader(t, source)
+				st := a.ActiveTab().Editor
+				st.Select(len("> "), len("> "))
+				tt.Frame()
+
+				tt.Key(0, key.code)
+				if got := st.Buffer.String(); got != source {
+					t.Fatalf("single %s unwrapped quote: %q", key.name, got)
+				}
+
+				tt.Advance(600 * time.Millisecond)
+				tt.Key(0, key.code)
+				if got := st.Buffer.String(); got != source {
+					t.Fatalf("slow second %s unwrapped quote: %q", key.name, got)
+				}
+
+				tt.Advance(100 * time.Millisecond)
+				tt.Key(0, key.code)
+				if got, want := st.Buffer.String(), "本地随机数生成器\n"; got != want || st.Cursor() != 0 {
+					t.Fatalf("rapid double %s = %q at %d, want %q at 0", key.name, got, st.Cursor(), want)
+				}
+				if style, ok := liveLineStyle(st, 0); ok && style.Color == markdownTheme().QuoteText {
+					t.Fatal("unwrapped line still styled as quote")
+				}
+
+				tt.Key(ui.Cmd, ui.KeyZ)
+				if got := st.Buffer.String(); got != source {
+					t.Fatalf("undo left %q, want %q", got, source)
+				}
+			})
+		}
+	})
+
+	t.Run("merge_to_first_line_does_not_arm_unwrap", func(t *testing.T) {
+		const source = "> \n> 本地随机数生成器"
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		at := strings.Index(source, "本地")
+		st.Select(at, at)
+		tt.Frame()
+
+		tt.Key(0, ui.KeyBackspace)
+		const merged = "> 本地随机数生成器"
+		if got := st.Buffer.String(); got != merged || st.Cursor() != len("> ") {
+			t.Fatalf("first backspace = %q at %d, want %q at %d", got, st.Cursor(), merged, len("> "))
+		}
+
+		tt.Advance(100 * time.Millisecond)
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != merged {
+			t.Fatalf("second backspace immediately unwrapped quote: %q", got)
+		}
+
+		tt.Advance(100 * time.Millisecond)
+		tt.Key(0, ui.KeyBackspace)
+		if got, want := st.Buffer.String(), "本地随机数生成器"; got != want || st.Cursor() != 0 {
+			t.Fatalf("third backspace = %q at %d, want %q at 0", got, st.Cursor(), want)
+		}
+	})
+
+	t.Run("nested_and_alert_boundaries", func(t *testing.T) {
+		a, tt := openLiveReader(t, "> > 内层\n")
+		st := a.ActiveTab().Editor
+		st.Select(len("> > "), len("> > "))
+		tt.Frame()
+		tt.Key(0, ui.KeyBackspace)
+		tt.Advance(100 * time.Millisecond)
+		tt.Key(0, ui.KeyBackspace)
+		if got, want := st.Buffer.String(), "> 内层\n"; got != want || st.Cursor() != len("> ") {
+			t.Fatalf("nested quote double backspace = %q at %d, want %q at %d", got, st.Cursor(), want, len("> "))
+		}
+
+		const alert = "> [!NOTE]\n> 内容\n"
+		a, tt = openLiveReader(t, alert)
+		st = a.ActiveTab().Editor
+		at := strings.Index(alert, "内容")
+		st.Select(at, at)
+		tt.Frame()
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != alert {
+			t.Fatalf("backspace merged into alert header: %q", got)
+		}
+	})
+}
+
+func TestLiveReaderQuoteNewlineKeepsFullCaretHeight(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+	}{
+		{"before_text_quote_line", "> 预主密钥：第一行\n> 第二行"},
+		{"before_empty_quote_line", "> 预主密钥：第一行\n> "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, tc.source)
+			st := a.ActiveTab().Editor
+			end0 := st.Buffer.Snapshot().LineEnd(0)
+			st.Select(end0, end0)
+			tt.Frame()
+			beforeRect, ok := st.Rect(st.Cursor())
+			if !ok {
+				t.Fatal("caret before Enter has no layout")
+			}
+
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			afterRect, ok := st.Rect(st.Cursor())
+			if !ok {
+				t.Fatal("caret after Enter has no layout")
+			}
+			if abs(afterRect.H-beforeRect.H) > 0.5 {
+				t.Fatalf("caret height after Enter = %g, want %g", afterRect.H, beforeRect.H)
+			}
+			row0 := st.LineTop(1) - st.LineTop(0)
+			row1 := st.LineTop(2) - st.LineTop(1)
+			if math.Abs(row1-row0) > 1 {
+				t.Fatalf("new quote line height = %g, want %g", row1, row0)
+			}
+
+			tt.Type("a")
+			tt.Key(0, ui.KeyBackspace)
+			tt.Frame()
+			clearedRect, ok := st.Rect(st.Cursor())
+			if !ok || abs(clearedRect.H-beforeRect.H) > 0.5 {
+				t.Fatalf("caret height after clearing typed text = %g (ok=%v), want %g", clearedRect.H, ok, beforeRect.H)
+			}
+		})
+	}
+}
+
 func TestLiveReaderBackspaceRemovesEmptyQuoteBlock(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

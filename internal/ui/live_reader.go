@@ -28,7 +28,15 @@ const (
 	liveQuoteRailExtend        float32 = 2
 	liveQuoteRailOpticalOffset float32 = 1.5
 	liveBlockDragSlop          float32 = 3
+	liveQuoteDoubleDeleteDelay         = 500 * time.Millisecond
 )
+
+type liveQuoteDeletePress struct {
+	key     ui.Key
+	head    int
+	version uint64
+	at      time.Time
+}
 
 type liveReader struct {
 	st                   *editor.State
@@ -52,6 +60,7 @@ type liveReader struct {
 	blockSeparatorSource string
 	tableDelete          liveTableDeletePress
 	emptyCodeDelete      liveEmptyCodeDelete
+	quoteDelete          liveQuoteDeletePress
 	blockSelection       liveBlockSelection
 	blockSelectionGen    *ui.Signal[uint64]
 	blockDeleteLanding   liveBlockDeleteLanding
@@ -344,8 +353,8 @@ func (l *liveReader) deleteHeadingHash() bool {
 	return true
 }
 
-func (l *liveReader) quoteMarkerAtCaret() bool {
-	if !l.ready || len(l.projection.quotes) == 0 || len(l.st.Selections()) != 1 {
+func (l *liveReader) deleteQuoteAtCaret(ev editor.InputEvent, previous liveQuoteDeletePress) bool {
+	if !l.ready || l.st.ReadOnly || len(l.projection.quotes) == 0 || len(l.st.Selections()) != 1 {
 		return false
 	}
 	sel := l.st.Selection()
@@ -354,8 +363,80 @@ func (l *liveReader) quoteMarkerAtCaret() bool {
 	}
 	snap := l.st.Buffer.Snapshot()
 	line := snap.LineOf(sel.Head)
-	start, _, ok := quoteLineContent(snap.Line(line))
-	return ok && sel.Head == snap.LineStart(line)+len(start)
+	quote, quoted := l.projection.quoteAt(line)
+	if !quoted {
+		return false
+	}
+	lineText := snap.Line(line)
+	prefix, depth, content, ok := quoteLinePrefixLimit(lineText, quote.depth)
+	if !ok || strings.TrimSpace(content) == "" {
+		return false
+	}
+	lineStart := snap.LineStart(line)
+	prefixEnd := lineStart + len(prefix)
+	caretOffset := sel.Head
+	if caretOffset != prefixEnd {
+		if ev.Key != ui.KeyBackspace {
+			return false
+		}
+		visible := prefixEnd
+		for {
+			advanced := false
+			for _, mark := range l.projection.markers {
+				if mark.inline && mark.Start == visible && mark.End > mark.Start && mark.Text == "" {
+					visible = mark.End
+					advanced = true
+					break
+				}
+			}
+			if !advanced {
+				break
+			}
+		}
+		if caretOffset < prefixEnd || caretOffset > visible {
+			return false
+		}
+	}
+
+	// 引用块非首行：合并回引用块上一行
+	if line > quote.first {
+		if quote.alert != parser.NoAlert && line-1 == quote.first {
+			return true
+		}
+		if l.tableRowAt(line-1) >= 0 || l.inCode(snap.LineStart(line-1)) || l.renderedBlockEndsAt(snap, line-1) {
+			return true
+		}
+		prevEnd := snap.LineEnd(line - 1)
+		sep := ""
+		if prevPrefix, _, prevContent, prevOK := quoteLinePrefix(snap.Line(line - 1)); prevOK &&
+			strings.TrimSpace(prevContent) == "" && prevPrefix[len(prevPrefix)-1] == '>' {
+			sep = " "
+		}
+		nextCaret := prevEnd + len(sep) + (caretOffset - prefixEnd)
+		return l.st.ReplaceRange(prevEnd, prefixEnd, sep, nextCaret)
+	}
+
+	// 引用块首行：需快速两次删除才移除引用标记并保留正文
+	if ev.Repeat {
+		return true
+	}
+	now := ev.Time
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if previous.key == ev.Key && previous.head == sel.Head &&
+		previous.version == snap.Version() && now.Sub(previous.at) <= liveQuoteDoubleDeleteDelay {
+		removeStart := lineStart
+		if depth > 1 {
+			if outer, _, _, hasOuter := quoteLinePrefixLimit(lineText, depth-1); hasOuter {
+				removeStart = lineStart + len(outer)
+			}
+		}
+		nextCaret := caretOffset - (prefixEnd - removeStart)
+		return l.st.ReplaceRange(removeStart, prefixEnd, "", nextCaret)
+	}
+	l.quoteDelete = liveQuoteDeletePress{key: ev.Key, head: sel.Head, version: snap.Version(), at: now}
+	return true
 }
 
 // moveAcrossInlineMarker steps over a hidden delimiter so editing at a
@@ -503,6 +584,7 @@ func (l *liveReader) detach() {
 	l.blockSeparatorSource = ""
 	l.tableDelete = liveTableDeletePress{}
 	l.emptyCodeDelete = liveEmptyCodeDelete{}
+	l.quoteDelete = liveQuoteDeletePress{}
 	l.blockSelection = liveBlockSelection{}
 	l.blockDeleteLanding = liveBlockDeleteLanding{}
 	l.editingImage = liveEditingImage{}
@@ -1122,9 +1204,11 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	l.deferVersion = 0
 	previousDelete := l.tableDelete
 	previousCodeDelete := l.emptyCodeDelete
+	previousQuoteDelete := l.quoteDelete
 	if ev.Kind != editor.InputPointerMove && ev.Kind != editor.InputScroll {
 		l.tableDelete = liveTableDeletePress{}
 		l.emptyCodeDelete = liveEmptyCodeDelete{}
+		l.quoteDelete = liveQuoteDeletePress{}
 	}
 	if ev.Kind == editor.InputPointerDown {
 		l.tableGoal = liveTableGoal{}
@@ -1178,15 +1262,15 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		}
 	}
 	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyDelete && ev.Mods == 0 {
-		if l.deleteHeadingHash() || l.deleteEmptyQuote(true) {
+		if l.deleteHeadingHash() || l.deleteEmptyQuote() || l.deleteQuoteAtCaret(ev, previousQuoteDelete) {
 			return true
 		}
-		if l.keepsQuoteMarker() || l.deleteInlineSyntax(ev) || l.moveAcrossInlineMarker(ev) || l.protectMarkerBoundary(ev) {
+		if l.deleteInlineSyntax(ev) || l.moveAcrossInlineMarker(ev) || l.protectMarkerBoundary(ev) {
 			return true
 		}
 	}
 	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyBackspace && ev.Mods == 0 {
-		if l.backspaceAcrossBlankSeparator() || l.deleteEmptyQuote(true) || l.quoteMarkerAtCaret() || l.deleteHeadingHash() ||
+		if l.backspaceAcrossBlankSeparator() || l.deleteEmptyQuote() || l.deleteHeadingHash() || l.deleteQuoteAtCaret(ev, previousQuoteDelete) ||
 			l.deleteInlineSyntax(ev) || l.moveAcrossInlineMarker(ev) || l.protectMarkerBoundary(ev) {
 			return true
 		}
@@ -1210,17 +1294,20 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0 && !l.st.ReadOnly {
 		if sel := l.st.Selection(); sel.Anchor == sel.Head && len(l.st.Selections()) == 1 {
 			snap := l.st.Buffer.Snapshot()
-			line := snap.LineOf(sel.Head)
-			if !l.preserveBlank || l.preserveBlankVersion == snap.Version() {
-				l.preserveBlank = true
-				l.preserveBlankFrom = line
-				l.preserveBlankVersion = snap.Version()
-			} else {
-				l.preserveBlankFrom = min(l.preserveBlankFrom, line)
-			}
+			l.markPreserveBlank(snap, snap.LineOf(sel.Head))
 		}
 	}
 	return false
+}
+
+func (l *liveReader) markPreserveBlank(snap editor.Snapshot, line int) {
+	if !l.preserveBlank || l.preserveBlankVersion == snap.Version() {
+		l.preserveBlank = true
+		l.preserveBlankFrom = line
+		l.preserveBlankVersion = snap.Version()
+	} else {
+		l.preserveBlankFrom = min(l.preserveBlankFrom, line)
+	}
 }
 
 func (l *liveReader) headingNavigation(line int) editor.LineNavigation {
@@ -1302,28 +1389,12 @@ func (l *liveReader) quoteEnter() bool {
 	}
 	for prev := line - 1; prev >= quote.first; prev-- {
 		if prefix, _, ok = quoteLineContent(snap.Line(prev)); ok {
+			l.markPreserveBlank(snap, line)
 			l.st.Insert("\n" + strings.TrimRight(prefix, " \t") + " ")
 			return true
 		}
 	}
 	return false
-}
-
-func (l *liveReader) keepsQuoteMarker() bool {
-	if !l.ready || len(l.st.Selections()) != 1 {
-		return false
-	}
-	sel := l.st.Selection()
-	if sel.Anchor != sel.Head {
-		return false
-	}
-	snap := l.st.Buffer.Snapshot()
-	line := snap.LineOf(sel.Head)
-	if _, quoted := l.projection.quoteAt(line); !quoted {
-		return false
-	}
-	start, content, ok := quoteLineContent(snap.Line(line))
-	return ok && sel.Head == snap.LineStart(line)+len(start) && strings.TrimSpace(content) != ""
 }
 
 // mapEditedOffset shifts a byte offset across a single range replacement.
@@ -1414,7 +1485,7 @@ func (l *liveReader) clearQuoteLine(snap editor.Snapshot, line int) bool {
 	return l.st.ReplaceRange(at, snap.LineEnd(line), "", at)
 }
 
-func (l *liveReader) deleteEmptyQuote(wholeBlock bool) bool {
+func (l *liveReader) deleteEmptyQuote() bool {
 	if l.st.ReadOnly || len(l.projection.quotes) == 0 {
 		return false
 	}
@@ -1432,12 +1503,8 @@ func (l *liveReader) deleteEmptyQuote(wholeBlock bool) bool {
 	if !marked || strings.TrimSpace(content) != "" || len(l.st.Selections()) != 1 {
 		return false
 	}
-	if quote.first == quote.last || !wholeBlock && line == quote.first {
+	if quote.first == quote.last {
 		return l.clearQuoteLine(snap, line)
-	}
-	if !wholeBlock {
-		at := snap.LineEnd(line - 1)
-		return l.st.ReplaceRange(at, snap.LineEnd(line), "", at)
 	}
 	allEmpty := true
 	for current := quote.first; current <= quote.last; current++ {
@@ -1449,6 +1516,9 @@ func (l *liveReader) deleteEmptyQuote(wholeBlock bool) bool {
 	if allEmpty {
 		start := snap.LineStart(quote.first)
 		return l.st.ReplaceRange(start, snap.LineStart(quote.last+1), "", start)
+	}
+	if line == quote.first {
+		return l.clearQuoteLine(snap, line)
 	}
 	// 引用内的空续行整行移除，避免在已有段间空行前再留一行
 	at := snap.LineEnd(line - 1)

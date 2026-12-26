@@ -219,9 +219,31 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 		depth := l.projection.quoteDepths[quoteIndex]
 		style.Inset = quoteInset * float32(depth)
 	}
-	// 只有引用标记的段间空行保留普通段距，并允许光标进入
+	l.previousStyles = l.st.AppendLineStyles(l.previousStyles[:0])
+	previousStyles := l.previousStyles
+	isEditableBlank := func(style editor.LineStyle) bool {
+		return style.LineHeight == l.st.LineHeight && !style.Navigation.Skip
+	}
+	inPending := func(line int) bool {
+		return pendingFrom >= 0 && pendingFrom <= line && line <= pendingTo
+	}
+	// 只有引用标记的段间空行保留普通段距；刚换行或正在编辑的空引用行保持完整行高
 	for _, gap := range l.projection.quoteGapLines {
-		l.lineLayout.at(gap).LineHeight = liveBlankLineHeight
+		prevIdx := sort.Search(len(previousStyles), func(i int) bool { return previousStyles[i].Line >= gap })
+		keepEditable := inPending(gap) ||
+			(prevIdx < len(previousStyles) && previousStyles[prevIdx].Line == gap && isEditableBlank(previousStyles[prevIdx]))
+		if !keepEditable && gap == line {
+			if prefix, _, _, ok := quoteLinePrefix(snap.Line(gap)); ok && prefix[len(prefix)-1] != '>' {
+				keepEditable = true
+			}
+		}
+		style := l.lineLayout.at(gap)
+		if keepEditable {
+			style.LineHeight = l.st.LineHeight
+		} else {
+			style.LineHeight = liveBlankLineHeight
+			style.Navigation.Skip = true
+		}
 	}
 	listIndent := l.ctx.th.FontSize * l.ctx.th.ListIndent
 	for _, item := range l.projection.listIndents {
@@ -240,14 +262,6 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 	quoteLines := l.projection.quoteLines
 	insertFirst, insertLast := liveBlockInsertLines(snap, l.blockInsert)
 	compactImageGaps := l.compactImageGapLines(snap)
-	l.previousStyles = l.st.AppendLineStyles(l.previousStyles[:0])
-	previousStyles := l.previousStyles
-	isEditableBlank := func(style editor.LineStyle) bool {
-		return style.LineHeight == l.st.LineHeight && !style.Navigation.Skip
-	}
-	inPending := func(line int) bool {
-		return pendingFrom >= 0 && pendingFrom <= line && line <= pendingTo
-	}
 	l.blankSeparators = l.blankSeparators[:0]
 	gapEnd := 0
 	separatorHeight := liveBlankLineHeight
