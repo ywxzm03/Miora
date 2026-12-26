@@ -151,12 +151,32 @@ func (l *liveReader) bottomDeleteInput(ev editor.InputEvent) bool {
 	}
 	deleting := bottomDeleteEvent(l.st, ev)
 	entering := ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEnter && ev.Mods == 0
-	if !deleting && !entering {
+	copying := l.st.InputCommand(ev) == editor.Copy
+	if !deleting && !entering && !copying {
 		l.clearBlockSelection()
 		return false
 	}
 	snap := l.st.Buffer.Snapshot()
 	sel := l.st.Selection()
+	if copying {
+		if l.ready && snap.Version() == l.version {
+			if selected, ok := l.activeBlockSelection(snap); ok {
+				var text string
+				switch selected.kind {
+				case liveSelectMarkdownTable:
+					text = l.markdownTableSource(snap, selected.row)
+				case liveSelectBlock, liveSelectCode:
+					text = snap.Slice(snap.LineStart(selected.firstLine), snap.LineEnd(selected.lastLine))
+				}
+				if text != "" {
+					ui.Current().Clipboard().SetText(text)
+					return true
+				}
+			}
+		}
+		l.clearBlockSelection()
+		return false
+	}
 	if l.st.ReadOnly || !l.ready || snap.Version() != l.version || ev.Mods != 0 ||
 		len(l.st.Selections()) != 1 || sel.Anchor != sel.Head {
 		l.clearBlockSelection()

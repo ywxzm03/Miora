@@ -85,6 +85,21 @@ func (l *liveReader) tableInput(ev editor.InputEvent, previousDelete liveTableDe
 	if l.navigateTable(snap, sel, row, cmd, ev.Mods) {
 		return true
 	}
+	if cmd == editor.Copy {
+		if sel.Anchor != sel.Head {
+			if text, ok := l.copyTableSelection(snap, sel); ok {
+				ui.Current().Clipboard().SetText(text)
+				return true
+			}
+			return false
+		}
+		if row >= 0 {
+			cell := l.grid[row].cells[l.grid[row].columnAt(sel.Head)]
+			ui.Current().Clipboard().SetText(spansPlainText(flattenRichPieces(cell.pieces, l.ctx.th)))
+			return true
+		}
+		return false
+	}
 	if l.st.ReadOnly {
 		return false
 	}
@@ -108,13 +123,6 @@ func (l *liveReader) tableInput(ev editor.InputEvent, previousDelete liveTableDe
 			}
 		}
 		return l.navigateTable(snap, sel, row, editor.MoveDown, 0)
-	case editor.Copy:
-		if sel.Anchor != sel.Head || row < 0 {
-			return false
-		}
-		cell := l.grid[row].cells[l.grid[row].columnAt(sel.Head)]
-		ui.Current().Clipboard().SetText(spansPlainText(flattenRichPieces(cell.pieces, l.ctx.th)))
-		return true
 	case editor.Paste:
 		if text := ui.Current().Clipboard().Text(); text != "" {
 			return l.replaceTableSelection(sel, tableCellText(text))

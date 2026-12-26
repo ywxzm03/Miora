@@ -232,6 +232,8 @@ var enCatalog = map[string]string{
 	"向左增加一列":      "Insert Column Left",
 	"向右增加一列":      "Insert Column Right",
 	"列对齐方式":       "Column Alignment",
+	"复制表格":        "Copy Table",
+	"已复制表格":       "Table copied",
 	"删除当前行":       "Delete Row",
 	"删除当前列":       "Delete Column",
 	"删除表格":        "Delete Table",

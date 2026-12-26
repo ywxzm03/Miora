@@ -26,18 +26,18 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, edited func()) 
 	var insertTarget liveInsertMenuTarget
 	previous := l.st.OnContextMenu
 	l.st.OnContextMenu = func(at ui.Point) bool {
-		if !l.st.ReadOnly {
-			l.finishTableMotion()
-			x, y, ok := editorEl.WindowToLocal(at.X, at.Y)
-			if ok {
-				if cell, hit := l.tableMenuTargetAt(ui.Point{X: x, Y: y}); hit {
-					left, top, _ := wrap.WindowToLocal(at.X, at.Y)
-					target = cell
-					anchor.Set(ui.Point{X: left, Y: top})
-					editorEl.Focus()
-					open.Set(true)
-					return true
-				}
+		l.finishTableMotion()
+		x, y, ok := editorEl.WindowToLocal(at.X, at.Y)
+		if ok {
+			if cell, hit := l.tableMenuTargetAt(ui.Point{X: x, Y: y}); hit {
+				left, top, _ := wrap.WindowToLocal(at.X, at.Y)
+				target = cell
+				anchor.Set(ui.Point{X: left, Y: top})
+				editorEl.Focus()
+				open.Set(true)
+				return true
+			}
+			if !l.st.ReadOnly {
 				if cell, hit := l.insertMenuTargetAt(ui.Point{X: x, Y: y}); hit {
 					left, top, _ := wrap.WindowToLocal(at.X, at.Y)
 					insertTarget = cell
@@ -143,10 +143,11 @@ func (l *liveReader) buildTableMenu(m *ui.Menu, target liveTableMenuTarget, edit
 			edited()
 		}
 	}
-	m.Item(l10n.T("向上增加一行")).OnClick(apply(func(snap editor.Snapshot) { l.insertTableRow(snap, row, column, true) }))
-	m.Item(l10n.T("向下增加一行")).OnClick(apply(func(snap editor.Snapshot) { l.insertTableRow(snap, row, column, false) }))
-	m.Item(l10n.T("向左增加一列")).OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column, true) }))
-	m.Item(l10n.T("向右增加一列")).OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column+1, true) }))
+	readOnly := l.st.ReadOnly
+	m.Item(l10n.T("向上增加一行")).Disabled(readOnly).OnClick(apply(func(snap editor.Snapshot) { l.insertTableRow(snap, row, column, true) }))
+	m.Item(l10n.T("向下增加一行")).Disabled(readOnly).OnClick(apply(func(snap editor.Snapshot) { l.insertTableRow(snap, row, column, false) }))
+	m.Item(l10n.T("向左增加一列")).Disabled(readOnly).OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column, true) }))
+	m.Item(l10n.T("向右增加一列")).Disabled(readOnly).OnClick(apply(func(snap editor.Snapshot) { l.editTableColumn(snap, target.row, column+1, true) }))
 	m.Separator()
 	m.Submenu(l10n.T("列对齐方式"), func(sub *ui.Menu) {
 		align := parser.AlignLeft
@@ -163,11 +164,23 @@ func (l *liveReader) buildTableMenu(m *ui.Menu, target liveTableMenuTarget, edit
 				l.alignTableColumn(snap, target.row, column, option.align)
 			}))
 		}
+	}).Disabled(readOnly)
+	m.Item(l10n.T("复制表格")).OnClick(func() {
+		snap := l.st.Buffer.Snapshot()
+		if snap.Version() != target.version {
+			return
+		}
+		c := ui.Current()
+		c.Clipboard().SetText(l.markdownTableSource(snap, target.row))
+		c.Toast(l10n.T("已复制表格"))
+		if l.focusEditor != nil {
+			l.focusEditor()
+		}
 	})
 	m.Separator()
-	m.Item(l10n.T("删除当前行")).Danger().Disabled(row.header && row.rowCount == 1).OnClick(apply(func(snap editor.Snapshot) { l.deleteTableRow(snap, target.row, column) }))
-	m.Item(l10n.T("删除当前列")).Danger().Disabled(row.columns == 1).OnClick(apply(func(snap editor.Snapshot) {
+	m.Item(l10n.T("删除当前行")).Danger().Disabled(readOnly || row.header && row.rowCount == 1).OnClick(apply(func(snap editor.Snapshot) { l.deleteTableRow(snap, target.row, column) }))
+	m.Item(l10n.T("删除当前列")).Danger().Disabled(readOnly || row.columns == 1).OnClick(apply(func(snap editor.Snapshot) {
 		l.editTableColumn(snap, target.row, column, false)
 	}))
-	m.Item(l10n.T("删除表格")).Danger().OnClick(apply(func(snap editor.Snapshot) { l.deleteWholeTable(snap, target.row) }))
+	m.Item(l10n.T("删除表格")).Danger().Disabled(readOnly).OnClick(apply(func(snap editor.Snapshot) { l.deleteWholeTable(snap, target.row) }))
 }

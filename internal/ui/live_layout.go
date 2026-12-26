@@ -516,6 +516,29 @@ func (l *liveReader) layoutBlocks(snap editor.Snapshot, line int, styles []edito
 					}
 				})
 			}
+			if block.isHTMLTable() {
+				el.PopoverMenu(func(m *ui.Menu) {
+					stylePopoverMenu(m)
+					m.Item(l10n.T("复制表格")).OnClick(func() {
+						curSnap := l.st.Buffer.Snapshot()
+						curLine := current.CurrentLine()
+						if curLine < 0 || curLine >= curSnap.LineCount() {
+							return
+						}
+						if curBlock, ok := l.liveBlockAtLine(curSnap, curLine); ok && curBlock.isHTMLTable() {
+							startLine := curSnap.LineOf(curBlock.start)
+							lastLine := curSnap.LineOf(curBlock.end)
+							src := curSnap.Slice(curSnap.LineStart(startLine), curSnap.LineEnd(lastLine))
+							c := ui.Current()
+							c.Clipboard().SetText(src)
+							c.Toast(l10n.T("已复制表格"))
+							if l.focusEditor != nil {
+								l.focusEditor()
+							}
+						}
+					})
+				})
+			}
 			el.Children(func() {
 				l.renderBlock(block, current)
 			})

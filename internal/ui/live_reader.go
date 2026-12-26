@@ -1256,6 +1256,9 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	if l.pasteImage(ev) {
 		return true
 	}
+	if l.pasteTable(ev) {
+		return true
+	}
 	if l.imageInput(ev) {
 		return true
 	}
@@ -1796,9 +1799,7 @@ func (l *liveReader) navigateInactiveTableCell(ev editor.InputEvent) bool {
 				}
 				return false
 			}
-			at := cell.caretAt(ev.X-left-row.padX, ev.Y-top-row.padY)
-			l.st.Select(at, at)
-			return true
+			return false
 		}
 		if len(row.cells) < len(header.columnWidths) && ev.Y >= top && ev.Y < top+row.height && ev.X >= left {
 			for col := len(row.cells); col < len(header.columnWidths); col++ {

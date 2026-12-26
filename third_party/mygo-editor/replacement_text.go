@@ -96,11 +96,18 @@ func (ed *editor) editableCaret(l *lineLayout, line, off int) (ui.Rect, bool) {
 
 func (ed *editor) editableOffset(l *lineLayout, line int, x float32, y float64) (int, bool) {
 	v := &ed.view
-	if !v.editableRepls {
+	if !v.editableRepls && !v.matchLayoutRepls {
+		return 0, false
+	}
+	if ls := v.lineStyle(line); ls != nil && ls.ClipWidth > 0 && (x < ls.ClipLeft || x >= ls.ClipLeft+ls.ClipWidth) {
 		return 0, false
 	}
 	for _, r := range v.replsIn(l.start, l.start+len(l.text)) {
-		if r.Editable == nil || r.Start < l.start || r.End > l.start+len(l.text) {
+		textBox := r.Editable
+		if textBox == nil {
+			textBox = r.MatchLayout
+		}
+		if textBox == nil || r.Start < l.start || r.End > l.start+len(l.text) {
 			continue
 		}
 		d := l.toDisp(r.Start-l.start, false)
@@ -110,7 +117,6 @@ func (ed *editor) editableOffset(l *lineLayout, line int, x float32, y float64) 
 		if x < left || x >= left+r.Width || y < top || y >= top+float64(l.rowHeight) {
 			continue
 		}
-		textBox := r.Editable
 		pos := textBox.Layout.PositionAt(x-left-textBox.InsetX, float32(y-top)-textBox.InsetY)
 		if len(textBox.SourceOffsets) > 0 {
 			return r.Start + textBox.sourceOffset(pos.Index), true
