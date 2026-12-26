@@ -177,9 +177,54 @@ func TestLiveReaderDeleteOnBlankLineAfterTableRemovesTable(t *testing.T) {
 				if got := st.Buffer.String(); !strings.HasPrefix(got, source[:at]) || !strings.Contains(got[at:], "新") {
 					t.Fatalf("Enter did not restore editing below selected table: %q", got)
 				}
+				if got := len(liveTableCells(tt)); got != 4 {
+					t.Fatalf("typing below table expanded cell count to %d, want 4: %q", got, st.Buffer.String())
+				}
 			})
 		}
 	})
+}
+
+func TestLiveReaderTypingDirectlyBelowTableStaysProse(t *testing.T) {
+	const table = "| 字段 | 长度 | 说明 |\n| --- | --- | --- |\n| 地址 | 不定 | 目标地址 |"
+	for _, tc := range []struct {
+		name   string
+		source string
+		at     int
+		want   string
+	}{
+		{
+			name:   "eof_single_newline",
+			source: table + "\n",
+			at:     len(table) + 1,
+			want:   table + "\n\n发",
+		},
+		{
+			name:   "blank_separator_before_prose",
+			source: table + "\n\n后文",
+			at:     len(table) + 1,
+			want:   table + "\n\n发\n后文",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := openLiveReader(t, tc.source)
+			st := a.ActiveTab().Editor
+			st.Select(tc.at, tc.at)
+			tt.Frame()
+			tt.Compose("fa", len("fa"))
+			tt.Type("发")
+			if got := st.Buffer.String(); got != tc.want {
+				t.Fatalf("typing below table = %q, want %q", got, tc.want)
+			}
+			if got := len(liveTableCells(tt)); got != 6 {
+				t.Fatalf("table cell count after typing prose = %d, want 6", got)
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if got := st.Buffer.String(); got != tc.source {
+				t.Fatalf("undo = %q, want %q", got, tc.source)
+			}
+		})
+	}
 }
 
 func TestLiveReaderDeleteBelowExtraBlankLinesKeepsTable(t *testing.T) {

@@ -1467,7 +1467,7 @@ func mapEditedOffset(at, start, end, newLen int) int {
 	}
 }
 
-// blockSeparatorInputPrefix keeps a blank separator when typing after a quote or HTML block.
+// blockSeparatorInputPrefix keeps a blank separator when typing after a quote, table, or HTML block.
 func (l *liveReader) blockSeparatorInputPrefix(at int) string {
 	if !l.ready {
 		return ""
@@ -1479,6 +1479,9 @@ func (l *liveReader) blockSeparatorInputPrefix(at int) string {
 	line := snap.LineOf(at)
 	if line == 0 || strings.TrimSpace(snap.Line(line)) != "" {
 		return ""
+	}
+	if l.tableEndsAt(line - 1) {
+		return "\n"
 	}
 	lines := l.projection.quoteLines
 	if len(lines) > 0 {
