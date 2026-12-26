@@ -3535,6 +3535,113 @@ func TestLiveReaderOrderedListSourceRenumbering(t *testing.T) {
 			t.Fatalf("editing first list = %q, want %q", got, want)
 		}
 	})
+
+	t.Run("insert_above_nested_level2_and_level3_renumbers_following", func(t *testing.T) {
+		assertOrderedLabels := func(t *testing.T, st *editor.State, want []string) {
+			t.Helper()
+			live := newLiveReader(st, &previewRenderCtx{th: markdownTheme()})
+			live.projection.read(st.Buffer.Snapshot())
+			var ordered []liveMarker
+			for _, mark := range live.projection.markers {
+				if mark.ordered {
+					ordered = append(ordered, mark)
+				}
+			}
+			sort.Slice(ordered, func(i, j int) bool { return ordered[i].Start < ordered[j].Start })
+			var got []string
+			for _, mark := range ordered {
+				got = append(got, mark.displayLabel)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("ordered labels = %v, want %v (buffer=%q)", got, want, st.Buffer.String())
+			}
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("ordered labels = %v, want %v (buffer=%q)", got, want, st.Buffer.String())
+				}
+			}
+		}
+
+		// Level 2: Enter on parent + Tab inserts a new a. above existing a./b.
+		const l2 = "1. 外层一\n\t1. 旧a\n\t2. 旧b\n"
+		a, tt := openLiveReader(t, l2)
+		st := a.ActiveTab().Editor
+		st.Select(st.Buffer.Snapshot().LineEnd(0), st.Buffer.Snapshot().LineEnd(0))
+		tt.Frame()
+		tt.Key(0, ui.KeyEnter)
+		tt.Key(0, ui.KeyTab)
+		if got, want := st.Buffer.String(), "1. 外层一\n\t1. \n\t2. 旧a\n\t3. 旧b\n"; got != want {
+			t.Fatalf("L2 Enter+Tab above a. = %q, want %q", got, want)
+		}
+		assertOrderedLabels(t, st, []string{"1.", "a.", "b.", "c."})
+
+		// Backspace unindenting the empty a. restores old a./b. numbering.
+		tt.Key(0, ui.KeyBackspace)
+		if got, want := st.Buffer.String(), "1. 外层一\n2. \n\t1. 旧a\n\t2. 旧b\n"; got != want {
+			t.Fatalf("L2 Backspace after Enter+Tab = %q, want %q", got, want)
+		}
+		// Re-indent and type text into the new a.
+		tt.Key(0, ui.KeyTab)
+		tt.Type("新a")
+		if got, want := st.Buffer.String(), "1. 外层一\n\t1. 新a\n\t2. 旧a\n\t3. 旧b\n"; got != want {
+			t.Fatalf("L2 typing into new a. = %q, want %q", got, want)
+		}
+		assertOrderedLabels(t, st, []string{"1.", "a.", "b.", "c."})
+
+		// Level 2 loose list: Enter on parent + Tab above loose a./b.
+		const l2Loose = "1. 外层一\n\n\t1. 旧a\n\n\t2. 旧b\n"
+		a2, tt2 := openLiveReader(t, l2Loose)
+		st2 := a2.ActiveTab().Editor
+		st2.Select(st2.Buffer.Snapshot().LineEnd(0), st2.Buffer.Snapshot().LineEnd(0))
+		tt2.Frame()
+		tt2.Key(0, ui.KeyEnter)
+		tt2.Key(0, ui.KeyTab)
+		if got, want := st2.Buffer.String(), "1. 外层一\n\t1. \n\n\t2. 旧a\n\n\t3. 旧b\n"; got != want {
+			t.Fatalf("L2 loose Enter+Tab above a. = %q, want %q", got, want)
+		}
+		assertOrderedLabels(t, st2, []string{"1.", "a.", "b.", "c."})
+
+		// Level 2: Enter at start of existing a.
+		a3, tt3 := openLiveReader(t, l2)
+		st3 := a3.ActiveTab().Editor
+		atA := st3.Buffer.Snapshot().LineStart(1) + len("\t1. ")
+		st3.Select(atA, atA)
+		tt3.Frame()
+		tt3.Key(0, ui.KeyEnter)
+		if got, want := st3.Buffer.String(), "1. 外层一\n\t1. \n\t2. 旧a\n\t3. 旧b\n"; got != want {
+			t.Fatalf("L2 Enter at start of a. = %q, want %q", got, want)
+		}
+		assertOrderedLabels(t, st3, []string{"1.", "a.", "b.", "c."})
+		tt3.Key(ui.Cmd, ui.KeyZ)
+		if got := st3.Buffer.String(); got != l2 {
+			t.Fatalf("undo after L2 Enter at start of a. = %q, want %q", got, l2)
+		}
+
+		// Level 3: Enter on a. + Tab inserts new i. above existing i./ii.
+		const l3 = "1. 外层一\n\t1. 二级a\n\t\t1. 三级i\n\t\t2. 三级ii\n"
+		a4, tt4 := openLiveReader(t, l3)
+		st4 := a4.ActiveTab().Editor
+		st4.Select(st4.Buffer.Snapshot().LineEnd(1), st4.Buffer.Snapshot().LineEnd(1))
+		tt4.Frame()
+		tt4.Key(0, ui.KeyEnter)
+		tt4.Key(0, ui.KeyTab)
+		if got, want := st4.Buffer.String(), "1. 外层一\n\t1. 二级a\n\t\t1. \n\t\t2. 三级i\n\t\t3. 三级ii\n"; got != want {
+			t.Fatalf("L3 Enter+Tab above i. = %q, want %q", got, want)
+		}
+		assertOrderedLabels(t, st4, []string{"1.", "a.", "i.", "ii.", "iii."})
+
+		// Typing first character into an existing empty nested item promotes & renumbers.
+		const preEmpty = "1. 外层一\n\t1. \n\t1. 旧a\n\t2. 旧b\n"
+		a5, tt5 := openLiveReader(t, preEmpty)
+		st5 := a5.ActiveTab().Editor
+		atEmpty := st5.Buffer.Snapshot().LineEnd(1)
+		st5.Select(atEmpty, atEmpty)
+		tt5.Frame()
+		tt5.Type("新")
+		if got, want := st5.Buffer.String(), "1. 外层一\n\t1. 新\n\t2. 旧a\n\t3. 旧b\n"; got != want {
+			t.Fatalf("typing first char into empty nested item = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestLiveReaderListTabIndentsAndBackspaceUnindents(t *testing.T) {
