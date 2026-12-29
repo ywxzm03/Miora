@@ -299,3 +299,184 @@ func TestLiveReaderTableCopyAndPaste(t *testing.T) {
 		}
 	})
 }
+
+func TestLiveReaderTableCellBlockSelection(t *testing.T) {
+	const table = "| 字段 | 长度 | 说明 |\n| :--- | :---: | ---: |\n| **协议版本** | 1 字节 | 当前为 0 |\n| 地址 | 不定 | 目标地址 |"
+	const source = "前文\n\n" + table + "\n\n后文\n"
+
+	cellHasBlueTint := func(tt *ui.Tester, box ui.Rect) bool {
+		img := tt.Image()
+		x := int(box.X + box.W - 4)
+		y := int(box.Y + box.H/2)
+		if !img.Bounds().Empty() && x >= img.Bounds().Min.X && x < img.Bounds().Max.X && y >= img.Bounds().Min.Y && y < img.Bounds().Max.Y {
+			p := img.RGBAAt(x, y)
+			return int(p.B)-int(p.R) >= 12
+		}
+		return false
+	}
+
+	t.Run("text_start_drag_keeps_normal_text_selection", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		cells := liveTableCells(tt)
+		if len(cells) != 9 {
+			t.Fatalf("table has %d cells, want 9", len(cells))
+		}
+		// Press directly on the text inside cell 3 ("**协议版本**") and drag slightly right.
+		c3 := cells[3].Bounds
+		tt.Drag(
+			ui.Point{X: c3.X + 16, Y: c3.Center().Y},
+			ui.Point{X: c3.X + 52, Y: c3.Center().Y},
+		)
+		tt.Frame()
+		if st.CursorShape == editor.CursorNone {
+			t.Fatal("drag starting on text entered block selection instead of text selection")
+		}
+		if sel := st.Selection(); sel.Anchor == sel.Head {
+			t.Fatal("drag starting on text produced empty text selection")
+		}
+	})
+
+	t.Run("single_cell_non_text_drag_copies_plain_text_and_ignores_delete", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		cells := liveTableCells(tt)
+		c3 := cells[3].Bounds // "**协议版本**"
+		// Drag entirely inside the right-side empty area of cell 3.
+		tt.Drag(
+			ui.Point{X: c3.X + c3.W - 14, Y: c3.Center().Y},
+			ui.Point{X: c3.X + c3.W - 4, Y: c3.Center().Y},
+		)
+		tt.Frame()
+		if st.CursorShape != editor.CursorNone {
+			t.Fatal("single-cell block drag did not hide caret")
+		}
+		if !cellHasBlueTint(tt, c3) {
+			t.Fatal("single-cell block drag did not paint blue fill on cell 3")
+		}
+		tt.Key(ui.Cmd, ui.KeyC)
+		if got, want := tt.Clipboard(), "协议版本"; got != want {
+			t.Fatalf("single-cell block copy = %q, want plain text %q", got, want)
+		}
+		// Partial block selection ignores Delete/Backspace.
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("Backspace on single-cell block selection modified buffer: %q", got)
+		}
+		// Escape cancels block selection.
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		if st.CursorShape == editor.CursorNone {
+			t.Fatal("Escape did not clear single-cell block selection")
+		}
+		// Pasting the single-cell copy into prose inserts plain text, not a table.
+		afterPos := strings.Index(source, "后文") + len("后文")
+		st.Select(afterPos, afterPos)
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyV)
+		if got, want := st.Buffer.String(), strings.Replace(source, "后文", "后文协议版本", 1); got != want {
+			t.Fatalf("pasting single-cell copy = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("subtable_block_drag_copies_subtable_with_alignments_and_pastes", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		cells := liveTableCells(tt)
+		// Select rows 1..2, cols 0..1 (cells 3, 4, 6, 7), starting from non-text right area of cell 3.
+		c3 := cells[3].Bounds
+		c7 := cells[7].Bounds
+		tt.Drag(
+			ui.Point{X: c3.X + c3.W - 6, Y: c3.Center().Y},
+			ui.Point{X: c7.Center().X, Y: c7.Center().Y},
+		)
+		tt.Frame()
+		if st.CursorShape != editor.CursorNone {
+			t.Fatal("subtable block drag did not activate block selection")
+		}
+		if !cellHasBlueTint(tt, c3) || !cellHasBlueTint(tt, c7) {
+			t.Fatal("subtable cells do not show blue fill")
+		}
+		if cellHasBlueTint(tt, cells[0].Bounds) || cellHasBlueTint(tt, cells[5].Bounds) {
+			t.Fatal("unselected cells should not have blue fill")
+		}
+
+		tt.Key(ui.Cmd, ui.KeyC)
+		const wantSub = "| **协议版本** | 1 字节 |\n| :--- | :---: |\n| 地址 | 不定 |"
+		if got := tt.Clipboard(); got != wantSub {
+			t.Fatalf("subtable block copy =\n%q\nwant:\n%q", got, wantSub)
+		}
+
+		// Partial subtable ignores Backspace.
+		tt.Key(0, ui.KeyBackspace)
+		if got := st.Buffer.String(); got != source {
+			t.Fatalf("Backspace on subtable modified buffer: %q", got)
+		}
+
+		// Paste into prose renders a new 4-cell subtable.
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		afterPos := strings.Index(source, "后文") + len("后文")
+		st.Select(afterPos, afterPos)
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyV)
+		tt.Frame()
+		if got := len(liveTableCells(tt)); got != 13 {
+			t.Fatalf("total rendered cells after pasting 2x2 subtable = %d, want 13 (9+4)", got)
+		}
+
+		// Paste into another table cell inserts as normal cell text (pipes escaped, newlines as <br>).
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Frame()
+		atTarget := strings.Index(source, "目标地址")
+		st.Select(atTarget, atTarget+len("目标地址"))
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyV)
+		tt.Frame()
+		if !strings.Contains(st.Buffer.String(), "<br>") || len(liveTableCells(tt)) != 9 {
+			t.Fatalf("pasting subtable into a table cell broke table structure: cells=%d source=%q", len(liveTableCells(tt)), st.Buffer.String())
+		}
+	})
+
+	t.Run("whole_table_block_drag_copies_and_deletes_whole_table", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		cells := liveTableCells(tt)
+		first := cells[0].Bounds
+		last := cells[len(cells)-1].Bounds
+		tt.Drag(
+			ui.Point{X: first.X + 2, Y: first.Center().Y},
+			ui.Point{X: last.X + last.W - 2, Y: last.Center().Y},
+		)
+		tt.Frame()
+		if st.CursorShape != editor.CursorNone {
+			t.Fatal("whole-table block drag did not activate block selection")
+		}
+		tt.Key(ui.Cmd, ui.KeyC)
+		if got := tt.Clipboard(); got != table {
+			t.Fatalf("whole-table block copy = %q, want %q", got, table)
+		}
+		// Deleting whole-table block selection removes the entire table.
+		tt.Key(0, ui.KeyBackspace)
+		tt.Advance(300 * time.Millisecond)
+		if got := len(liveTableCells(tt)); got != 0 {
+			t.Fatalf("Backspace on whole-table block selection left %d cells: %q", got, st.Buffer.String())
+		}
+	})
+
+	t.Run("click_non_text_in_cell_still_places_caret_for_editing", func(t *testing.T) {
+		a, tt := openLiveReader(t, source)
+		st := a.ActiveTab().Editor
+		cells := liveTableCells(tt)
+		c0 := cells[0].Bounds // "字段"
+		tt.ClickAt(ui.Point{X: c0.X + c0.W - 6, Y: c0.Center().Y})
+		tt.Frame()
+		if st.CursorShape == editor.CursorNone {
+			t.Fatal("simple click on non-text area entered block selection")
+		}
+		tt.Type("名")
+		if got, want := st.Buffer.String(), strings.Replace(source, "字段", "字段名", 1); got != want {
+			t.Fatalf("typing after clicking cell blank area = %q, want %q", got, want)
+		}
+	})
+}

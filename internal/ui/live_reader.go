@@ -50,6 +50,7 @@ type liveReader struct {
 	codes                []liveCode
 	tableWidth           float32
 	tableScrollDrag      liveTableScrollDrag
+	tableCellSel         liveTableCellSelection
 	tableGoal            liveTableGoal
 	tableMotion          *liveTableMotion
 	imageMotion          *liveImageMotion
@@ -589,6 +590,7 @@ func (l *liveReader) detach() {
 	l.codes = nil
 	l.tableWidth = 0
 	l.tableScrollDrag = liveTableScrollDrag{}
+	l.tableCellSel = liveTableCellSelection{}
 	l.tableGoal = liveTableGoal{}
 	l.blockInsert = liveBlockInsert{}
 	l.blockSeparators = nil
@@ -1241,6 +1243,9 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 	if l.blockInsertInput(ev) {
 		return true
 	}
+	if l.tableCellSelectInput(ev) {
+		return true
+	}
 	if l.bottomDeleteInput(ev) {
 		return true
 	}
@@ -1266,7 +1271,7 @@ func (l *liveReader) input(ev editor.InputEvent) bool {
 		return true
 	}
 	if l.keepCaretInEmptyQuote(ev) || l.quotePointer(ev) ||
-		l.navigateInactiveTableCell(ev) || l.tableInput(ev, previousDelete) {
+		l.tableInput(ev, previousDelete) {
 		return true
 	}
 	if l.deleteTrackedBlockSeparator(ev) {
@@ -1758,63 +1763,6 @@ func codeFence(line string, ch byte, fence int, closing bool) bool {
 		i++
 	}
 	return i >= fence && (!closing || i == len(line))
-}
-
-func (l *liveReader) navigateInactiveTableCell(ev editor.InputEvent) bool {
-	if ev.Kind != editor.InputPointerDown || ev.Button != 0 || ev.Clicks != 1 || ev.Mods != 0 {
-		return false
-	}
-	for index, row := range l.grid {
-		if len(row.cells) == 0 {
-			continue
-		}
-		headerIndex := index - row.index
-		if headerIndex < 0 || headerIndex >= len(l.grid) {
-			continue
-		}
-		header := l.grid[headerIndex]
-		left, ok := l.tableLeft(header)
-		if !ok {
-			continue
-		}
-		top := l.tableRowY(row)
-		if header.maxScrollX() >= 1 {
-			clipLeft := left + header.scrollX
-			if ev.X < clipLeft || ev.X >= clipLeft+header.viewport {
-				continue
-			}
-		}
-		for col, cell := range row.cells {
-			if l.cell == cell.liveRange && l.cell != (liveRange{}) && cell.displayEnd > cell.start {
-				left += cell.width
-				continue
-			}
-			if ev.X < left || ev.X >= left+cell.width || ev.Y < top || ev.Y >= top+row.height {
-				left += cell.width
-				continue
-			}
-			if cell.empty && cell.displayEnd == cell.start {
-				if l.materializeMissingTableCell(row, col) {
-					return true
-				}
-				return false
-			}
-			return false
-		}
-		if len(row.cells) < len(header.columnWidths) && ev.Y >= top && ev.Y < top+row.height && ev.X >= left {
-			for col := len(row.cells); col < len(header.columnWidths); col++ {
-				w := header.columnWidths[col]
-				if ev.X < left+w || col == len(header.columnWidths)-1 {
-					if l.materializeMissingTableCell(row, col) {
-						return true
-					}
-					break
-				}
-				left += w
-			}
-		}
-	}
-	return false
 }
 
 func (l *liveReader) materializeMissingTableCell(row liveGridRow, col int) bool {
@@ -2445,7 +2393,8 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		}
 		selectingImage := false
 		_, selectedBlock := l.activeBlockSelection(snap)
-		onOpaqueBlock := selectedBlock
+		_, _, selectedTableCells := l.activeTableCellSelection(snap)
+		onOpaqueBlock := selectedBlock || selectedTableCells
 		if l.version == snap.Version() && now.Anchor == now.Head && !l.blockInsert.active && len(l.projection.blocks) > 0 {
 			if at, image := l.imageSelectionOffset(snap, now.Head); image && len(l.st.Selections()) == 1 {
 				selectingImage = true

@@ -867,7 +867,9 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 		return
 	}
 	border := l.ctx.th.TableBorder
-	selected, hasSelection := l.activeBlockSelection(l.st.Buffer.Snapshot())
+	snap := l.st.Buffer.Snapshot()
+	selected, hasSelection := l.activeBlockSelection(snap)
+	cellSel, _, hasCellSel := l.activeTableCellSelection(snap)
 	p.Clip(bounds, 0, func() {
 		animatedLine := l.drawTableMotion(p, bounds)
 		for i := start; i < len(l.grid) && l.grid[i].line <= last; {
@@ -891,12 +893,33 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 				frame.W = header.viewport
 				p.Fill(liveTableScrollThumb(frame, header), border, 1.5)
 			}
+			hasThisCellSel := hasCellSel && cellSel.headerLine == header.line
+			var selRect ui.Rect
+			wholeCellSel := false
+			if hasThisCellSel {
+				r0, r1, c0, c1 := cellSel.bounds()
+				selLeft := box.X
+				for c := 0; c < c0; c++ {
+					selLeft += header.columnWidths[c]
+				}
+				selW := float32(0)
+				for c := c0; c <= c1; c++ {
+					selW += header.columnWidths[c]
+				}
+				selTop := bounds.Y + l.tableRowY(rows[r0])
+				selBottom := bounds.Y + l.tableRowY(rows[r1]) + rows[r1].height
+				selRect = ui.Rect{X: selLeft, Y: selTop, W: selW, H: selBottom - selTop}
+				wholeCellSel = r0 == 0 && r1 == header.rowCount-1 && c0 == 0 && c1 == header.columns-1
+			}
 			p.Border(frame, border, 1, liveTableRadius)
-			if hasSelection && selected.kind == liveSelectMarkdownTable && selected.blockStart == header.start {
+			if (hasSelection && selected.kind == liveSelectMarkdownTable && selected.blockStart == header.start) || wholeCellSel {
 				p.Border(frame, l.ctx.th.Link, 2, liveTableRadius)
 			}
 			l.drawBlockInsertEdge(p, frame, header.start)
 			p.Clip(frame, liveTableRadius, func() {
+				if hasThisCellSel {
+					p.Fill(selRect, l.ctx.th.Link.Alpha(0.18), 0)
+				}
 				x := box.X
 				for _, w := range header.columnWidths[:len(header.columnWidths)-1] {
 					x += w
@@ -909,6 +932,9 @@ func (l *liveReader) drawTableBorders(p *ui.Painter, bounds ui.Rect) {
 					}
 					y := bounds.Y + l.lineY(row.line+1)
 					p.Fill(ui.Rect{X: box.X, Y: y - 1, W: box.W, H: 1}, border, 0)
+				}
+				if hasThisCellSel && !wholeCellSel {
+					p.Border(selRect, l.ctx.th.Link.Alpha(0.85), 1.5, 0)
 				}
 			})
 		}
