@@ -2311,9 +2311,13 @@ func (l *liveReader) formatActive(kind liveFormatKind, start, end int) bool {
 	return ok
 }
 
-func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func() float32, immersive *ui.Animated, scroll *ui.Signal[float32]) {
+func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func() float32, immersive *ui.Animated, scroll *ui.Signal[float32]) func() {
+	cleaned := false
 	l.focusEditor = func() { editorEl.Focus(ui.FocusOptions{PreventScroll: true}) }
 	l.ctx.onMediaLoad = func() {
+		if cleaned {
+			return
+		}
 		if l.hasTableImage() {
 			l.mediaLoadGen++
 			l.ready = false
@@ -2325,7 +2329,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 	l.mountImageMotion(editorEl)
 	size := editorEl.Size()
 	ui.Watch(func() float32 { return size.Get().Width }, func(width, prev float32) {
-		if width <= 0 || width == prev {
+		if cleaned || width <= 0 || width == prev {
 			return
 		}
 		sel := l.st.Selection()
@@ -2360,10 +2364,18 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 	ready := ui.NewSignal(false)
 	drag := ui.NewSignal(uint64(0))
 	l.dragSignal = drag
-	ui.Watch(drag.Get, func(_, _ uint64) { editorEl.Repaint() })
+	ui.Watch(drag.Get, func(_, _ uint64) {
+		if cleaned {
+			return
+		}
+		editorEl.Repaint()
+	})
 	var cancel func()
 	var refresh func()
 	l.flushDeferred = func() {
+		if cleaned {
+			return
+		}
 		if refresh != nil {
 			refresh()
 			refresh = nil
@@ -2374,6 +2386,9 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 	ui.Watch(func() selectionState {
 		return selectionState{l.st.Version(), l.st.Focused(), l.st.Selection(), blockInsertGen.Get(), blockSelectionGen.Get(), imageDeleteGen.Get()}
 	}, func(now, prev selectionState) {
+		if cleaned {
+			return
+		}
 		snap := l.st.Buffer.Snapshot()
 		l.settleBlockInsert(snap, now.Head)
 		if refresh != nil {
@@ -2434,7 +2449,11 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 			ready.Set(false)
 		}
 	})
-	ui.OnCleanup(func() {
+	cleanup := func() {
+		if cleaned {
+			return
+		}
+		cleaned = true
 		l.focusEditor = nil
 		l.ctx.onMediaLoad = l.st.Refresh
 		l.dragSignal = nil
@@ -2452,7 +2471,8 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		l.blockSelectionGen = nil
 		l.imageDeleteGen = nil
 		l.detach()
-	})
+	}
+	ui.OnCleanup(cleanup)
 	ui.Show(func() bool { return ready.Get() }, func() {
 		anchor := func() ui.Rect {
 			sel := selection.Get()
@@ -2526,6 +2546,7 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 			}
 		})
 	})
+	return cleanup
 }
 
 func (l *liveReader) drawStrikes(p *ui.Painter, bounds ui.Rect) {

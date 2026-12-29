@@ -17,7 +17,7 @@ type liveTableMenuTarget struct {
 	row, column int
 }
 
-func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, edited func()) {
+func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, edited func()) func() {
 	open := ui.NewSignal(false)
 	anchor := ui.NewSignal(ui.Point{})
 	insertOpen := ui.NewSignal(false)
@@ -50,7 +50,15 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, edited func()) 
 		}
 		return previous != nil && previous(at)
 	}
-	ui.OnCleanup(func() { l.st.OnContextMenu = previous })
+	cleaned := false
+	cleanup := func() {
+		if cleaned {
+			return
+		}
+		cleaned = true
+		l.st.OnContextMenu = previous
+	}
+	ui.OnCleanup(cleanup)
 	ui.Watch(l.st.Version, func(_, _ uint64) {
 		open.Set(false)
 		insertOpen.Set(false)
@@ -89,6 +97,7 @@ func (l *liveReader) mountReaderMenus(wrap, editorEl ui.Element, edited func()) 
 				})
 			}, ui.PopoverMenuButtonOptions{Open: insertOpen})
 	})
+	return cleanup
 }
 
 func (l *liveReader) tableMenuTargetAt(point ui.Point) (liveTableMenuTarget, bool) {

@@ -42,6 +42,36 @@ func SystemLocale() string {
 	return ""
 }
 
+// MatchPreferredLocale picks Miora's best matching locale ("zh-Hans" or "en") from OS preferred languages.
+func MatchPreferredLocale(preferred []string) string {
+	hasValid := false
+	for _, raw := range preferred {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		if s == "" || s == "c" || s == "posix" || strings.HasPrefix(s, "c.") || strings.HasPrefix(s, "posix.") {
+			continue
+		}
+		if i := strings.IndexAny(s, ".@"); i >= 0 {
+			s = s[:i]
+		}
+		s = strings.ReplaceAll(s, "_", "-")
+		hasValid = true
+		base := s
+		if i := strings.IndexByte(s, '-'); i >= 0 {
+			base = s[:i]
+		}
+		switch base {
+		case "zh":
+			return "zh-Hans"
+		case "en":
+			return "en"
+		}
+	}
+	if hasValid {
+		return "en"
+	}
+	return ""
+}
+
 // Resolve computes the effective Lang for a saved preference ("", "zh-Hans", "en") and system locale.
 func Resolve(pref, sysLocale string) Lang {
 	switch strings.ToLower(strings.TrimSpace(pref)) {

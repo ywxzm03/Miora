@@ -120,12 +120,6 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 	clicks := &fileRowClickTracker{}
 	blankMenu := fileBlankContextMenu(a)
 
-	ui.OnCleanup(func() {
-		vb.fileTree = ui.Element{}
-		vb.openFileMenu = nil
-		clear(menuOpeners)
-	})
-
 	requestDeleteSelected := func() {
 		if c.FocusTakesText() || a.RenamingPath.Peek() != "" || dialogs.deleting.Peek().Path != "" {
 			return
@@ -185,8 +179,13 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 		}
 	}
 
-	vb.openFileMenu = openSelectedMenu
-	ui.Column().Ref(&vb.fileTree).OnShortcut(ui.Cmd, ui.KeyN, func() {
+	treeCol := ui.Column()
+	treeGen := vb.bindFileTree(treeCol, openSelectedMenu)
+	ui.OnCleanup(func() {
+		vb.clearFileTree(treeGen)
+		clear(menuOpeners)
+	})
+	treeCol.OnShortcut(ui.Cmd, ui.KeyN, func() {
 		if !c.FocusTakesText() {
 			openSelectedMenu()
 		}

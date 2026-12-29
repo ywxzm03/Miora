@@ -248,6 +248,7 @@ func readerTabView(
 	editScroll *ui.Signal[float32],
 ) {
 	c := ui.Current()
+	vb.detachEditor(tab.Editor)
 	initialGeneral := a.Settings.Peek().General
 	baseDefinition, baseLinkRange := tab.Editor.OnDefinition, tab.Editor.LinkRange
 	configureEditor(tab.Editor, ui.Untrack(c.Theme))
@@ -285,6 +286,7 @@ func readerTabView(
 		live.getSettings = a.Settings.Peek
 	}
 	baseInput := tab.Editor.OnInput
+	baseInputPrefix := tab.Editor.InputPrefix
 	baseComposition := tab.Editor.CompositionRange
 	baseTransform := tab.Editor.TransformTypedText
 	if live != nil {
@@ -323,8 +325,20 @@ func readerTabView(
 		}
 		return handled
 	}
-	ui.OnCleanup(func() {
+	detached := false
+	var extraCleanups []func()
+	addCleanup := func(fn func()) {
+		if fn != nil {
+			extraCleanups = append(extraCleanups, fn)
+		}
+	}
+	detach := vb.trackEditorDetach(tab.Editor, func() {
+		detached = true
+		for i := len(extraCleanups) - 1; i >= 0; i-- {
+			extraCleanups[i]()
+		}
 		tab.Editor.OnInput = baseInput
+		tab.Editor.InputPrefix = baseInputPrefix
 		tab.Editor.CompositionRange = baseComposition
 		tab.Editor.TransformTypedText = baseTransform
 		tab.Editor.OnScroll = baseOnScroll
@@ -334,6 +348,7 @@ func readerTabView(
 			urlCtrl.detach()
 		}
 	})
+	ui.OnCleanup(detach)
 
 	var edEl ui.Element
 	var onScroll func(ui.ScrollEvent) bool
@@ -430,7 +445,7 @@ func readerTabView(
 			ui.Watch(func() bool {
 				return a.TypewriterMode.Get() && a.ImmersiveMode.Get()
 			}, func(on, _ bool) {
-				if tab.Editor.Typewriter == on {
+				if detached || tab.Editor.Typewriter == on {
 					return
 				}
 				tab.Editor.Typewriter = on
@@ -439,7 +454,7 @@ func readerTabView(
 			ui.Watch(func() settings.GeneralConfig {
 				return a.Settings.Get().General
 			}, func(gen, prev settings.GeneralConfig) {
-				if gen == prev {
+				if detached || gen == prev {
 					return
 				}
 				applyEditorTypography(tab.Editor, gen)
@@ -452,7 +467,7 @@ func readerTabView(
 			})
 			// 将留白附在最后一行之后，使它随正文滚动
 			ui.Watch(tab.Editor.Version, func(_, _ uint64) {
-				if live != nil {
+				if detached || live != nil {
 					return
 				}
 				last := tab.Editor.Buffer.LineCount() - 1
@@ -464,11 +479,11 @@ func readerTabView(
 				edEl.Relayout()
 			})
 			if live != nil {
-				live.mountReaderMenus(wrap, edEl, func() {
+				addCleanup(live.mountReaderMenus(wrap, edEl, func() {
 					stopOutlineScroll()
 					c.Post(func() { editScroll.Set(float32(tab.Editor.ScrollY())) })
-				})
-				live.mount(c, edEl, readerWidth, immersive, editScroll)
+				}))
+				addCleanup(live.mount(c, edEl, readerWidth, immersive, editScroll))
 			}
 			advanceOutline := func(progress float32) {
 				if scrollOutline != nil {
@@ -481,7 +496,7 @@ func readerTabView(
 			ui.Watch(outlineMotion.Get, func(progress, _ float32) {
 				advanceOutline(progress)
 			})
-			vb.editOutline = func(line int) {
+			outlineGen := vb.setEditOutline(func(line int) {
 				if live != nil {
 					live.finishTableMotion()
 					live.finishImageDeleteMotion()
@@ -514,8 +529,8 @@ func readerTabView(
 				if outlineMotion.Peek() == 1 {
 					advanceOutline(1)
 				}
-			}
-			ui.OnCleanup(func() { vb.editOutline = nil })
+			})
+			ui.OnCleanup(func() { vb.clearEditOutline(outlineGen) })
 			if a.RenamingPath.Peek() == "" && a.FileTreeFocus.Peek() == "" && !vb.fileTree.FocusWithin() {
 				edEl.Focus()
 			}

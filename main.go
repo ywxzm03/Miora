@@ -176,6 +176,14 @@ func main() {
 
 	dialogs := platform.NewDialogs()
 	var controller *app.App
+	syncSystemLocale := func() {
+		tag := l10n.MatchPreferredLocale(mygo.App.PreferredLanguages())
+		if tag == "" {
+			tag = "en"
+		}
+		l10n.SetSystemLocale(tag)
+	}
+	syncSystemLocale()
 	refreshMenu := func() {
 		if !menuReady || controller == nil {
 			return
@@ -214,6 +222,8 @@ func main() {
 			}
 		},
 		OnLanguageChanged: func(lang string) {
+			syncSystemLocale()
+			controller.SyncLanguage()
 			mygo.App.SetLocale(lang)
 			refreshMenu()
 			if settingsWin != nil && !settingsWin.IsDestroyed() {
@@ -307,6 +317,17 @@ func main() {
 	})
 
 	mygo.App.OnDidBecomeActive(func() {
+		syncSystemLocale()
+		if controller.Settings.Peek().General.Language == settings.LanguageSystem {
+			prev := controller.Lang.Peek()
+			controller.SyncLanguage()
+			if controller.Lang.Peek() != prev {
+				refreshMenu()
+				if settingsWin != nil && !settingsWin.IsDestroyed() {
+					settingsWin.SetTitle(l10n.T("设置"))
+				}
+			}
+		}
 		if win != nil {
 			win.Update(func() {
 				controller.RefreshWorkspace()
@@ -315,10 +336,11 @@ func main() {
 	})
 
 	mygo.App.WhenReady(func() {
-		mygo.App.SetLanguages("zh-Hans", "en")
-		mygo.App.OnLocaleChanged(func(locale string) {
+		mygo.App.SetLanguages("en", "zh-Hans")
+		syncSystemLocale()
+		mygo.App.OnLocaleChanged(func(_ string) {
+			syncSystemLocale()
 			if controller.Settings.Peek().General.Language == settings.LanguageSystem {
-				l10n.SetSystemLocale(locale)
 				controller.SyncLanguage()
 				refreshMenu()
 				if settingsWin != nil && !settingsWin.IsDestroyed() {
@@ -328,9 +350,6 @@ func main() {
 		})
 		pref := controller.Settings.Peek().General.Language
 		mygo.App.SetLocale(pref)
-		if pref == settings.LanguageSystem {
-			l10n.SetSystemLocale(mygo.App.Locale())
-		}
 		controller.SyncLanguage()
 		menuReady = true
 		refreshMenu()

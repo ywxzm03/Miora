@@ -3,6 +3,7 @@ package ui
 import (
 	"time"
 
+	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -53,12 +54,15 @@ func renderWorkspaceToast(t ui.ToastParts) {
 
 // viewBridge coordinates reader and sidebar actions and shared document renderers.
 type viewBridge struct {
-	editOutline  func(line int)
-	openFileMenu func()
-	fileTree     ui.Element
-	images       *media.Loader
-	math         *media.MathRenderer
-	mermaid      *media.MermaidRenderer
+	editOutline    func(line int)
+	editOutlineGen uint64
+	openFileMenu   func()
+	fileTree       ui.Element
+	fileTreeGen    uint64
+	editorDetaches map[*editor.State]func()
+	images         *media.Loader
+	math           *media.MathRenderer
+	mermaid        *media.MermaidRenderer
 }
 
 func newViewBridge(loader *media.Loader) *viewBridge {
@@ -66,10 +70,61 @@ func newViewBridge(loader *media.Loader) *viewBridge {
 		loader = media.NewLoader(media.Options{})
 	}
 	return &viewBridge{
-		images:  loader,
-		math:    media.NewMathRenderer(),
-		mermaid: media.NewMermaidRenderer(),
+		editorDetaches: make(map[*editor.State]func()),
+		images:         loader,
+		math:           media.NewMathRenderer(),
+		mermaid:        media.NewMermaidRenderer(),
 	}
+}
+
+func (vb *viewBridge) setEditOutline(fn func(int)) uint64 {
+	vb.editOutlineGen++
+	vb.editOutline = fn
+	return vb.editOutlineGen
+}
+
+func (vb *viewBridge) clearEditOutline(gen uint64) {
+	if vb.editOutlineGen == gen {
+		vb.editOutline = nil
+	}
+}
+
+func (vb *viewBridge) bindFileTree(el ui.Element, openMenu func()) uint64 {
+	vb.fileTreeGen++
+	vb.fileTree = el
+	vb.openFileMenu = openMenu
+	return vb.fileTreeGen
+}
+
+func (vb *viewBridge) clearFileTree(gen uint64) {
+	if vb.fileTreeGen == gen {
+		vb.fileTree = ui.Element{}
+		vb.openFileMenu = nil
+	}
+}
+
+// detachEditor detaches any active reader mount on ed before a DynamicOn remount attaches a new one.
+func (vb *viewBridge) detachEditor(ed *editor.State) {
+	if detach := vb.editorDetaches[ed]; detach != nil {
+		detach()
+	}
+}
+
+func (vb *viewBridge) trackEditorDetach(ed *editor.State, fn func()) func() {
+	if vb.editorDetaches == nil {
+		vb.editorDetaches = make(map[*editor.State]func())
+	}
+	detached := false
+	detach := func() {
+		if detached {
+			return
+		}
+		detached = true
+		delete(vb.editorDetaches, ed)
+		fn()
+	}
+	vb.editorDetaches[ed] = detach
+	return detach
 }
 
 func (vb *viewBridge) jumpOutline(a *app.App, ord int) {

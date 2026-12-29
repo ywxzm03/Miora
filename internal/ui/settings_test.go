@@ -908,3 +908,176 @@ func TestSidebarTransparencySettingOnlyAffectsSidebar(t *testing.T) {
 	assertNoReactiveIssues(t, mainTT)
 	assertNoReactiveIssues(t, settingsTT)
 }
+
+func TestLanguageSwitchingPreservesLiveRenderingAndFollowSystem(t *testing.T) {
+	t.Cleanup(func() {
+		l10n.SetSystemLocale("")
+		l10n.ApplyPreference(settings.LanguageSystem)
+	})
+	l10n.SetSystemLocale("en")
+
+	dir := t.TempDir()
+
+	var langEvents []string
+	var mainTT, settingsTT *ui.Tester
+	a := app.New(app.Config{
+		OutlineDebounce: 5 * time.Millisecond,
+		OnLanguageChanged: func(lang string) {
+			langEvents = append(langEvents, lang)
+			loc := lang
+			if loc == settings.LanguageSystem {
+				loc = "en"
+			}
+			if mainTT != nil {
+				mainTT.SetLocale(loc)
+			}
+			if settingsTT != nil {
+				settingsTT.SetLocale(loc)
+			}
+		},
+	})
+	t.Cleanup(a.Shutdown)
+	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.Language = settings.LanguageZhCN })
+	langEvents = nil
+
+	mdPath := filepath.Join(dir, "lang.md")
+	mdContent := strings.Join([]string{
+		"# Title Heading",
+		"",
+		"Body with `inline` and **bold** text.",
+		"",
+		"> Quoted paragraph",
+		"",
+		"| Col A | Col B |",
+		"| --- | --- |",
+		"| v1 | v2 |",
+		"",
+		"## Second Heading",
+		"",
+		"End line",
+	}, "\n")
+	if err := os.WriteFile(mdPath, []byte(mdContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mainTT = ui.NewTester(NewView(a), 1160, 760)
+	t.Cleanup(mainTT.Close)
+	settingsTT = ui.NewTester(NewSettingsView(a), 860, SettingsWindowHeight)
+	t.Cleanup(settingsTT.Close)
+
+	a.OpenFile(mdPath)
+	waitApp(t, mainTT, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && tab.Title == "lang.md"
+	})
+	mainTT.Frame()
+	settingsTT.Frame()
+
+	assertLiveHealthy := func(stage string) {
+		t.Helper()
+		tab := a.ActiveTab()
+		if tab == nil || tab.Editor == nil {
+			t.Fatalf("%s: missing active tab editor", stage)
+		}
+		ed := tab.Editor
+		if len(ed.Replacements()) == 0 {
+			t.Fatalf("%s: live replacements wiped", stage)
+		}
+		if len(ed.LineStyles()) == 0 {
+			t.Fatalf("%s: live line styles wiped", stage)
+		}
+		if len(ed.TextBackgrounds()) == 0 {
+			t.Fatalf("%s: live text backgrounds wiped", stage)
+		}
+		if !ed.CursorTextHeight {
+			t.Fatalf("%s: CursorTextHeight reset to false", stage)
+		}
+		if ed.OnInput == nil || ed.OnContextMenu == nil || ed.OnScroll == nil || ed.InputPrefix == nil || ed.TransformTypedText == nil || ed.CompositionRange == nil {
+			t.Fatalf("%s: editor callbacks wiped (OnInput=%v OnContextMenu=%v OnScroll=%v InputPrefix=%v Transform=%v Composition=%v)",
+				stage, ed.OnInput != nil, ed.OnContextMenu != nil, ed.OnScroll != nil, ed.InputPrefix != nil, ed.TransformTypedText != nil, ed.CompositionRange != nil)
+		}
+		if ed.Buffer.Language() == nil || ed.Buffer.Language().Name != "Markdown" {
+			t.Fatalf("%s: markdown language lost: %v", stage, ed.Buffer.Language())
+		}
+	}
+
+	assertLiveHealthy("initial zh-Hans")
+
+	// 1. 简体中文 -> English
+	if err := settingsTT.Click("语言"); err != nil {
+		t.Fatalf("open language select (zh): %v", err)
+	}
+	if err := settingsTT.Click("English"); err != nil {
+		t.Fatalf("pick English: %v", err)
+	}
+	settingsTT.Frame()
+	mainTT.Frame()
+	if got := a.Lang.Peek(); got != l10n.En {
+		t.Fatalf("after English: lang = %v, want En", got)
+	}
+	assertLiveHealthy("after zh-Hans -> English")
+
+	// 2. English -> Follow System (系统语言为 en，仍应保持英文)
+	if err := settingsTT.Click("Language"); err != nil {
+		t.Fatalf("open language select (en): %v", err)
+	}
+	if err := settingsTT.Click("Follow System"); err != nil {
+		t.Fatalf("pick Follow System: %v", err)
+	}
+	settingsTT.Frame()
+	mainTT.Frame()
+	if got := a.Settings.Peek().General.Language; got != settings.LanguageSystem {
+		t.Fatalf("after Follow System: pref = %q, want empty", got)
+	}
+	if got := a.Lang.Peek(); got != l10n.En {
+		t.Fatalf("after Follow System with en system locale: lang = %v, want En", got)
+	}
+	assertLiveHealthy("after English -> Follow System")
+
+	// 3. Follow System -> 简体中文
+	if err := settingsTT.Click("Language"); err != nil {
+		t.Fatalf("open language select (en system): %v", err)
+	}
+	if err := settingsTT.Click("简体中文"); err != nil {
+		t.Fatalf("pick 简体中文: %v", err)
+	}
+	settingsTT.Frame()
+	mainTT.Frame()
+	if got := a.Lang.Peek(); got != l10n.Zh {
+		t.Fatalf("after 简体中文: lang = %v, want Zh", got)
+	}
+	assertLiveHealthy("after Follow System -> 简体中文")
+
+	// 4. 简体中文 -> 跟随系统（系统语言为 en，应切回英文且渲染保持正常）
+	if err := settingsTT.Click("语言"); err != nil {
+		t.Fatalf("open language select (zh again): %v", err)
+	}
+	if err := settingsTT.Click("跟随系统"); err != nil {
+		t.Fatalf("pick 跟随系统: %v", err)
+	}
+	settingsTT.Frame()
+	mainTT.Frame()
+	if got := a.Lang.Peek(); got != l10n.En {
+		t.Fatalf("after 跟随系统 with en system locale: lang = %v, want En", got)
+	}
+	assertLiveHealthy("after 简体中文 -> 跟随系统")
+
+	if len(langEvents) != 4 {
+		t.Fatalf("OnLanguageChanged events = %v, want 4", langEvents)
+	}
+
+	// 验证切换语言后输入和表格块等交互仍生效
+	ed := a.ActiveTab().Editor
+	end := ed.Buffer.Len()
+	ed.Select(end, end)
+	mainTT.Frame()
+	mainTT.Type(" ok")
+	mainTT.Frame()
+	if !strings.HasSuffix(ed.Buffer.String(), "End line ok") {
+		t.Fatalf("editor input broken after language switch: %q", ed.Buffer.String())
+	}
+	assertLiveHealthy("after typing post language switch")
+
+	assertNoReactiveIssues(t, mainTT)
+	assertNoReactiveIssues(t, settingsTT)
+}
