@@ -266,11 +266,16 @@ func TestLiveReaderDeleteBelowExtraBlankLinesKeepsTable(t *testing.T) {
 func tableHasBlueOutline(tt *ui.Tester) bool {
 	img := tt.Image()
 	bounds := img.Bounds()
+	blue := 0
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			pixel := img.RGBAAt(x, y)
-			if pixel.B > 190 && int(pixel.B)-int(pixel.R) > 130 {
-				return true
+			// 区分真实表格蓝色高亮边框（#2563EB）与 Windows ClearType 子像素边缘青色伪影
+			if pixel.B > 190 && int(pixel.B)-int(pixel.R) > 130 && int(pixel.B)-int(pixel.G) > 90 {
+				blue++
+				if blue >= 40 {
+					return true
+				}
 			}
 		}
 	}

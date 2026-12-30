@@ -2835,7 +2835,8 @@ func TestLiveReaderCmdHoverHighlightsOnlyLinks(t *testing.T) {
 		}
 		return ui.Rect{X: edBox.X + ra.X, Y: edBox.Y + ra.Y, W: rb.X - ra.X, H: ra.H}
 	}
-	isBlue := func(c color.RGBA) bool { return c.B > 150 && c.R < 130 }
+	// 区分链接蓝色（#389BFF / #2563EB）与 Windows ClearType 文本边缘青色子像素
+	isBlue := func(c color.RGBA) bool { return c.B > 150 && c.R < 130 && int(c.B)-int(c.G) > 50 }
 	countBlue := func(r ui.Rect) int {
 		img := tt.Image()
 		n := 0
@@ -2854,17 +2855,19 @@ func TestLiveReaderCmdHoverHighlightsOnlyLinks(t *testing.T) {
 	link := rectFor("链接")
 	plainBelow := ui.Rect{X: plain.X, Y: plain.Y + plain.H - 4, W: plain.W, H: 8}
 	linkBelow := ui.Rect{X: link.X, Y: link.Y + link.H - 4, W: link.W, H: 8}
+	baselinePlain := countBlue(plain)
+	baselinePlainBelow := countBlue(plainBelow)
 	baselineBlue := countBlue(linkBelow)
 
 	tt.HoldModifiers(ui.Cmd)
 	tt.MoveTo(ui.Point{X: plain.X + plain.W/2, Y: plain.Y + plain.H/2})
 	tt.Frame()
 	tt.Frame()
-	if n := countBlue(plain); n != 0 {
-		t.Fatalf("non-link text turned blue on Cmd+hover: %d px", n)
+	if n := countBlue(plain); n != baselinePlain {
+		t.Fatalf("non-link text turned blue on Cmd+hover: %d -> %d px", baselinePlain, n)
 	}
-	if n := countBlue(plainBelow); n != 0 {
-		t.Fatalf("non-link text got underlined on Cmd+hover: %d px", n)
+	if n := countBlue(plainBelow); n != baselinePlainBelow {
+		t.Fatalf("non-link text got underlined on Cmd+hover: %d -> %d px", baselinePlainBelow, n)
 	}
 
 	tt.MoveTo(ui.Point{X: link.X + link.W/2, Y: link.Y + link.H/2})

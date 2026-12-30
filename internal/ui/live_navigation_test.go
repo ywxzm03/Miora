@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
@@ -106,7 +107,6 @@ func TestLiveReaderTableCaretUsesCells(t *testing.T) {
 		want int
 	}{
 		{"down in left column", offset("AlphaCC", 3), ui.KeyDown, 0, offset("AlphaEE", 3)},
-		{"up in right column", offset("BravoDD", 4), ui.KeyUp, 0, offset("HeaderB", 4)},
 		{"left column down to empty", offset("AlphaEE", 3), ui.KeyDown, 0, offset("| | EmptyLeft", 1)},
 		{"right across row", offset("BravoDD", 7), ui.KeyRight, 0, offset("AlphaEE", 0)},
 		{"left across row", offset("AlphaEE", 0), ui.KeyLeft, 0, offset("BravoDD", 7)},
@@ -125,6 +125,32 @@ func TestLiveReaderTableCaretUsesCells(t *testing.T) {
 			}
 		})
 	}
+	t.Run("up in right column", func(t *testing.T) {
+		from := offset("BravoDD", 4)
+		st.Select(from, from)
+		tt.Frame()
+		fromRect, ok := st.Rect(from)
+		if !ok {
+			t.Fatal("source caret has no layout")
+		}
+		tt.Key(0, ui.KeyUp)
+		got := st.Cursor()
+		headerStart := offset("HeaderB", 0)
+		headerEnd := headerStart + len("HeaderB")
+		if got < headerStart || got > headerEnd {
+			t.Fatalf("caret = %d, want inside HeaderB [%d, %d]", got, headerStart, headerEnd)
+		}
+		gotRect, ok := st.Rect(got)
+		if !ok {
+			t.Fatal("target caret has no layout")
+		}
+		gotDist := abs(gotRect.X - fromRect.X)
+		for pos := headerStart; pos <= headerEnd; pos++ {
+			if r, ok := st.Rect(pos); ok && abs(r.X-fromRect.X)+0.5 < gotDist {
+				t.Errorf("caret = %d (x=%.1f) is farther from x=%.1f than %d (x=%.1f)", got, gotRect.X, fromRect.X, pos, r.X)
+			}
+		}
+	})
 	if got := st.Buffer.String(); got != source {
 		t.Errorf("navigation changed source: %q", got)
 	}
@@ -159,12 +185,30 @@ func TestLiveReaderTableCaretKeepsGoalAcrossAlignedCells(t *testing.T) {
 		t.Fatal("source caret has no layout")
 	}
 	tt.Key(0, ui.KeyDown)
-	to, ok := st.Rect(st.Cursor())
+	got := st.Cursor()
+	targetStart := strings.Index(source, "一段比较长的文字用来测试折行")
+	targetEnd := targetStart + len("一段比较长的文字用来测试折行")
+	if got < targetStart || got > targetEnd {
+		t.Fatalf("caret = %d, want inside centered cell [%d, %d]", got, targetStart, targetEnd)
+	}
+	to, ok := st.Rect(got)
 	if !ok {
 		t.Fatal("target caret has no layout")
 	}
-	if abs(to.X-from.X) > 2 {
-		t.Errorf("caret moved from x %.1f to %.1f", from.X, to.X)
+	// 中文字符宽度约 15px，跨字体时最近字符边界距目标 X 不超过半个字符宽且应为该视觉行最近点
+	gotDist := abs(to.X - from.X)
+	if gotDist > 10 {
+		t.Errorf("caret moved from x %.1f to %.1f (dist %.1f > 10)", from.X, to.X, gotDist)
+	}
+	for pos := targetStart; pos <= targetEnd; {
+		if r, ok := st.Rect(pos); ok && abs(r.Y-to.Y) <= 1 && abs(r.X-from.X)+0.5 < gotDist {
+			t.Errorf("caret landed at x %.1f (dist %.1f), closer boundary exists at offset %d (x %.1f)", to.X, gotDist, pos, r.X)
+		}
+		if pos == targetEnd {
+			break
+		}
+		_, size := utf8.DecodeRuneInString(source[pos:targetEnd])
+		pos += size
 	}
 }
 

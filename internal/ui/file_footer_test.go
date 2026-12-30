@@ -182,7 +182,8 @@ func TestFileFooterPinnedWhenEmptyAndThreePartMenus(t *testing.T) {
 	} {
 		row, ok := tt.AccessByRole(ui.RoleMenuItem, item.label)
 		shortcut, shown := tt.Find(ui.ShortcutText(item.mods, item.key))
-		if !ok || !shown || shortcut.X <= row.Bounds.Center().X ||
+		if !ok || !shown || shortcut.X < row.Bounds.X || shortcut.X+shortcut.W > row.Bounds.X+row.Bounds.W ||
+			shortcut.Center().X <= row.Bounds.Center().X ||
 			shortcut.Center().Y < row.Bounds.Y || shortcut.Center().Y > row.Bounds.Y+row.Bounds.H {
 			t.Fatalf("shortcut is missing from the right side of %q: row %+v, shortcut %+v", item.label, row.Bounds, shortcut)
 		}
