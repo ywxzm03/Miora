@@ -26,21 +26,23 @@ const (
 	immersiveTickMaxHeightRatio    float32 = 0.34
 	immersiveTickMaxHeight         float32 = 240
 
-	immersiveLensLeftOffset     float32 = 56
-	immersiveLensNeighborHeight float32 = 20
-	immersiveLensFocusHeight    float32 = 24
-	immersiveLensTotalHeight    float32 = immersiveLensNeighborHeight*2 + immersiveLensFocusHeight
-	immersiveLensNeighborAlpha  float32 = 0.34
-	immersiveLensMinWidth       float32 = 110
-	immersiveLensMaxWidth       float32 = 200
+	immersiveWaveSigma      float64 = 1.15
+	immersiveWaveRiseRate   float64 = 34 // 指尖逼近时快速贴手
+	immersiveWaveFallRate   float64 = 10 // 指尖离开时柔顺阻尼回落
+	immersiveReelFollowRate float64 = 24 // 卷轴连续追随指针阻尼
+
+	immersiveLensLeftOffset float32 = 56
+	immersiveReelRowHeight  float32 = 24
+	immersiveReelHeight     float32 = 76
+	immersiveLensMinWidth   float32 = 110
+	immersiveLensMaxWidth   float32 = 200
 
 	immersiveTypingDimOpacity float32 = 0.28
 	immersiveTypingIdleDelay          = 1400 * time.Millisecond
 )
 
 var (
-	immersiveLensFadeMotion = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}
-	immersiveLensMoveMotion = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
+	immersiveLensFadeMotion = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
 	immersiveTypingMotion   = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut}
 )
 
@@ -132,11 +134,57 @@ func tickSlotAtY(localY float32, visibleCount int) int {
 	return max(0, min(visibleCount-1, slot))
 }
 
+func tickFloatSlotAtY(localY float32, visibleCount int) float32 {
+	if visibleCount <= 0 {
+		return 0
+	}
+	f := (localY-immersiveTickPadY)/immersiveTickStep - 0.5
+	return max(0, min(float32(visibleCount-1), f))
+}
+
 func tickSlotCenterY(slot int) float32 {
 	return immersiveTickPadY + (float32(slot)+0.5)*immersiveTickStep
 }
 
-// immersiveOutlineView 在沉浸模式左侧渲染层级刻度条，悬停时以无框微光聚光仅显露当前与相邻标题
+// tickWaveEnergy 按刻度到连续指针的高斯距离计算波形强度 [0, 1]
+func tickWaveEnergy(slot int, pointerY float32) float32 {
+	d := float64(tickSlotCenterY(slot)-pointerY) / float64(immersiveTickStep)
+	v := math.Exp(-(d * d) / (2 * immersiveWaveSigma * immersiveWaveSigma))
+	if v < 0.015 {
+		return 0
+	}
+	return float32(v)
+}
+
+func lerpByte(a, b uint8, t float32) uint8 {
+	return uint8(math.Round(float64(a) + (float64(b)-float64(a))*float64(t)))
+}
+
+func tickInterpolatedColor(t float32) s.Color {
+	t = max(0, min(1, t))
+	// 浅色 #C6C6CC -> #2C2C31，深色 #484850 -> #F5F5F7
+	light := s.RGBA(
+		lerpByte(0xC6, 0x2C, t),
+		lerpByte(0xC6, 0x2C, t),
+		lerpByte(0xCC, 0x31, t),
+		1,
+	)
+	dark := s.RGBA(
+		lerpByte(0x48, 0xF5, t),
+		lerpByte(0x48, 0xF5, t),
+		lerpByte(0x50, 0xF7, t),
+		1,
+	)
+	return s.LightDark(light, dark)
+}
+
+type reelState struct {
+	center int
+	frac   float32
+	anchor float32
+}
+
+// immersiveOutlineView 在沉浸模式左侧渲染连续距离场 + 轻阻尼刻度，悬停时以羽化微卷轴连续展示邻近标题
 func immersiveOutlineView(
 	a *app.App,
 	tab *app.Tab,
@@ -164,14 +212,21 @@ func immersiveOutlineView(
 
 	tickHovered := ui.NewSignal(false)
 	hoveredIdx := ui.NewSignal(-1)
-	displayIdx := ui.NewSignal(-1) // 淡出动画期间保留最后一次聚焦索引，避免文字突然消失
 	manualWindowStart := ui.NewSignal(-1)
-	lensY := ui.NewAnimated(0, immersiveLensMoveMotion)
+	reel := ui.NewSignal(reelState{center: -1})
 
 	var (
 		suppressedByTyping bool
-		lastPointerY       float32 = -1
+		hoverActive        bool
+		pointerY           float32 = -1
 		wheelRemainder     float32
+
+		energies        []float32 // 每条可见刻度独立的阻尼能量
+		smoothFloatSlot float32
+		smoothAnchorY   float32
+		reelInitialized bool
+		lastFrameAt     time.Time
+		repaintTicks    func()
 	)
 
 	currentWindow := func(rows []mdxmd.OutlineRow, height float32, activeOrd, manualStart int) (start, end int) {
@@ -180,21 +235,142 @@ func immersiveOutlineView(
 		return visibleTickWindow(len(rows), activeIdx, maxTicks, manualStart)
 	}
 
-	focusSlot := func(slot, idx int) {
-		targetY := tickSlotCenterY(slot)
-		if hoveredIdx.Peek() < 0 {
-			lensY.Jump(targetY)
-		} else {
-			lensY.Set(targetY)
+	syncReelSignal := func(start int, floatSlot, anchor float32) {
+		relCenter := int(math.Round(float64(floatSlot)))
+		reel.Set(reelState{
+			center: start + relCenter,
+			frac:   floatSlot - float32(relCenter),
+			anchor: anchor,
+		})
+	}
+
+	var motionLoop *ui.FrameLoop
+	motionLoop = ui.OnFrame(func(f ui.Frame) bool {
+		rows := rowsMemo.Peek()
+		start, end := currentWindow(rows, window.Peek().Height, tab.ActiveHeading.Peek(), manualWindowStart.Peek())
+		visible := end - start
+		if visible <= 0 {
+			energies = energies[:0]
+			return false
 		}
-		hoveredIdx.Set(idx)
-		displayIdx.Set(idx)
+		if len(energies) != visible {
+			next := make([]float32, visible)
+			copy(next, energies)
+			energies = next
+		}
+
+		dt := 1.0 / 60.0
+		if !lastFrameAt.IsZero() {
+			if d := f.Now.Sub(lastFrameAt).Seconds(); d > 0 && d < 0.1 {
+				dt = d
+			}
+		}
+		lastFrameAt = f.Now
+
+		reduceMotion := c.Preferences().ReduceMotion
+		riseAlpha := float32(1 - math.Exp(-immersiveWaveRiseRate*dt))
+		fallAlpha := float32(1 - math.Exp(-immersiveWaveFallRate*dt))
+		reelAlpha := float32(1 - math.Exp(-immersiveReelFollowRate*dt))
+
+		stillMoving := false
+		for slot := range visible {
+			var target float32
+			if hoverActive && pointerY >= 0 {
+				target = tickWaveEnergy(slot, pointerY)
+			}
+			cur := energies[slot]
+			if reduceMotion {
+				cur = target
+			} else if target > cur {
+				cur += (target - cur) * riseAlpha
+			} else {
+				cur += (target - cur) * fallAlpha
+			}
+			if math.Abs(float64(cur-target)) < 0.004 {
+				cur = target
+			} else {
+				stillMoving = true
+			}
+			energies[slot] = cur
+		}
+
+		if hoverActive && pointerY >= 0 {
+			targetSlot := tickFloatSlotAtY(pointerY, visible)
+			targetAnchor := max(tickSlotCenterY(0), min(tickSlotCenterY(visible-1), pointerY))
+			if reduceMotion || !reelInitialized {
+				smoothFloatSlot = targetSlot
+				smoothAnchorY = targetAnchor
+				reelInitialized = true
+			} else {
+				smoothFloatSlot += (targetSlot - smoothFloatSlot) * reelAlpha
+				smoothAnchorY += (targetAnchor - smoothAnchorY) * reelAlpha
+				if math.Abs(float64(smoothFloatSlot-targetSlot)) >= 0.003 || math.Abs(float64(smoothAnchorY-targetAnchor)) >= 0.2 {
+					stillMoving = true
+				} else {
+					smoothFloatSlot = targetSlot
+					smoothAnchorY = targetAnchor
+				}
+			}
+			syncReelSignal(start, smoothFloatSlot, smoothAnchorY)
+		}
+
+		if repaintTicks != nil {
+			repaintTicks()
+		}
+		if !stillMoving {
+			lastFrameAt = time.Time{}
+		}
+		return stillMoving
+	})
+	motionLoop.Stop()
+	ui.OnCleanup(motionLoop.Stop)
+
+	startMotion := func() {
+		lastFrameAt = time.Time{}
+		motionLoop.Start()
 	}
 
 	clearHover := func() {
+		hoverActive = false
 		hoveredIdx.Set(-1)
 		manualWindowStart.Set(-1)
 		wheelRemainder = 0
+		reelInitialized = false
+		startMotion()
+	}
+
+	applyPointer := func(y float32, snap bool) {
+		rows := rowsMemo.Peek()
+		start, end := currentWindow(rows, window.Peek().Height, tab.ActiveHeading.Peek(), manualWindowStart.Peek())
+		visible := end - start
+		if visible <= 0 {
+			clearHover()
+			return
+		}
+		pointerY = y
+		hoverActive = true
+		slot := tickSlotAtY(y, visible)
+		hoveredIdx.Set(start + slot)
+
+		if snap || !reelInitialized || c.Preferences().ReduceMotion {
+			smoothFloatSlot = tickFloatSlotAtY(y, visible)
+			smoothAnchorY = max(tickSlotCenterY(0), min(tickSlotCenterY(visible-1), y))
+			reelInitialized = true
+			syncReelSignal(start, smoothFloatSlot, smoothAnchorY)
+		}
+		if c.Preferences().ReduceMotion {
+			if len(energies) != visible {
+				energies = make([]float32, visible)
+			}
+			for i := range visible {
+				energies[i] = tickWaveEnergy(i, y)
+			}
+			if repaintTicks != nil {
+				repaintTicks()
+			}
+			return
+		}
+		startMotion()
 	}
 
 	// 1. 退出沉浸模式、留白不足或大纲清空时立即收起聚光
@@ -206,6 +382,7 @@ func immersiveOutlineView(
 		if !usable {
 			suppressedByTyping = false
 			tickHovered.Set(false)
+			pointerY = -1
 			clearHover()
 		}
 	})
@@ -218,13 +395,13 @@ func immersiveOutlineView(
 		}
 	})
 
-	// 3. 大纲条目数缩小导致悬停索引越界时安全收敛
+	// 3. 大纲条目数缩小导致索引越界时安全收敛
 	ui.Watch(func() int { return len(rowsMemo.Get()) }, func(n, _ int) {
 		if hoveredIdx.Peek() >= n {
 			clearHover()
 		}
-		if displayIdx.Peek() >= n {
-			displayIdx.Set(-1)
+		if reel.Peek().center >= n {
+			reel.Set(reelState{center: -1})
 		}
 	})
 
@@ -244,7 +421,7 @@ func immersiveOutlineView(
 
 	lensMaxWidth := func() float32 {
 		gutter := immersiveOutlineLeftGutter(window.Get().Width, readerWidth(), a.Settings.Get().General.ReadingWidth)
-		return min(immersiveLensMaxWidth, max(immersiveLensMinWidth, gutter+24))
+		return min(immersiveLensMaxWidth, max(immersiveLensMinWidth, gutter-immersiveLensLeftOffset-8))
 	}
 
 	ui.Show(canShow, func() {
@@ -274,7 +451,6 @@ func immersiveOutlineView(
 				s.Justify(s.Center),
 				s.Align(s.Start),
 			).Children(func() {
-				// 刻度与局部聚光的共同垂直居中锚点，允许聚光文字向留白自由延展不裁切
 				ui.Box().PassThrough(true).Style(
 					s.Width(immersiveTickHotzoneWidth),
 					s.Height(trackHeight),
@@ -297,7 +473,7 @@ func immersiveOutlineView(
 							tickHovered.Set(in)
 							if !in {
 								suppressedByTyping = false
-								lastPointerY = -1
+								pointerY = -1
 								clearHover()
 								return
 							}
@@ -310,19 +486,11 @@ func immersiveOutlineView(
 							if !a.ImmersiveMode.Peek() {
 								return
 							}
-							lastPointerY = y
 							if suppressedByTyping {
 								suppressedByTyping = false
 							}
 							typing.Set(false)
-							rows := rowsMemo.Peek()
-							start, end := currentWindow(rows, window.Peek().Height, tab.ActiveHeading.Peek(), manualWindowStart.Peek())
-							slot := tickSlotAtY(y, end-start)
-							if slot < 0 {
-								clearHover()
-								return
-							}
-							focusSlot(slot, start+slot)
+							applyPointer(y, !hoverActive)
 						}).
 						OnClick(func() {
 							idx := hoveredIdx.Peek()
@@ -345,11 +513,8 @@ func immersiveOutlineView(
 								wheelRemainder -= float32(step) * 24
 								nextStart := max(0, min(len(rows)-maxTicks, start+step))
 								manualWindowStart.Set(nextStart)
-								if lastPointerY >= 0 {
-									slot := tickSlotAtY(lastPointerY, maxTicks)
-									if slot >= 0 {
-										focusSlot(slot, nextStart+slot)
-									}
+								if pointerY >= 0 {
+									applyPointer(pointerY, false)
 								}
 							}
 							return true
@@ -362,42 +527,40 @@ func immersiveOutlineView(
 								return
 							}
 							activeOrd := tab.ActiveHeading.Peek()
-							hIdx := hoveredIdx.Peek()
 							clippedTop := start > 0
 							clippedBottom := end < len(rows)
 
 							leftEdge := r.X + immersiveTickLeftInset
 							topY := r.Y + (r.H-float32(visible)*immersiveTickStep)/2
 
-							for i := start; i < end; i++ {
+							for slot := range visible {
+								i := start + slot
 								row := rows[i]
 								active := row.Item.Ordinal == activeOrd
-								hovered := i == hIdx
-								neighbor := hIdx >= 0 && (i == hIdx-1 || i == hIdx+1)
 
-								w := immersiveTickBaseWidth(row.Depth)
-								h := immersiveTickHeight
-								col := appPalette.OutlineTick
-								switch {
-								case hovered:
-									w += 16
-									h = immersiveTickActiveHeight
-									col = appPalette.TextPrimary
-								case active:
-									w += 10
-									h = immersiveTickActiveHeight
-									col = appPalette.TextPrimary
-								case neighbor:
-									w += 5
-									col = appPalette.TextSecondary.Alpha(0.45)
+								var energy float32
+								if slot < len(energies) {
+									energy = energies[slot]
 								}
-								if !hovered && !active {
-									if edge := tickEdgeAlpha(i-start, visible, clippedTop, clippedBottom); edge < 1 {
-										col = col.Alpha(edge)
+								extra := energy * 16
+								colorMix := energy
+								heightMix := energy
+								if active {
+									extra = max(extra, 10)
+									colorMix = 1
+									heightMix = 1
+								}
+
+								w := immersiveTickBaseWidth(row.Depth) + extra
+								h := immersiveTickHeight + (immersiveTickActiveHeight-immersiveTickHeight)*heightMix
+								col := tickInterpolatedColor(colorMix)
+								if !active && energy < 0.7 {
+									if edge := tickEdgeAlpha(slot, visible, clippedTop, clippedBottom); edge < 1 {
+										col = col.Alpha(edge + (1-edge)*energy)
 									}
 								}
 
-								slotTop := topY + float32(i-start)*immersiveTickStep
+								slotTop := topY + float32(slot)*immersiveTickStep
 								rect := ui.Rect{
 									X: leftEdge,
 									Y: slotTop + (immersiveTickStep-h)/2,
@@ -406,19 +569,23 @@ func immersiveOutlineView(
 								}
 								p.Fill(rect, col, h/2)
 
-								// 预览其他章节时，在当前所在章节刻度左侧点亮极小圆点以保留位置锚定
-								if active && hIdx >= 0 && !hovered {
+								// 预览其他章节时，在当前所在章节刻度左侧柔和浮现微点锚定位置
+								if active && hoverActive && energy < 0.75 {
 									const dotSize float32 = 2.5
+									dotAlpha := float32(0.75) * (1 - energy)
 									dot := ui.Rect{
 										X: leftEdge - 6,
 										Y: slotTop + (immersiveTickStep-dotSize)/2,
 										W: dotSize,
 										H: dotSize,
 									}
-									p.Fill(dot, appPalette.TextPrimary.Alpha(0.7), dotSize/2)
+									p.Fill(dot, appPalette.TextPrimary.Alpha(dotAlpha), dotSize/2)
 								}
 							}
 						})
+
+					repaintTicks = tickEl.Repaint
+					ui.OnCleanup(func() { repaintTicks = nil })
 
 					ui.Effect(func() {
 						_ = rowsMemo.Get()
@@ -429,11 +596,11 @@ func immersiveOutlineView(
 						tickEl.Repaint()
 					})
 
-					// 右侧无框微光聚光文字：仅显示当前聚焦行与紧邻上下各一条淡影
+					// 方案 3B：连续亚像素微卷轴视口（靠逐行连续淡隐实现边缘羽化，避免纯色矩形遮罩侵扰正文）
 					ui.Show(func() bool {
-						return (hoveredIdx.Get() >= 0 || lensReveal.Get() > 0) && displayIdx.Get() >= 0
+						return (hoveredIdx.Get() >= 0 || lensReveal.Get() > 0) && reel.Get().center >= 0
 					}, func() {
-						ui.Column().
+						ui.Box().
 							IgnoreInput(true).
 							AccessHidden(func() bool { return hoveredIdx.Get() < 0 }).
 							Style(
@@ -441,21 +608,22 @@ func immersiveOutlineView(
 								s.Left(immersiveLensLeftOffset),
 								s.Top(0),
 								s.Width(lensMaxWidth),
-								s.Height(immersiveLensTotalHeight),
-								s.Align(s.Start),
+								s.Height(immersiveReelHeight),
+								s.Overflow(s.Clip),
 								s.Opacity(func() float32 { return lensReveal.Get() * immersive.Get() }),
 								s.Pose(func() s.Transform {
 									reveal := lensReveal.Get()
 									return s.Transform{
 										X: -(1 - reveal) * 5,
-										Y: lensY.Get() - immersiveLensTotalHeight/2,
+										Y: reel.Get().anchor - immersiveReelHeight/2,
 									}
 								}),
 							).
 							Children(func() {
-								immersiveLensRow(rowsMemo.Get, displayIdx.Get, -1, lensMaxWidth)
-								immersiveLensRow(rowsMemo.Get, displayIdx.Get, 0, lensMaxWidth)
-								immersiveLensRow(rowsMemo.Get, displayIdx.Get, 1, lensMaxWidth)
+								// 围绕中心渲染 5 行，使任意亚像素滚动都填满裁切视口且零跳变
+								for _, offset := range []int{-2, -1, 0, 1, 2} {
+									immersiveReelRow(rowsMemo.Get, reel.Get, offset, lensMaxWidth)
+								}
 							})
 					})
 				})
@@ -464,52 +632,58 @@ func immersiveOutlineView(
 	})
 }
 
-func immersiveLensRow(
+func immersiveReelRow(
 	rows func() []mdxmd.OutlineRow,
-	centerIdx func() int,
+	state func() reelState,
 	offset int,
 	maxWidth func() float32,
 ) {
-	isFocus := offset == 0
-	rowH := immersiveLensNeighborHeight
-	if isFocus {
-		rowH = immersiveLensFocusHeight
-	}
 	text := func() string {
 		list := rows()
-		idx := centerIdx() + offset
+		idx := state().center + offset
 		if idx < 0 || idx >= len(list) {
 			return ""
 		}
 		return list[idx].Item.Text
 	}
-	ui.Row().Style(
-		s.Height(rowH),
-		s.Align(s.Center),
-	).Children(func() {
-		ui.Show(func() bool { return text() != "" }, func() {
-			textColor := appPalette.TextSecondary.Alpha(immersiveLensNeighborAlpha)
-			fontSize := float32(12)
-			weight := s.Weight(400)
-			if isFocus {
-				textColor = appPalette.TextPrimary
-				fontSize = 13
-				weight = s.Weight(500)
-			}
-			// 仅用同画布底色极轻柔地垫在文字下方，视觉上无框融入且窄屏不与正文重影
+	dist := func() float32 {
+		return float32(math.Abs(float64(float32(offset) - state().frac)))
+	}
+	ui.Show(func() bool { return text() != "" }, func() {
+		ui.Row().Style(
+			s.Position(s.Absolute),
+			s.Left(0),
+			s.Top(0),
+			s.Height(immersiveReelRowHeight),
+			s.Align(s.Center),
+			s.Pose(func() s.Transform {
+				y := (immersiveReelHeight-immersiveReelRowHeight)/2 + (float32(offset)-state().frac)*immersiveReelRowHeight
+				return s.Transform{Y: y}
+			}),
+		).Children(func() {
 			ui.Box().Style(
 				s.Padding(2, 6),
 				s.Radius(6),
 				s.MaxWidth(maxWidth),
-				s.Background(appPalette.EditorBg.Alpha(0.92)),
+				s.Background(appPalette.EditorBg.Alpha(0.94)),
 			).Children(func() {
-				ui.Text(text).Style(
-					s.FontSize(fontSize),
-					s.FontWeight(weight),
-					s.TextColor(textColor),
-					s.SingleLine(true),
-					s.Ellipsis("..."),
-				)
+				ui.Text(text).Style(s.Dynamic(func() s.Attr {
+					d := dist()
+					focus := float32(math.Exp(-float64(d*d) / (2 * 0.78 * 0.78)))
+					edgeFade := max(0, min(1, (1.65-d)/0.55))
+					alpha := (0.16 + 0.84*focus) * edgeFade
+					w := s.Weight(400)
+					if d < 0.45 {
+						w = s.Weight(500)
+					}
+					return s.Of(
+						s.FontSize(12.2+0.8*focus),
+						s.FontWeight(w),
+						s.TextColor(appPalette.TextPrimary.Alpha(alpha)),
+						s.SingleLine(true),
+						s.Ellipsis("..."),
+					)
+				}))
 			})
 		})
 	})
