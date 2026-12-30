@@ -36,6 +36,7 @@ type palette struct {
 	Chevron              s.Color
 	FolderIcon           s.Color
 	GuideLine            s.Color
+	OutlineTick          s.Color
 	DirtyDot             s.Color
 	BorderSubtle         s.Color
 	Hairline             s.Color
@@ -88,6 +89,7 @@ var appPalette = palette{
 	Chevron:              ld("#3A3A3E", "#8E8E93"),
 	FolderIcon:           ld("#9CA1AF", "#8E8E93"),
 	GuideLine:            ld("#C8C7CC", "#383A42"),
+	OutlineTick:          ld("#C6C6CC", "#484850"),
 	DirtyDot:             ld("#3B82F6", "#60A5FA"),
 	BorderSubtle:         ld("#EAEAEF", "#2E2E33"),
 	Hairline:             ld("#EAEAEF", "#2A2A2F"),

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -64,7 +65,47 @@ func readerEdgeFadeOpacity(distance, padding, fadeHeight float32) float32 {
 	return min(1, max(0, distance-padding)/fadeHeight)
 }
 
+func readerWrapWidth(windowWidth, readerWidth float32, readingWidth int) float32 {
+	textWidth := float32(readingWidth) * (windowWidth / DefaultWindowWidth)
+	return min(readerWidth, textWidth+2*editorHorizontalPadding)
+}
+
+// viewportHeadingOrdinal 按视口上方阅读基准线定位当前所处标题序号
+func viewportHeadingOrdinal(tab *app.Tab) int {
+	idx := tab.Outline.Peek()
+	if len(idx.Items) == 0 {
+		return -1
+	}
+	ed := tab.Editor
+	if idx.Version != ed.Buffer.Version() {
+		return tab.ActiveHeading.Peek()
+	}
+	anchorY := ed.ScrollY() + min(ed.ViewportHeight()*0.22, 120)
+	pos := sort.Search(len(idx.Items), func(i int) bool {
+		return ed.LineTop(idx.Items[i].SourceLine-1) > anchorY
+	})
+	if pos == 0 {
+		return -1
+	}
+	return idx.Items[pos-1].Ordinal
+}
+
+func editorInputIsTyping(ev editor.InputEvent) bool {
+	if ev.Kind == editor.InputText {
+		return true
+	}
+	if ev.Kind != editor.InputKeyDown || ev.Mods&(ui.Cmd|ui.Ctrl|ui.Alt) != 0 {
+		return false
+	}
+	switch ev.Key {
+	case ui.KeyBackspace, ui.KeyDelete, ui.KeyEnter, ui.KeyTab:
+		return true
+	}
+	return false
+}
+
 func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, immersive *ui.Animated) {
+	c := ui.Current()
 	ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.DynamicOn(a.ActiveTabID.Get, func(tabID string) {
 			tab := a.TabByID(tabID)
@@ -79,18 +120,40 @@ func readerPaneView(a *app.App, vb *viewBridge, readerWidth func() float32, imme
 			})
 
 			editScroll := ui.NewSignal(float32(tab.Editor.ScrollY()))
+			typing := ui.NewSignal(false)
+			var cancelTyping func()
+			clearTyping := func() {
+				if cancelTyping != nil {
+					cancelTyping()
+					cancelTyping = nil
+				}
+				typing.Set(false)
+			}
+			markTyping := func() {
+				typing.Set(true)
+				if cancelTyping != nil {
+					cancelTyping()
+				}
+				cancelTyping = c.After(immersiveTypingIdleDelay, func() {
+					cancelTyping = nil
+					typing.Set(false)
+				})
+			}
+			ui.OnCleanup(clearTyping)
+
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				conflictBannerView(a, tab)
 				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 					m := editorReaderScroll(tab.Editor, r.H)
 					drawReaderBottomEdge(p, r, m.maxY-m.y)
 				}).Children(func() {
-					readerTabView(a, tab, vb, readerWidth, immersive, editScroll)
+					readerTabView(a, tab, vb, readerWidth, immersive, editScroll, markTyping, clearTyping)
 					readerTopEdgeFade(immersive, func() float32 {
 						return editScroll.Get()
 					})
 				})
 			})
+			immersiveOutlineView(a, tab, vb, readerWidth, immersive, typing)
 		})
 	})
 }
@@ -246,6 +309,8 @@ func readerTabView(
 	readerWidth func() float32,
 	immersive *ui.Animated,
 	editScroll *ui.Signal[float32],
+	markTyping func(),
+	clearTyping func(),
 ) {
 	c := ui.Current()
 	vb.detachEditor(tab.Editor)
@@ -255,9 +320,6 @@ func readerTabView(
 	applyEditorTypography(tab.Editor, initialGeneral)
 	tab.Editor.Typewriter = a.TypewriterMode.Peek() && a.ImmersiveMode.Peek()
 	baseOnScroll := tab.Editor.OnScroll
-	tab.Editor.OnScroll = func(y float64) {
-		editScroll.Set(float32(y))
-	}
 
 	outlineMotion := ui.NewAnimated(1, outlineScrollMotion)
 	var scrollOutline func(progress float32)
@@ -266,6 +328,16 @@ func readerTabView(
 			scrollOutline = nil
 			outlineMotion.Stop()
 		}
+	}
+	syncViewportHeading := func() {
+		if scrollOutline == nil && !tab.Editor.Typewriter && a.ImmersiveMode.Peek() {
+			tab.ActiveHeading.Set(viewportHeadingOrdinal(tab))
+		}
+	}
+	tab.Editor.OnScroll = func(y float64) {
+		editScroll.Set(float32(y))
+		clearTyping()
+		syncViewportHeading()
 	}
 
 	var urlCtrl *markdownURLController
@@ -310,6 +382,11 @@ func readerTabView(
 		movesViewport := editorInputMayMoveViewport(ev.Kind)
 		if movesViewport {
 			stopOutlineScroll()
+		}
+		if editorInputIsTyping(ev) {
+			markTyping()
+		} else if ev.Kind == editor.InputScroll {
+			clearTyping()
 		}
 		handled := live != nil && live.input(ev)
 		if !handled && urlCtrl != nil {
@@ -364,6 +441,7 @@ func readerTabView(
 	}
 	scrollTo := func(y float32) {
 		scrollEditorTo(tab.Editor, editScroll, edEl.Relayout, viewport.Relayout, y)
+		syncViewportHeading()
 	}
 	var relayoutEdge func()
 	var pose s.Attr
@@ -379,6 +457,7 @@ func readerTabView(
 		}
 		if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
 			stopOutlineScroll()
+			clearTyping()
 		}
 		if onScroll(ev) {
 			return true
@@ -403,9 +482,7 @@ func readerTabView(
 		wrap := ui.Box().Style(
 			s.Width(s.Fill),
 			s.MaxWidth(func() float32 {
-				base := float32(a.Settings.Get().General.ReadingWidth)
-				textWidth := base * (c.Size().Get().Width / DefaultWindowWidth)
-				return min(readerWidth(), textWidth+2*editorHorizontalPadding)
+				return readerWrapWidth(c.Size().Get().Width, readerWidth(), a.Settings.Get().General.ReadingWidth)
 			}),
 			s.Height(s.Fill),
 			s.Padding(readerTopPadding, editorHorizontalPadding, 0, editorHorizontalPadding),
@@ -436,6 +513,7 @@ func readerTabView(
 					}
 					if ev.DY != 0 && ev.Mods&ui.Shift == 0 {
 						stopOutlineScroll()
+						clearTyping()
 						if urlCtrl != nil {
 							urlCtrl.leave()
 						}
