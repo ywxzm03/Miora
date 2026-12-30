@@ -21,8 +21,8 @@ type liveLineLayout struct {
 	index  []int // Index in styles plus one, or zero for an unstyled line.
 }
 
-func (l *liveLineLayout) reset(lines int) {
-	l.styles = l.styles[:0]
+func (l *liveLineLayout) reset(lines, estimated int) {
+	l.styles = slices.Grow(l.styles[:0], estimated)
 	l.index = slices.Grow(l.index[:0], lines)[:lines]
 	clear(l.index)
 }
@@ -119,57 +119,64 @@ func (l *liveReader) blockContentKey(snap editor.Snapshot, block liveBlock, quot
 	return fmt.Sprintf("blk:%d:%.1f:%s:%.2f:%.2f:%s:%s:%s", block.kind, quotePad, th.Font, th.FontSize, th.LineHeight, l.ctx.baseDir, refs, block.text)
 }
 
-func (l *liveReader) layoutReplacements(snap editor.Snapshot, cell liveRange) []editor.Replacement {
-	clear(l.replacements)
-	replacements := l.replacements[:0]
-	for _, mark := range l.projection.markers {
-		if mark.image && l.isEditingImageLine(snap.LineOf(mark.Start)) {
+func (l *liveReader) emitMarkerReplacements(snap editor.Snapshot, yield func(editor.Replacement)) {
+	p := &l.projection
+	for _, mark := range p.markers {
+		if mark.has(markerImage) && l.isEditingImageLine(snap.LineOf(mark.Start)) {
 			continue
 		}
-		if mark.alert != parser.NoAlert && snap.LineOf(mark.Start) == l.line {
+		ex := p.extraOf(mark)
+		if mark.has(markerHasAlert) && ex != nil && ex.alert != parser.NoAlert && snap.LineOf(mark.Start) == l.line {
 			continue
 		}
 		rep := editor.Replacement{
-			Start: mark.Start, End: mark.End, Text: mark.Text, Space: mark.space,
-			CaretAfter: mark.CaretAfter, ClickAfter: mark.ClickAfter,
+			Start: mark.Start, End: mark.End, Space: mark.has(markerSpace),
+			CaretAfter: mark.has(markerCaretAfter), ClickAfter: mark.has(markerClickAfter),
 		}
-		if mark.task != parser.NoTask {
-			rep = l.taskListReplacement(rep, mark.task, mark.taskOffset)
-		} else if mark.definition {
-			rep = l.definitionListReplacement(rep)
-		} else if mark.footnote != "" {
-			rep = l.footnoteLabelReplacement(rep, mark.footnote)
-		} else if mark.alert != parser.NoAlert {
-			rep.Color = l.ctx.th.Alerts[mark.alert-1]
-		} else if mark.ordered {
-			rep = l.orderedListReplacement(rep, mark.dragLine, mark.displayLabel)
-		} else if mark.unordered {
-			rep = l.unorderedListReplacement(rep, mark.dragLine, mark.depth)
-		}
-		if mark.formula != "" {
-			markLine := snap.LineOf(mark.Start)
-			color := l.textColor(markLine, l.ctx.th.Text)
-			size := l.lineFontSize(markLine)
-			if obj, ok := inlineMathObject(l.ctx.math, color, mark.formula, size); ok {
-				rep.Width = obj.Width
-				rep.ContentKey = fmt.Sprintf("math:%s:%v:%.2f", mark.formula, color, size)
-				rep.Content = func(el ui.Element, _ editor.Replacement) {
-					el.Draw(func(p *ui.Painter, r ui.Rect) {
-						height := obj.Height + obj.Depth
-						r.Y += (r.H - height) / 2
-						r.H = height
-						obj.Draw(p, r)
-					})
+		if ex != nil {
+			rep.Text = ex.text
+			if mark.has(markerTask) && ex.task != parser.NoTask {
+				rep = l.taskListReplacement(rep, ex.task, ex.taskOffset)
+			} else if mark.has(markerDefinition) {
+				rep = l.definitionListReplacement(rep)
+			} else if mark.has(markerHasFootnote) && ex.footnote != "" {
+				rep = l.footnoteLabelReplacement(rep, ex.footnote)
+			} else if mark.has(markerHasAlert) && ex.alert != parser.NoAlert {
+				rep.Color = l.ctx.th.Alerts[ex.alert-1]
+			} else if mark.has(markerOrdered) {
+				rep = l.orderedListReplacement(rep, ex.dragLine, ex.displayLabel)
+			} else if mark.has(markerUnordered) {
+				rep = l.unorderedListReplacement(rep, ex.dragLine, ex.depth)
+			}
+			if mark.has(markerHasFormula) && ex.formula != "" {
+				markLine := snap.LineOf(mark.Start)
+				color := l.textColor(markLine, l.ctx.th.Text)
+				size := l.lineFontSize(markLine)
+				if obj, ok := inlineMathObject(l.ctx.math, color, ex.formula, size); ok {
+					rep.Width = obj.Width
+					rep.ContentKey = fmt.Sprintf("math:%s:%v:%.2f", ex.formula, color, size)
+					rep.Content = func(el ui.Element, _ editor.Replacement) {
+						el.Draw(func(p *ui.Painter, r ui.Rect) {
+							height := obj.Height + obj.Depth
+							r.Y += (r.H - height) / 2
+							r.H = height
+							obj.Draw(p, r)
+						})
+					}
 				}
 			}
+		} else if mark.has(markerDefinition) {
+			rep = l.definitionListReplacement(rep)
 		}
-		replacements = append(replacements, rep)
+		yield(rep)
 	}
-	return l.tableReplacements(replacements, cell)
 }
 
 func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, pendingTo int, replacements []editor.Replacement) ([]editor.LineStyle, []editor.Replacement) {
-	l.lineLayout.reset(snap.LineCount())
+	estimated := len(l.projection.headings) + len(l.grid) + len(l.projection.defTermLines) +
+		len(l.projection.hiddenLines) + len(l.projection.quoteLines) + len(l.projection.listIndents) +
+		len(l.projection.blankLines)
+	l.lineLayout.reset(snap.LineCount(), estimated)
 	for _, heading := range l.projection.headings {
 		style := liveHeading(l.ctx.th, heading.line, heading.level)
 		style.Navigation.TextStart = heading.textStart
@@ -219,19 +226,16 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 		depth := l.projection.quoteDepths[quoteIndex]
 		style.Inset = quoteInset * float32(depth)
 	}
-	l.previousStyles = l.st.AppendLineStyles(l.previousStyles[:0])
-	previousStyles := l.previousStyles
-	isEditableBlank := func(style editor.LineStyle) bool {
-		return style.LineHeight == l.st.LineHeight && !style.Navigation.Skip
+	isPrevEditableBlank := func(ln int) bool {
+		style, ok := l.st.LineStyleAt(ln)
+		return ok && style.LineHeight == l.st.LineHeight && !style.Navigation.Skip
 	}
-	inPending := func(line int) bool {
-		return pendingFrom >= 0 && pendingFrom <= line && line <= pendingTo
+	inPending := func(ln int) bool {
+		return pendingFrom >= 0 && pendingFrom <= ln && ln <= pendingTo
 	}
 	// 只有引用标记的段间空行保留普通段距；刚换行或正在编辑的空引用行保持完整行高
 	for _, gap := range l.projection.quoteGapLines {
-		prevIdx := sort.Search(len(previousStyles), func(i int) bool { return previousStyles[i].Line >= gap })
-		keepEditable := inPending(gap) ||
-			(prevIdx < len(previousStyles) && previousStyles[prevIdx].Line == gap && isEditableBlank(previousStyles[prevIdx]))
+		keepEditable := inPending(gap) || isPrevEditableBlank(gap)
 		if !keepEditable && gap == line {
 			if prefix, _, _, ok := quoteLinePrefix(snap.Line(gap)); ok && prefix[len(prefix)-1] != '>' {
 				keepEditable = true
@@ -313,11 +317,8 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 				if pendingFrom <= last && pendingTo >= blankLine {
 					editableListGapLine = -1
 				}
-				for _, previous := range previousStyles {
-					if previous.Line > last {
-						break
-					}
-					if previous.Line >= blankLine && isEditableBlank(previous) {
+				for n := blankLine; n <= last; n++ {
+					if isPrevEditableBlank(n) {
 						editableListGapLine = -1
 						break
 					}
@@ -327,11 +328,7 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 				// 块前跳过的分隔行共享一段间距，正文和正在编辑的空行保留原高度
 				skipped := 0
 				for n := blankLine; n <= last; n++ {
-					if (n == line && !leadingBlockGap) || inPending(n) {
-						continue
-					}
-					at := sort.Search(len(previousStyles), func(i int) bool { return previousStyles[i].Line >= n })
-					if at < len(previousStyles) && previousStyles[at].Line == n && isEditableBlank(previousStyles[at]) {
+					if (n == line && !leadingBlockGap) || inPending(n) || isPrevEditableBlank(n) {
 						continue
 					}
 					skipped++
@@ -354,12 +351,9 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 			l.blankSeparators = append(l.blankSeparators, blankLine)
 			continue
 		}
-		for len(previousStyles) > 0 && previousStyles[0].Line < blankLine {
-			previousStyles = previousStyles[1:]
-		}
-		previous := len(previousStyles) > 0 && previousStyles[0].Line == blankLine
 		// 已经可编辑的空行在上方输入正文后依旧是普通空行
-		keepEditable := previous && isEditableBlank(previousStyles[0]) || inPending(blankLine)
+		prevStyle, previous := l.st.LineStyleAt(blankLine)
+		keepEditable := (previous && prevStyle.LineHeight == l.st.LineHeight && !prevStyle.Navigation.Skip) || inPending(blankLine)
 		style := l.lineLayout.at(blankLine)
 		if keepEditable {
 			style.Navigation.Skip = false
@@ -386,8 +380,8 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 		}
 		style.Navigation.Skip = l.projection.contentLines.contains(blankLine) && !keepEditable
 		style.LineHeight = l.st.LineHeight
-		if previous && previousStyles[0].Navigation.Skip {
-			height := previousStyles[0].LineHeight
+		if previous && prevStyle.Navigation.Skip {
+			height := prevStyle.LineHeight
 			beforeLeadingBlock := leadingBlockGap && blankLine > 0 && blankLine != line
 			atDocumentEnd := blankLine > l.projection.contentLines.last && height > 0 && height < l.st.LineHeight
 			if beforeLeadingBlock || atDocumentEnd {
@@ -411,25 +405,16 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 		if lastInGap {
 			style.LineHeight = separatorHeight
 		} else if !quoteExit &&
-			(!previous || (previousStyles[0].Navigation.Skip &&
-				previousStyles[0].LineHeight > 0 && previousStyles[0].LineHeight < l.st.LineHeight)) {
+			(!previous || (prevStyle.Navigation.Skip &&
+				prevStyle.LineHeight > 0 && prevStyle.LineHeight < l.st.LineHeight)) {
 			nextLine := blankLines[i+1]
 			nextForcedSkip := compactImageGaps[nextLine] || nextLine == insertFirst || nextLine == insertLast ||
 				(l.blockDeleteLanding.gapAt(nextLine) > 0 && nextLine != line)
 			if !nextForcedSkip {
-				nextEditable := (nextLine == line && !leadingBlockGap) || inPending(nextLine)
-				if !nextEditable {
-					nextPrevIdx := 0
-					if previous {
-						nextPrevIdx = 1
-					}
-					if nextPrevIdx < len(previousStyles) && previousStyles[nextPrevIdx].Line == nextLine {
-						nextEditable = isEditableBlank(previousStyles[nextPrevIdx])
-					}
-				}
+				nextEditable := (nextLine == line && !leadingBlockGap) || inPending(nextLine) || isPrevEditableBlank(nextLine)
 				if nextEditable {
 					if previous {
-						style.LineHeight = previousStyles[0].LineHeight
+						style.LineHeight = prevStyle.LineHeight
 					} else {
 						style.LineHeight = separatorHeight
 					}

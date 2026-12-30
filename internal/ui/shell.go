@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"runtime/debug"
 	"time"
 
 	"github.com/egoist/mygo/mdxeditor"
@@ -39,8 +40,8 @@ func renderWorkspaceToast(t ui.ToastParts) {
 	background, foreground := s.Palette.Inverse, s.Palette.InverseText
 	border := s.LightDark(s.RGBA(255, 255, 255, 0.10), s.RGBA(0, 0, 0, 0.14))
 	if t.Type == modeChangeToast || t.Title == l10n.T("已保存") {
-		background = ld("#FFFFFF", "#343438")
-		foreground = ld("#1D1D1F", "#F5F5F7")
+		background = ld("#FFFFFF", "#2E2E2E")
+		foreground = ld("#1D1D1F", "#FAFAFA")
 		border = appPalette.PopoverBorder
 	}
 	t.Root.Style(
@@ -127,6 +128,19 @@ func (vb *viewBridge) trackEditorDetach(ed *editor.State, fn func()) func() {
 	return detach
 }
 
+func (vb *viewBridge) releaseIdleCaches() {
+	if vb.images != nil {
+		vb.images.Clear()
+	}
+	if vb.math != nil {
+		vb.math.Release()
+	}
+	if vb.mermaid != nil {
+		vb.mermaid.Clear()
+	}
+	go debug.FreeOSMemory()
+}
+
 func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
 	_, heading, ok := a.SelectOutlineHeading(ord)
 	if !ok {
@@ -150,6 +164,11 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		bindWindowTheme(c, a, rootTransparent)
 
 		vb := newViewBridge(loader)
+		ui.Watch(func() int { return len(a.Tabs.Get()) }, func(count, prev int) {
+			if count == 0 && prev > 0 {
+				vb.releaseIdleCaches()
+			}
+		})
 
 		ui.ToastViewportBase(func(v ui.Element) {
 			v.Style(s.Gap(8), s.Align(s.Center), s.AlignSelf(s.Center), s.Margin(s.AutoMargin, 16, 28, 16))
@@ -320,7 +339,7 @@ func workspaceView(a *app.App, vb *viewBridge) {
 			s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.Background(appPalette.EditorBg),
 			s.Dynamic(func() s.Attr {
 				if reveal.Get() > 0 {
-					return s.Of(s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.Hairline))
+					return s.Of(s.BorderWidth(0, 0, 0, 1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.SidebarDivider))
 				}
 				return s.Attr{}
 			}),

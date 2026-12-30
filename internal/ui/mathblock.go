@@ -49,6 +49,9 @@ func displayMathView(mathRenderer *media.MathRenderer, th *markdown.Theme, tex s
 		})
 }
 
+// mathBaseFontSize 统一以基准字号排版公式并按目标字号矢量缩放，避免切换字号时重复排版和复制缓存
+const mathBaseFontSize float32 = 16
+
 func displayMathContent(mathRenderer *media.MathRenderer, th *markdown.Theme, tex string) {
 	trimmed := strings.TrimSpace(tex)
 	if trimmed == "" {
@@ -56,13 +59,15 @@ func displayMathContent(mathRenderer *media.MathRenderer, th *markdown.Theme, te
 		return
 	}
 
-	box, err := mathRenderer.Render(trimmed, true, th.FontSize*1.18)
+	targetSize := th.FontSize * 1.18
+	box, err := mathRenderer.Render(trimmed, true, mathBaseFontSize)
 	if err != nil {
 		renderMathFallback(th, trimmed)
 		return
 	}
 
-	leftPad, ascent, totalW, totalH := mathBoxMetrics(box)
+	scale := targetSize / mathBaseFontSize
+	leftPad, ascent, totalW, totalH := mathBoxMetricsScaled(box, scale)
 	ink := th.Text
 	ui.Box().Style(
 		s.MaxWidth(s.Percent(100)),
@@ -72,7 +77,7 @@ func displayMathContent(mathRenderer *media.MathRenderer, th *markdown.Theme, te
 		ui.Box().
 			Style(s.Width(totalW), s.Height(totalH), s.NoShrink(true)).
 			Draw(func(p *ui.Painter, r ui.Rect) {
-				drawUntieBox(p, box, r.X+leftPad, r.Y+ascent, ink)
+				drawUntieBoxScaled(p, box, r.X+leftPad, r.Y+ascent, scale, ink)
 			})
 	})
 }
@@ -103,19 +108,20 @@ func emptyMathPlaceholderView(th *markdown.Theme) {
 }
 
 func inlineMathObject(mathRenderer *media.MathRenderer, ink s.Color, tex string, size float32) (markdown.InlineObject, bool) {
-	box, err := mathRenderer.Render(tex, false, size)
+	box, err := mathRenderer.Render(tex, false, mathBaseFontSize)
 	if err != nil {
 		return markdown.InlineObject{}, false
 	}
 
-	leftPad, ascent, totalW, totalH := mathBoxMetrics(box)
+	scale := size / mathBaseFontSize
+	leftPad, ascent, totalW, totalH := mathBoxMetricsScaled(box, scale)
 	descent := max(float32(0), totalH-ascent)
 	return markdown.InlineObject{
 		Width:  totalW,
 		Height: ascent,
 		Depth:  descent,
 		Draw: func(p *ui.Painter, r ui.Rect) {
-			drawUntieBox(p, box, r.X+leftPad, r.Y+ascent, ink)
+			drawUntieBoxScaled(p, box, r.X+leftPad, r.Y+ascent, scale, ink)
 		},
 	}, true
 }
@@ -141,18 +147,18 @@ func renderMathFallback(th *markdown.Theme, tex string) {
 		})
 }
 
-func mathBoxMetrics(box *display.Box) (leftPad, ascent, totalW, totalH float32) {
+func mathBoxMetricsScaled(box *display.Box, scale float32) (leftPad, ascent, totalW, totalH float32) {
 	bounds := box.Bounds()
-	ascent = max(box.Ascent, -bounds.Y)
-	descent := max(box.Descent, bounds.Y+bounds.Height)
-	leftPad = max(float32(0), -bounds.X)
-	rightEnd := max(box.Width, bounds.X+bounds.Width)
+	ascent = max(box.Ascent, -bounds.Y) * scale
+	descent := max(box.Descent, bounds.Y+bounds.Height) * scale
+	leftPad = max(float32(0), -bounds.X) * scale
+	rightEnd := max(box.Width, bounds.X+bounds.Width) * scale
 	totalW = max(float32(1), leftPad+rightEnd)
 	totalH = max(float32(1), ascent+descent)
 	return leftPad, ascent, totalW, totalH
 }
 
-func drawUntieBox(p *ui.Painter, box *display.Box, originX, baselineY float32, ink s.Color) {
+func drawUntieBoxScaled(p *ui.Painter, box *display.Box, originX, baselineY, scale float32, ink s.Color) {
 	var path ui.Path
 	_ = render.Walk(box, func(cmd render.Command) error {
 		color := resolveUntiePaint(cmd.Paint, ink)
@@ -162,27 +168,23 @@ func drawUntieBox(p *ui.Painter, box *display.Box, originX, baselineY float32, i
 				return nil
 			}
 			path.Reset()
+			ox := originX + cmd.At.X*scale
+			oy := baselineY + cmd.At.Y*scale
+			em := cmd.Em * scale
 			for _, seg := range cmd.Path.Segments {
 				switch seg.Op {
 				case geometry.SegMoveTo:
 					pt := seg.Points[0]
-					path.MoveTo(originX+cmd.At.X+pt.X*cmd.Em, baselineY+cmd.At.Y+pt.Y*cmd.Em)
+					path.MoveTo(ox+pt.X*em, oy+pt.Y*em)
 				case geometry.SegLineTo:
 					pt := seg.Points[0]
-					path.LineTo(originX+cmd.At.X+pt.X*cmd.Em, baselineY+cmd.At.Y+pt.Y*cmd.Em)
+					path.LineTo(ox+pt.X*em, oy+pt.Y*em)
 				case geometry.SegQuadTo:
 					c, pt := seg.Points[0], seg.Points[1]
-					path.QuadTo(
-						originX+cmd.At.X+c.X*cmd.Em, baselineY+cmd.At.Y+c.Y*cmd.Em,
-						originX+cmd.At.X+pt.X*cmd.Em, baselineY+cmd.At.Y+pt.Y*cmd.Em,
-					)
+					path.QuadTo(ox+c.X*em, oy+c.Y*em, ox+pt.X*em, oy+pt.Y*em)
 				case geometry.SegCubeTo:
 					c1, c2, pt := seg.Points[0], seg.Points[1], seg.Points[2]
-					path.CubeTo(
-						originX+cmd.At.X+c1.X*cmd.Em, baselineY+cmd.At.Y+c1.Y*cmd.Em,
-						originX+cmd.At.X+c2.X*cmd.Em, baselineY+cmd.At.Y+c2.Y*cmd.Em,
-						originX+cmd.At.X+pt.X*cmd.Em, baselineY+cmd.At.Y+pt.Y*cmd.Em,
-					)
+					path.CubeTo(ox+c1.X*em, oy+c1.Y*em, ox+c2.X*em, oy+c2.Y*em, ox+pt.X*em, oy+pt.Y*em)
 				case geometry.SegClose:
 					path.Close()
 				}
@@ -191,10 +193,10 @@ func drawUntieBox(p *ui.Painter, box *display.Box, originX, baselineY float32, i
 		case render.CommandRule:
 			if cmd.Rect.Width > 0 && cmd.Rect.Height > 0 {
 				p.Fill(ui.Rect{
-					X: originX + cmd.Rect.X,
-					Y: baselineY + cmd.Rect.Y,
-					W: cmd.Rect.Width,
-					H: cmd.Rect.Height,
+					X: originX + cmd.Rect.X*scale,
+					Y: baselineY + cmd.Rect.Y*scale,
+					W: cmd.Rect.Width * scale,
+					H: cmd.Rect.Height * scale,
 				}, color, 0)
 			}
 		}
@@ -208,9 +210,9 @@ func resolveUntiePaint(paint display.Paint, ink s.Color) s.Color {
 	}
 	switch paint.Role {
 	case display.RoleError:
-		return ld("#CF222E", "#FF7B72")
+		return ld("#CF222E", "#FF6467")
 	case display.RolePlaceholder:
-		return ld("#9A6700", "#E3B341")
+		return ld("#9A6700", "#FFB900")
 	default:
 		return ink
 	}

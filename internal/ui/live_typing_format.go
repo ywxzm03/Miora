@@ -65,7 +65,7 @@ type liveTypingSpan struct {
 }
 
 func (l *liveReader) typingFormatsAt(start, end int) []liveTypingSpan {
-	src := l.projection.doc.Source()
+	snap := l.st.Buffer.Snapshot()
 	var spans []liveTypingSpan
 	for _, kind := range [...]liveFormatKind{liveFormatBold, liveFormatItalic, liveFormatStrike, liveFormatCode} {
 		for _, span := range l.formatSpans(kind) {
@@ -73,10 +73,12 @@ func (l *liveReader) typingFormatsAt(start, end int) []liveTypingSpan {
 			if start <= full.start || full.end <= end {
 				continue
 			}
-			open, close := liveFormatSpanEdges(src, full, kind)
+			raw := snap.Slice(full.start, full.end)
+			open, close := liveFormatSpanEdges(raw, liveRange{0, len(raw)}, kind)
 			content := liveRange{full.start + open, full.end - close}
 			if kind == liveFormatCode {
-				content = typedCodeContent(src, content)
+				rel := typedCodeContent(raw, liveRange{open, len(raw) - close})
+				content = liveRange{full.start + rel.start, full.start + rel.end}
 			}
 			if content.start <= start && end <= content.end {
 				spans = append(spans, liveTypingSpan{kind, full, content})
@@ -90,13 +92,13 @@ func (l *liveReader) typingFormatsAt(start, end int) []liveTypingSpan {
 // splitTypingFormats preserves both sides of the caret when the requested
 // format differs from the surrounding text.
 func (l *liveReader) splitTypingFormats(edit editor.Edit, kind liveFormatKind, spans []liveTypingSpan) (editor.Edit, int) {
-	src := l.projection.doc.Source()
+	snap := l.st.Buffer.Snapshot()
 	var left, right string
 	for _, span := range spans {
-		left = src[span.content.start:edit.Start] + left
-		right += src[edit.End:span.content.end]
-		left = wrapExistingFormat(src, span, left)
-		right = wrapExistingFormat(src, span, right)
+		left = snap.Slice(span.content.start, edit.Start) + left
+		right += snap.Slice(edit.End, span.content.end)
+		left = wrapExistingFormat(snap, span, left)
+		right = wrapExistingFormat(snap, span, right)
 		edit.Start, edit.End = span.full.start, span.full.end
 	}
 	if kind != liveFormatNone {
@@ -111,7 +113,7 @@ func (l *liveReader) splitTypingFormats(edit editor.Edit, kind liveFormatKind, s
 	return edit, caret
 }
 
-func wrapExistingFormat(src string, span liveTypingSpan, text string) string {
+func wrapExistingFormat(snap editor.Snapshot, span liveTypingSpan, text string) string {
 	if span.kind == liveFormatCode && strings.TrimSpace(text) != "" {
 		return wrapTypedCode(text)
 	}
@@ -120,7 +122,7 @@ func wrapExistingFormat(src string, span liveTypingSpan, text string) string {
 	if body == "" {
 		return text
 	}
-	open, close := src[span.full.start:span.content.start], src[span.content.end:span.full.end]
+	open, close := snap.Slice(span.full.start, span.content.start), snap.Slice(span.content.end, span.full.end)
 	return text[:len(text)-len(trimmed)] + open + body + close + tail
 }
 
@@ -129,26 +131,32 @@ func (l *liveReader) extendTypedFormat(kind liveFormatKind, at int, text string)
 	if strings.TrimSpace(text) == "" {
 		return at, text
 	}
-	src := l.projection.doc.Source()
+	snap := l.st.Buffer.Snapshot()
 	end := at
-	for end > 0 && (src[end-1] == ' ' || src[end-1] == '\t') {
+	for end > 0 {
+		ch := snap.Slice(end-1, end)
+		if ch != " " && ch != "\t" {
+			break
+		}
 		end--
 	}
 	for _, span := range l.formatSpans(kind) {
 		if span.full.end != end {
 			continue
 		}
-		open, close := liveFormatSpanEdges(src, span.full, kind)
+		raw := snap.Slice(span.full.start, span.full.end)
+		open, close := liveFormatSpanEdges(raw, liveRange{0, len(raw)}, kind)
 		innerStart, innerEnd := span.full.start+open, end-close
 		if innerStart >= innerEnd {
 			continue
 		}
-		marker := src[innerEnd:end]
-		middle, tail := trimTypedFormatEnd(src[end:at] + text)
+		marker := snap.Slice(innerEnd, end)
+		middle, tail := trimTypedFormatEnd(snap.Slice(end, at) + text)
 		if kind == liveFormatCode {
-			content := typedCodeContent(src, liveRange{innerStart, innerEnd})
+			rel := typedCodeContent(raw, liveRange{open, len(raw) - close})
+			content := liveRange{span.full.start + rel.start, span.full.start + rel.end}
 			if content.start != innerStart || len(marker) > 1 || strings.Contains(middle, "`") {
-				return span.full.start, wrapTypedCode(src[content.start:content.end]+middle) + tail
+				return span.full.start, wrapTypedCode(snap.Slice(content.start, content.end)+middle) + tail
 			}
 		}
 		return innerEnd, escapeTypedFormat(kind, middle) + marker + tail
@@ -193,8 +201,8 @@ func typedCodeContent(src string, content liveRange) liveRange {
 }
 
 func (l *liveReader) insertBackticksInCode(edit editor.Edit, span liveTypingSpan) (editor.Edit, int) {
-	src := l.projection.doc.Source()
-	left, right := src[span.content.start:edit.Start], src[edit.End:span.content.end]
+	snap := l.st.Buffer.Snapshot()
+	left, right := snap.Slice(span.content.start, edit.Start), snap.Slice(edit.End, span.content.end)
 	text := left + edit.Text + right
 	open, close := typedCodeMarkers(text)
 	caret := len(open) + len(left) + len(edit.Text)

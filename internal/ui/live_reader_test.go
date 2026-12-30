@@ -3799,14 +3799,14 @@ func TestLiveReaderOrderedListSourceRenumbering(t *testing.T) {
 			live.projection.read(st.Buffer.Snapshot())
 			var ordered []liveMarker
 			for _, mark := range live.projection.markers {
-				if mark.ordered {
+				if mark.has(markerOrdered) {
 					ordered = append(ordered, mark)
 				}
 			}
 			sort.Slice(ordered, func(i, j int) bool { return ordered[i].Start < ordered[j].Start })
 			var got []string
 			for _, mark := range ordered {
-				got = append(got, mark.displayLabel)
+				got = append(got, live.projection.extraOf(mark).displayLabel)
 			}
 			if len(got) != len(want) {
 				t.Fatalf("ordered labels = %v, want %v (buffer=%q)", got, want, st.Buffer.String())
@@ -3966,7 +3966,7 @@ func TestLiveReaderOrderedListTabIndentsAndBackspaceUnindents(t *testing.T) {
 	live.projection.read(st.Buffer.Snapshot())
 	nested := false
 	for _, mark := range live.projection.markers {
-		if mark.ordered && mark.depth == 1 {
+		if mark.has(markerOrdered) && live.projection.extraOf(mark).depth == 1 {
 			nested = true
 		}
 	}
@@ -4052,8 +4052,8 @@ func TestLiveReaderListTabCyclesMarkersAndVisualIndent(t *testing.T) {
 		live.projection.read(st.Buffer.Snapshot())
 		var depths []int
 		for _, mark := range live.projection.markers {
-			if mark.unordered {
-				depths = append(depths, mark.depth)
+			if mark.has(markerUnordered) {
+				depths = append(depths, live.projection.extraOf(mark).depth)
 			}
 		}
 		wantDepths := []int{0, 1, 2, 3, 4}
@@ -4101,8 +4101,8 @@ func TestLiveReaderListTabCyclesMarkersAndVisualIndent(t *testing.T) {
 		live.projection.read(st.Buffer.Snapshot())
 		var labels []string
 		for _, mark := range live.projection.markers {
-			if mark.ordered {
-				labels = append(labels, mark.displayLabel)
+			if mark.has(markerOrdered) {
+				labels = append(labels, live.projection.extraOf(mark).displayLabel)
 			}
 		}
 		wantLabels := []string{"1.", "a.", "i.", "1."}
@@ -4207,7 +4207,7 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		var mark *liveMarker
 		for i := range live.projection.markers {
 			candidate := &live.projection.markers[i]
-			if candidate.unordered && snap.LineOf(candidate.Start) == 3 {
+			if candidate.has(markerUnordered) && snap.LineOf(candidate.Start) == 3 {
 				mark = candidate
 				break
 			}
@@ -4215,7 +4215,7 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		if mark == nil {
 			t.Fatal("empty nested item has no list marker after Tab")
 		}
-		if mark.depth != 3 || !mark.synthetic {
+		if ex := live.projection.extraOf(*mark); ex == nil || ex.depth != 3 || !mark.has(markerSynthetic) {
 			t.Fatalf("empty nested marker = %+v, want synthetic depth 3", *mark)
 		}
 		if _, ok := tt.Find("无序列表空心方块点"); !ok {
@@ -4257,7 +4257,7 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		var mark *liveMarker
 		for i := range live.projection.markers {
 			candidate := &live.projection.markers[i]
-			if candidate.ordered && snap.LineOf(candidate.Start) == 3 {
+			if candidate.has(markerOrdered) && snap.LineOf(candidate.Start) == 3 {
 				mark = candidate
 				break
 			}
@@ -4265,7 +4265,7 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		if mark == nil {
 			t.Fatal("empty ordered item has no list marker after Tab")
 		}
-		if mark.depth != 3 || mark.displayLabel != "1." || !mark.synthetic {
+		if ex := live.projection.extraOf(*mark); ex == nil || ex.depth != 3 || ex.displayLabel != "1." || !mark.has(markerSynthetic) {
 			t.Fatalf("empty ordered marker = %+v, want synthetic depth 3 label 1.", *mark)
 		}
 		if _, ok := tt.Find("拖动有序列表项 1."); !ok {
@@ -4298,10 +4298,10 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		live.projection.read(snap)
 		found := false
 		for _, mark := range live.projection.markers {
-			if mark.unordered && snap.LineOf(mark.Start) == 4 {
+			if mark.has(markerUnordered) && snap.LineOf(mark.Start) == 4 {
 				found = true
-				if mark.depth != 4 {
-					t.Errorf("depth-4 unordered item depth = %d, want 4", mark.depth)
+				if ex := live.projection.extraOf(mark); ex == nil || ex.depth != 4 {
+					t.Errorf("depth-4 unordered item depth = %+v, want 4", ex)
 				}
 			}
 		}
@@ -4321,10 +4321,10 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		live2.projection.read(snap2)
 		found = false
 		for _, mark := range live2.projection.markers {
-			if mark.ordered && snap2.LineOf(mark.Start) == 4 {
+			if mark.has(markerOrdered) && snap2.LineOf(mark.Start) == 4 {
 				found = true
-				if mark.depth != 4 || mark.displayLabel != "a." {
-					t.Errorf("depth-4 ordered marker = %+v, want depth 4 label a.", mark)
+				if ex := live2.projection.extraOf(mark); ex == nil || ex.depth != 4 || ex.displayLabel != "a." {
+					t.Errorf("depth-4 ordered marker = %+v, want depth 4 label a.", ex)
 				}
 			}
 		}
@@ -4351,10 +4351,10 @@ func TestLiveReaderListTabKeepsEmptyItemsNested(t *testing.T) {
 		live.projection.read(snap)
 		found := false
 		for _, mark := range live.projection.markers {
-			if mark.ordered && snap.LineOf(mark.Start) == 4 {
+			if mark.has(markerOrdered) && snap.LineOf(mark.Start) == 4 {
 				found = true
-				if mark.depth != 4 || mark.displayLabel != "a." {
-					t.Errorf("synthetic sibling marker = %+v, want depth 4 label a.", mark)
+				if ex := live.projection.extraOf(mark); ex == nil || ex.depth != 4 || ex.displayLabel != "a." {
+					t.Errorf("synthetic sibling marker = %+v, want depth 4 label a.", ex)
 				}
 			}
 		}

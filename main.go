@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -140,6 +141,10 @@ func settingsWindowRect(parent *mygo.Window) mygo.Rectangle {
 }
 
 func main() {
+	// 桌面端读多写少，未显式指定 GOGC 时适当收紧 GC 比例以压低常驻物理内存
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
@@ -273,7 +278,7 @@ func main() {
 				TitleBarStyle:     mygo.TitleBarHiddenInset,
 				Transparent:       true,
 				Vibrancy:          mygo.VibrancySidebar,
-				BackgroundColor:   "light-dark(#FFFFFF, #1C1C1E)",
+				BackgroundColor:   "light-dark(#FFFFFF, #1D1D1D)",
 				Content:           ui.View(mdxui.NewSettingsView(controller)),
 			})
 			settingsWin = w
@@ -364,7 +369,7 @@ func main() {
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
 			Transparent:     true,
 			Vibrancy:        mygo.VibrancyGlass,
-			BackgroundColor: "light-dark(#FFFFFF, #1C1C1E)",
+			BackgroundColor: "light-dark(#FFFFFF, #1D1D1D)",
 			Content:         ui.View(mdxui.NewView(controller)),
 		})
 		dialogs.SetWindow(win)

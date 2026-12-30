@@ -70,9 +70,7 @@ type liveReader struct {
 	typingFormat         liveFormatKind
 	typingFormatExit     int // 光标处关闭格式的位置，按 1 起算
 	blockLine            int
-	replacements         []editor.Replacement
 	lineLayout           liveLineLayout
-	previousStyles       []editor.LineStyle
 	blocks               []editor.Block
 	blankSeparators      []int
 	preserveBlank        bool
@@ -191,7 +189,7 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 	l.projection.read(snap)
 	caretLine := snap.LineOf(head)
 	for _, mark := range l.projection.markers {
-		if !mark.CaretAfter || (!mark.ordered && !mark.unordered && mark.task == parser.NoTask) {
+		if !mark.has(markerCaretAfter) || !mark.isList() {
 			continue
 		}
 		line := snap.LineOf(mark.Start)
@@ -206,18 +204,21 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 		if backspaceUnindent && head != mark.End {
 			continue
 		}
+		d, release := l.projection.acquireDoc(snap)
+		defer release()
+		ex := l.projection.extraOf(mark)
 		if indent {
-			if mark.synthetic && !mark.canIndent {
+			if mark.has(markerSynthetic) && !mark.has(markerCanIndent) {
 				return true
 			}
-			if !mark.synthetic && !listCanIndent(l.projection.doc, snap, mark.block) {
+			if !mark.has(markerSynthetic) && (ex == nil || !listCanIndent(d, snap, ex.block)) {
 				return true
 			}
 			edits := []editor.Edit{{Start: content, End: content, Text: "\t"}}
 			end := max(head, mark.End) + 1
 			// A new nested ordered list must start at 1, or its number
 			// cannot interrupt the item above it and stays text.
-			if mark.ordered && (mark.synthetic || listStartsNewNested(l.projection.doc, snap, mark.block)) {
+			if mark.has(markerOrdered) && (mark.has(markerSynthetic) || (ex != nil && listStartsNewNested(d, snap, ex.block))) {
 				digitsEnd := mark.Start
 				for digitsEnd < mark.End && snap.Slice(digitsEnd, digitsEnd+1) != "." && snap.Slice(digitsEnd, digitsEnd+1) != ")" {
 					digitsEnd++
@@ -236,14 +237,17 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 			})
 			return true
 		}
-		removeLen := listUnindentBytes(l.projection.doc, snap, mark, content)
+		removeLen := listUnindentBytes(d, snap, &l.projection, mark, content)
 		if removeLen > 0 {
 			edits := []editor.Edit{{Start: content, End: content + removeLen}}
 			end := max(content, head-removeLen)
-			if mark.ordered {
-				num := mark.unindentNum
-				if !mark.synthetic {
-					num = listUnindentNumber(l.projection.doc, mark.block)
+			if mark.has(markerOrdered) {
+				num := 0
+				if ex != nil {
+					num = ex.unindentNum
+					if !mark.has(markerSynthetic) {
+						num = listUnindentNumber(d, ex.block)
+					}
 				}
 				if num > 0 {
 					digitsEnd := mark.Start
@@ -271,22 +275,23 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 	return false
 }
 
-func listUnindentBytes(d *parser.Document, snap editor.Snapshot, mark liveMarker, content int) int {
+func listUnindentBytes(d *parser.Document, snap editor.Snapshot, p *liveProjection, mark liveMarker, content int) int {
 	if content >= mark.Start || content >= snap.Len() {
 		return 0
 	}
 	if snap.Slice(content, content+1) == "\t" {
 		return 1
 	}
-	if mark.depth <= 0 {
+	ex := p.extraOf(mark)
+	if ex == nil || ex.depth <= 0 {
 		return 0
 	}
 	// Space-indented nested list: remove the indentation added beyond the parent list item.
 	parentIndent := 0
-	if mark.synthetic {
-		parentIndent = mark.parentIndent
-	} else if mark.block > 0 {
-		if list := d.Block(d.Block(mark.block).Parent); list.Parent > 0 {
+	if mark.has(markerSynthetic) {
+		parentIndent = ex.parentIndent
+	} else if ex.block > 0 {
+		if list := d.Block(d.Block(ex.block).Parent); list.Parent > 0 {
 			if parentItem := d.Block(list.Parent); parentItem.Kind == parser.Item {
 				pLine := snap.LineOf(parentItem.Start)
 				pContent := snap.LineStart(pLine)
@@ -331,7 +336,7 @@ func (l *liveReader) headingHashRange(snap editor.Snapshot, line int) (start, pr
 		advanced := false
 		for _, mark := range l.projection.markers {
 			if mark.Start == visible && mark.End > mark.Start &&
-				mark.Text == "" {
+				!mark.has(markerHasText) {
 				visible = mark.End
 				advanced = true
 				break
@@ -395,7 +400,7 @@ func (l *liveReader) deleteQuoteAtCaret(ev editor.InputEvent, previous liveQuote
 		for {
 			advanced := false
 			for _, mark := range l.projection.markers {
-				if mark.inline && mark.Start == visible && mark.End > mark.Start && mark.Text == "" {
+				if mark.has(markerInline) && mark.Start == visible && mark.End > mark.Start && !mark.has(markerHasText) {
 					visible = mark.End
 					advanced = true
 					break
@@ -462,10 +467,10 @@ func (l *liveReader) moveAcrossInlineMarker(ev editor.InputEvent) bool {
 		return false
 	}
 	for _, mark := range l.projection.markers {
-		if !mark.inline {
+		if !mark.has(markerInline) {
 			continue
 		}
-		if mark.image {
+		if mark.has(markerImage) {
 			if ev.Key == ui.KeyDelete && mark.Start <= sel.Head && sel.Head < mark.End ||
 				ev.Key == ui.KeyBackspace && mark.Start < sel.Head && sel.Head <= mark.End {
 				l.st.Select(mark.Start, mark.End)
@@ -550,7 +555,7 @@ func (l *liveReader) protectMarkerBoundary(ev editor.InputEvent) bool {
 		return false
 	}
 	for _, mark := range l.projection.markers {
-		if mark.CaretAfter {
+		if mark.has(markerCaretAfter) {
 			continue
 		}
 		if ev.Key == ui.KeyDelete && mark.Start == sel.Head ||
@@ -578,11 +583,12 @@ func (l *liveReader) detach() {
 	l.st.SetBlocks([]editor.Block{liveBottomPadding(l.st.Buffer.LineCount() - 1)})
 	l.st.SetTextBackgrounds(nil)
 	l.st.CursorTextHeight = false
+	l.st.ReleaseRenderCache()
 	l.st.Refresh()
 	l.ready = false
-	l.projection = liveProjection{doc: parser.New(mdxmd.PreviewExtensions)}
-	l.grid, l.blocks, l.replacements = nil, nil, nil
-	l.lineLayout, l.previousStyles = liveLineLayout{}, nil
+	l.projection = liveProjection{}
+	l.grid, l.blocks = nil, nil
+	l.lineLayout = liveLineLayout{}
 	l.blankSeparators = nil
 	l.preserveBlank = false
 	l.quoteExitLine = 0
@@ -636,10 +642,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		l.readCodeBlocks(snap)
 		l.st.SetTextBackgrounds(l.codeBackgrounds())
 		l.version, l.ready = snap.Version(), true
-		l.ctx.refDefs = ""
-		if len(l.projection.blocks) > 0 {
-			l.ctx.refDefs = mdxmd.ExtractLinkRefDefs(l.projection.doc.Source())
-		}
+		l.ctx.refDefs = l.projection.refDefs
 	}
 	if changed || widthChanged {
 		l.tableWidth = textWidth
@@ -665,18 +668,35 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	}
 	l.line, l.cell = line, cell
 
-	replacements := l.layoutReplacements(snap, cell)
-	styles, replacements := l.layoutLineStyles(snap, line, pendingFrom, pendingTo, replacements)
-	styles, replacements, blocks, blockLine := l.layoutBlocks(snap, line, styles, replacements)
+	styles, extraRepls := l.layoutLineStyles(snap, line, pendingFrom, pendingTo, nil)
+	styles, extraRepls, blocks, blockLine := l.layoutBlocks(snap, line, styles, extraRepls)
 	l.blocks = append(blocks, liveBottomPadding(snap.LineCount()-1))
-	l.replacements = replacements
 	l.setTableMotionStyles(styles)
-	l.st.SetReplacements(replacements)
+	hint := len(l.projection.markers) + len(extraRepls) + len(l.grid)*4
+	l.st.SetReplacementsIter(hint, func(yield func(editor.Replacement)) {
+		l.emitTableReplacements(cell, yield)
+		l.emitMarkerReplacements(snap, yield)
+		for _, rep := range extraRepls {
+			yield(rep)
+		}
+	})
 	// 光标移动时保留图片控件，避免双击被拆成两次单击
 	if changed || widthChanged || editingImageChanged {
 		l.setTableMotionBlocks()
 	}
 	l.blockLine = blockLine
+	// 只读态（未持有热 AST）下立即释放大临时缓冲，避免未编辑文档长期占着双份切片
+	if l.projection.doc == nil {
+		l.releaseIdleScratch()
+	}
+}
+
+func (l *liveReader) releaseIdleScratch() {
+	const maxRetainedScratch = 1024
+	if cap(l.lineLayout.styles) > maxRetainedScratch || cap(l.lineLayout.index) > maxRetainedScratch {
+		l.lineLayout = liveLineLayout{}
+	}
+	l.st.ReleaseScratch()
 }
 
 func (b liveBlock) isHTMLTable() bool {
@@ -902,7 +922,7 @@ func (l *liveReader) listReplacement(rep editor.Replacement, label string, width
 				s.Align(s.Center),
 				s.Justify(s.Center),
 				s.Cursor(s.CursorDefault),
-				s.Hover(s.Background(ld("#E4E4E4", "#32343C"))),
+				s.Hover(s.Background(ld("#E4E4E4", "#333333"))),
 			)
 			if draw != nil {
 				draw(badge)
@@ -1380,7 +1400,7 @@ func (l *liveReader) keepCaretInEmptyQuote(ev editor.InputEvent) bool {
 
 func (l *liveReader) hasListMarkerOnLine(snap editor.Snapshot, line int) bool {
 	for _, mark := range l.projection.markers {
-		if (mark.ordered || mark.unordered || mark.task != parser.NoTask) && snap.LineOf(mark.Start) == line {
+		if mark.isList() && snap.LineOf(mark.Start) == line {
 			return true
 		}
 	}
@@ -1529,7 +1549,7 @@ func (l *liveReader) leadingInlineStart(at, lineStart int) int {
 	for at > lineStart {
 		moved := false
 		for _, mark := range l.projection.markers {
-			if mark.inline && !mark.image && mark.End == at && mark.Start >= lineStart {
+			if mark.has(markerInline) && !mark.has(markerImage) && mark.End == at && mark.Start >= lineStart {
 				at = mark.Start
 				moved = true
 				break
@@ -1546,7 +1566,7 @@ func (l *liveReader) trailingInlineEnd(at, lineEnd int) int {
 	for at < lineEnd {
 		moved := false
 		for _, mark := range l.projection.markers {
-			if mark.inline && !mark.image && mark.Start == at && mark.End <= lineEnd {
+			if mark.has(markerInline) && !mark.has(markerImage) && mark.Start == at && mark.End <= lineEnd {
 				at = mark.End
 				moved = true
 				break
@@ -2015,7 +2035,7 @@ func (l *liveReader) passNonCodeInline(at int, right bool) int {
 	for {
 		moved := false
 		for _, mark := range l.projection.markers {
-			if !mark.inline || mark.code || mark.image || mark.Text != "" || mark.formula != "" {
+			if !mark.has(markerInline) || mark.has(markerCode|markerImage|markerHasText|markerHasFormula) {
 				continue
 			}
 			if right && mark.Start == at && mark.End > at {
@@ -2072,14 +2092,14 @@ func (l *liveReader) inlineFormatEdge(span liveRange, after bool) (int, bool) {
 	for {
 		next := at
 		for _, mark := range l.projection.markers {
-			if !mark.inline || mark.Start >= mark.End {
+			if !mark.has(markerInline) || mark.Start >= mark.End {
 				continue
 			}
-			if after && mark.ClickAfter && mark.Start == at {
+			if after && mark.has(markerClickAfter) && mark.Start == at {
 				next = mark.End
 				break
 			}
-			if !after && !mark.ClickAfter && mark.End == at {
+			if !after && !mark.has(markerClickAfter) && mark.End == at {
 				next = mark.Start
 				break
 			}
@@ -2282,15 +2302,15 @@ const (
 )
 
 var (
-	selectionToolbarBackground        = ld("#F3F2EF", "#262629")
-	selectionToolbarBorder            = ld("#E7E6E3", "#38383D")
-	selectionToolbarHoverBackground   = ld("#E6E5E2", "#323237")
-	selectionToolbarPressedBackground = ld("#DFDEDB", "#3C3C42")
-	selectionToolbarIcon              = ld("#6E6D68", "#A1A1A6")
-	selectionToolbarActiveBackground  = ld("#45433D", "#F5F5F7")
-	selectionToolbarActiveHover       = ld("#535248", "#FFFFFF")
-	selectionToolbarActivePressed     = ld("#4F4E48", "#D1D1D6")
-	selectionToolbarActiveIcon        = ld("#F3F2EF", "#1C1C1E")
+	selectionToolbarBackground        = ld("#F3F2EF", "#262626")
+	selectionToolbarBorder            = ld("#E7E6E3", "#383838")
+	selectionToolbarHoverBackground   = ld("#E6E5E2", "#333333")
+	selectionToolbarPressedBackground = ld("#DFDEDB", "#404040")
+	selectionToolbarIcon              = ld("#6E6D68", "#A1A1A1")
+	selectionToolbarActiveBackground  = ld("#45433D", "#E5E5E5")
+	selectionToolbarActiveHover       = ld("#535248", "#D4D4D4")
+	selectionToolbarActivePressed     = ld("#4F4E48", "#BDBDBD")
+	selectionToolbarActiveIcon        = ld("#F3F2EF", "#171717")
 	selectionToolbarEnterMotion       = s.Of(
 		ui.Animate(&ui.Transition{
 			Pose:      true,
@@ -2372,6 +2392,20 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 	})
 	var cancel func()
 	var refresh func()
+	var cancelDocRelease func()
+	scheduleDocRelease := func() {
+		if cancelDocRelease != nil {
+			cancelDocRelease()
+			cancelDocRelease = nil
+		}
+		cancelDocRelease = c.After(1500*time.Millisecond, func() {
+			cancelDocRelease = nil
+			if !cleaned {
+				l.projection.releaseDoc()
+				l.releaseIdleScratch()
+			}
+		})
+	}
 	l.flushDeferred = func() {
 		if cleaned {
 			return
@@ -2402,6 +2436,9 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 			})
 		} else {
 			l.update(c, snap, now.Head)
+		}
+		if now.version != prev.version {
+			scheduleDocRelease()
 		}
 		if now.Head != prev.Head {
 			l.revealTableCaret(snap.LineOf(now.Head), now.Head)
@@ -2462,6 +2499,9 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		}
 		if cancel != nil {
 			cancel()
+		}
+		if cancelDocRelease != nil {
+			cancelDocRelease()
 		}
 		l.st.Theme = original
 		if cursorHidden {

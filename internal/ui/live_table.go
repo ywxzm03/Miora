@@ -706,11 +706,7 @@ func (l *liveReader) cellAt(at int) liveRange {
 	return liveRange{}
 }
 
-func (l *liveReader) tableReplacements(existing []editor.Replacement, active liveRange) []editor.Replacement {
-	if len(l.grid) == 0 {
-		return existing
-	}
-	replacements := make([]editor.Replacement, 0, len(existing)+len(l.grid)*4)
+func (l *liveReader) emitTableReplacements(active liveRange, yield func(editor.Replacement)) {
 	for _, row := range l.grid {
 		if len(row.cells) == 0 {
 			continue
@@ -723,24 +719,23 @@ func (l *liveReader) tableReplacements(existing []editor.Replacement, active liv
 
 			if isActive {
 				if cursor < cell.start {
-					replacements = append(replacements, editor.Replacement{Start: cursor, End: cell.start})
+					yield(editor.Replacement{Start: cursor, End: cell.start})
 				}
-				replacements = append(replacements, l.liveTableEditableCellReplacement(row, cell, background))
+				yield(l.liveTableEditableCellReplacement(row, cell, background))
 				cursor = cell.displayEnd
 				continue
 			}
 
 			if cursor < cell.start {
-				replacements = append(replacements, editor.Replacement{Start: cursor, End: cell.start})
+				yield(editor.Replacement{Start: cursor, End: cell.start})
 			}
-			replacements = append(replacements, l.liveTableCellReplacement(row, cell, background))
+			yield(l.liveTableCellReplacement(row, cell, background))
 			cursor = cell.displayEnd
 		}
 		if cursor < row.lineEnd {
-			replacements = append(replacements, editor.Replacement{Start: cursor, End: row.lineEnd})
+			yield(editor.Replacement{Start: cursor, End: row.lineEnd})
 		}
 	}
-	return append(replacements, existing...)
 }
 
 func (l *liveReader) liveTableEditableCellReplacement(row liveGridRow, cell liveGridCell, background func(*ui.Painter, ui.Rect, editor.Replacement)) editor.Replacement {
