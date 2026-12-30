@@ -82,6 +82,9 @@ func (a *App) persistRecentItems(items []RecentItem) {
 		if previous != nil {
 			<-previous
 		}
+		if a.ctx.Err() != nil {
+			return
+		}
 		if err := a.recent.Save(paths); err != nil {
 			slog.Warn("save recent items failed", "err", err)
 		}

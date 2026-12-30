@@ -98,6 +98,8 @@ func newHarness(t *testing.T, recent RecentStore) *testHarness {
 		Post:            func(fn func()) { posted <- fn },
 		OutlineDebounce: 5 * time.Millisecond,
 	})
+	// 先初始化测试临时目录清理器，确保 LIFO 顺序下 Shutdown 先于 TempDir RemoveAll 执行
+	_ = t.TempDir()
 	t.Cleanup(func() { a.Shutdown() })
 	return &testHarness{
 		t:       t,

@@ -71,8 +71,13 @@ func (a *App) handleDirWatchEvent(dir string) {
 		return
 	}
 
+	a.ioWG.Add(1)
 	go func() {
+		defer a.ioWG.Done()
 		for _, item := range targets {
+			if a.ctx.Err() != nil {
+				return
+			}
 			res, err := fileio.ReadFile(item.path)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {

@@ -672,10 +672,17 @@ func (a *App) startAllScans() {
 func (a *App) startScans(tasks []workspace.ScanTask) {
 	for _, task := range tasks {
 		t := task
+		a.ioWG.Add(1)
 		go func() {
+			defer a.ioWG.Done()
+			if a.ctx.Err() != nil {
+				return
+			}
 			res, err := fileio.ScanBounded(t.RootPath, t.Options)
 			if err != nil {
-				slog.Warn("workspace scan failed", "dir", t.RootPath, "err", err)
+				if a.ctx.Err() == nil {
+					slog.Warn("workspace scan failed", "dir", t.RootPath, "err", err)
+				}
 				return
 			}
 			a.post(func() {
@@ -703,6 +710,9 @@ func (a *App) persistNotes() {
 		defer close(done)
 		if previous != nil {
 			<-previous
+		}
+		if a.ctx.Err() != nil {
+			return
 		}
 		if err := a.notesStore.Save(entries); err != nil {
 			slog.Warn("save persisted notes failed", "err", err)

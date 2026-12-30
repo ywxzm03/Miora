@@ -86,6 +86,7 @@ type App struct {
 	outlineDebounce         time.Duration
 	autoSaveDebounce        time.Duration
 	closing                 bool
+	ioWG                    sync.WaitGroup
 	ctx                     context.Context
 	cancel                  context.CancelFunc
 }
@@ -242,6 +243,13 @@ func (a *App) Shutdown() {
 		delete(a.dirWatches, dir)
 	}
 	clear(a.dirWatchRef)
+	// 等待后台磁盘读写与扫描退出，避免退出后残留未关闭句柄或临时文件
+	for _, done := range []chan struct{}{a.settingsSaveDone, a.notesSaveDone, a.recentSaveDone} {
+		if done != nil {
+			<-done
+		}
+	}
+	a.ioWG.Wait()
 }
 
 func (a *App) ActiveTab() *Tab {
@@ -444,7 +452,12 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 		rename.after = append(rename.after, func() { a.readOpenRequest(request) })
 		return
 	}
+	a.ioWG.Add(1)
 	go func() {
+		defer a.ioWG.Done()
+		if a.ctx.Err() != nil {
+			return
+		}
 		res, err := fileio.ReadFile(path)
 		a.post(func() {
 			if _, ok := a.opening[request]; !ok {
