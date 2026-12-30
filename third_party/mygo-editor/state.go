@@ -987,6 +987,19 @@ func (st *State) SetLineStyles(styles []LineStyle) {
 	st.ed.setLineStyles(styles)
 }
 
+// SetLineStylesIter streams line styles into the editor without materializing a full []LineStyle slice.
+func (st *State) SetLineStylesIter(hint int, emit func(yield func(LineStyle))) {
+	st.ensure()
+	st.ed.setLineStylesIter(hint, emit)
+}
+
+// PatchLineStyles updates line styles only within [firstLine, lastLine],
+// preserving styles on lines outside that range.
+func (st *State) PatchLineStyles(firstLine, lastLine int, styles []LineStyle) {
+	st.ensure()
+	st.ed.patchLineStyles(firstLine, lastLine, styles)
+}
+
 // LineStyles returns the styles shown, where the edits since moved them.
 func (st *State) LineStyles() []LineStyle {
 	return st.AppendLineStyles(nil)
@@ -1016,6 +1029,7 @@ func (st *State) ReleaseScratch() {
 		return
 	}
 	v := &st.ed.view
+	v.lineStarts = nil
 	v.replScratch = nil
 	v.styleScratch = nil
 	v.textBgScratch = nil

@@ -71,7 +71,11 @@ func (l *liveReader) mountTableMotion(el ui.Element) {
 			return
 		}
 		if motion.applyHeights(progress, l.ctx.th.FontSize) {
-			l.st.SetLineStyles(motion.motionStyles)
+			if l.projection.windowed {
+				l.st.PatchLineStyles(l.projection.winFirst, l.projection.winLast, motion.motionStyles)
+			} else {
+				l.st.SetLineStyles(motion.motionStyles)
+			}
 		}
 		if len(motion.transition.lineTrack) > 0 || motion.transition.gap > 0 {
 			el.Relayout()
@@ -179,7 +183,11 @@ func (l *liveReader) setTableMotionStyles(styles []editor.LineStyle) {
 	} else {
 		styles = l.applyImageDeleteStyles(styles)
 	}
-	l.st.SetLineStyles(styles)
+	if l.projection.windowed {
+		l.st.PatchLineStyles(l.projection.winFirst, l.projection.winLast, styles)
+	} else {
+		l.st.SetLineStyles(styles)
+	}
 }
 
 func (m *liveTableMotion) applyHeights(progress, fontSize float32) bool {

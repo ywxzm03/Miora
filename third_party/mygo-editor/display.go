@@ -196,6 +196,22 @@ func (w *wrapRows) splice(at, removed, added int) {
 	}
 	at = min(at, len(w.extra))
 	end := min(at+removed, len(w.extra))
+	// 行数未变化（行内编辑）时就地更新并 O(log N) 修正 Fenwick 树，避免搬移整表与全量重建
+	if end-at == added {
+		for i := at; i < end; i++ {
+			if old := w.extra[i]; old != wrapUnknown {
+				w.extra[i] = wrapUnknown
+				w.known--
+				if !w.stale && old != 0 {
+					for j := i + 1; j <= len(w.extra); j += j & -j {
+						w.tree[j] -= int32(old)
+					}
+				}
+			}
+		}
+		w.version++
+		return
+	}
 	for _, e := range w.extra[at:end] {
 		if e != wrapUnknown {
 			w.known--
@@ -281,27 +297,40 @@ func (h *heights) update() {
 	h.dirty = false
 	h.wrapsSeen = h.wraps.version
 	h.entries = h.entries[:0]
-	for _, b := range h.blocks {
-		if b.line >= h.n || !b.sticky && h.isHidden(b.line) {
+	// blocks 与 styles 均已按行升序，直接线性归并避免对数万样式行反复排序
+	bi, si := 0, 0
+	for bi < len(h.blocks) || si < len(h.styles) {
+		for bi < len(h.blocks) && (h.blocks[bi].line >= h.n || !h.blocks[bi].sticky && h.isHidden(h.blocks[bi].line)) {
+			bi++
+		}
+		for si < len(h.styles) && (h.styles[si].line >= h.n || h.isHidden(h.styles[si].line)) {
+			si++
+		}
+		hasB := bi < len(h.blocks)
+		hasS := si < len(h.styles)
+		if !hasB && !hasS {
+			break
+		}
+		if hasB && (!hasS || h.blocks[bi].line <= h.styles[si].line) {
+			b := h.blocks[bi]
+			bi++
+			if n := len(h.entries); n > 0 && h.entries[n-1].line == b.line {
+				h.entries[n-1].extra += b.height
+			} else {
+				h.entries = append(h.entries, heightEntry{b.line, b.height})
+			}
 			continue
 		}
-		if n := len(h.entries); n > 0 && h.entries[n-1].line == b.line {
-			h.entries[n-1].extra += b.height
-			continue
-		}
-		h.entries = append(h.entries, heightEntry{b.line, b.height})
-	}
-	for _, s := range h.styles {
-		if s.line < h.n && !h.isHidden(s.line) {
-			extra := (s.rowHeight-h.lh)*float32(h.wraps.rows(s.line)) + s.padTop + s.padBottom
-			if extra != 0 {
+		s := h.styles[si]
+		si++
+		extra := (s.rowHeight-h.lh)*float32(h.wraps.rows(s.line)) + s.padTop + s.padBottom
+		if extra != 0 {
+			if n := len(h.entries); n > 0 && h.entries[n-1].line == s.line {
+				h.entries[n-1].extra += extra
+			} else {
 				h.entries = append(h.entries, heightEntry{s.line, extra})
 			}
 		}
-	}
-	// A styled line's rows add theirs, after the blocks of the lines.
-	if len(h.styles) > 0 {
-		slices.SortFunc(h.entries, func(a, b heightEntry) int { return a.line - b.line })
 	}
 	h.prefix = slices.Grow(h.prefix[:0], len(h.entries)+1)[:len(h.entries)+1]
 	h.prefix[0] = 0

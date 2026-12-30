@@ -63,6 +63,10 @@ func nonFlankingBoldCodeRewrites(src string, d *parser.Document) []byteReplaceme
 			if b.Start >= b.End {
 				continue
 			}
+			seg := src[b.Start:b.End]
+			if !strings.Contains(seg, "**") || !strings.Contains(seg, "`") {
+				continue
+			}
 			reps = appendBoldCodeRewrites(reps, src, b.Start, b.End)
 		}
 	}

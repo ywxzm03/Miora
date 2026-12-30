@@ -67,7 +67,7 @@ func (l *liveReader) captureOrderedListStarts(snap editor.Snapshot, fromLine, to
 		})
 	}
 	if !direct {
-		syntheticLists, _ := l.projection.findSyntheticLists(snap)
+		syntheticLists, _ := l.projection.findSyntheticLists(snap, 0, max(0, snap.LineCount()-1), 0, snap.Len())
 		if len(syntheticLists) > 0 {
 			byDepth := map[int][]editor.Pos{}
 			runFrom, runTo := syntheticRunBounds(syntheticLists, snap, fromLine, toLine)
@@ -91,7 +91,7 @@ func (l *liveReader) captureOrderedListStarts(snap editor.Snapshot, fromLine, to
 func renderableListItems(d *parser.Document, snap editor.Snapshot, listIdx int) []int {
 	var items []int
 	for child := range d.Children(listIdx) {
-		if d.Block(child).Kind == parser.Item && listItemRenderable(d, snap, child) {
+		if d.Block(child).Kind == parser.Item && listItemRenderable(d, snap, child, 0) {
 			items = append(items, child)
 		}
 	}
@@ -133,14 +133,14 @@ func (l *liveReader) renumberOrderedListsAt(fromLine, toLine int, before liveOrd
 		d, release = l.projection.acquireDoc(snap)
 	}
 
-	syntheticLists, syntheticShifts := l.projection.findSyntheticLists(snap)
+	syntheticLists, syntheticShifts := l.projection.findSyntheticLists(snap, 0, max(0, snap.LineCount()-1), 0, snap.Len())
 	if edits := collectOrderedListRenumberEdits(d, snap, fromLine, toLine, preserved, preservedLines, syntheticShifts); len(edits) > 0 {
 		release()
 		if l.applyMappedEdits(edits) {
 			snap = l.st.Buffer.Snapshot()
 			l.projection.read(snap)
 			_, release = l.projection.acquireDoc(snap)
-			syntheticLists, _ = l.projection.findSyntheticLists(snap)
+			syntheticLists, _ = l.projection.findSyntheticLists(snap, 0, max(0, snap.LineCount()-1), 0, snap.Len())
 		} else {
 			_, release = l.projection.acquireDoc(snap)
 		}
@@ -159,7 +159,7 @@ func collectBrokenOrderedListStartEdits(d *parser.Document, snap editor.Snapshot
 	if len(before.anchors) == 0 {
 		return nil
 	}
-	recognized := recognizedListLines(d, snap)
+	recognized := recognizedListLines(d, snap, 0, snap.Len())
 	seenLine := map[int]bool{}
 	var edits []editor.Edit
 	for _, anchor := range before.anchors {
@@ -483,7 +483,7 @@ func (l *liveReader) repairIndentedOrderedStart(line int) {
 	}
 	l.projection.read(snap)
 	d, release := l.projection.acquireDoc(snap)
-	recognized := recognizedListLines(d, snap)
+	recognized := recognizedListLines(d, snap, 0, snap.Len())
 	release()
 	if _, ok := recognized[line]; ok {
 		return

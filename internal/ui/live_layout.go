@@ -17,11 +17,13 @@ import (
 )
 
 type liveLineLayout struct {
+	base   int
 	styles []editor.LineStyle
 	index  []int // Index in styles plus one, or zero for an unstyled line.
 }
 
-func (l *liveLineLayout) reset(lines, estimated int) {
+func (l *liveLineLayout) reset(base, lines, estimated int) {
+	l.base = base
 	l.styles = slices.Grow(l.styles[:0], estimated)
 	l.index = slices.Grow(l.index[:0], lines)[:lines]
 	clear(l.index)
@@ -29,14 +31,21 @@ func (l *liveLineLayout) reset(lines, estimated int) {
 
 func (l *liveLineLayout) add(style editor.LineStyle) {
 	l.styles = append(l.styles, style)
-	l.index[style.Line] = len(l.styles)
+	if idx := style.Line - l.base; idx >= 0 && idx < len(l.index) {
+		l.index[idx] = len(l.styles)
+	}
 }
 
 func (l *liveLineLayout) at(line int) *editor.LineStyle {
-	if l.index[line] == 0 {
+	idx := line - l.base
+	if idx < 0 || idx >= len(l.index) {
+		l.styles = append(l.styles, editor.LineStyle{Line: line})
+		return &l.styles[len(l.styles)-1]
+	}
+	if l.index[idx] == 0 {
 		l.add(editor.LineStyle{Line: line})
 	}
-	return &l.styles[l.index[line]-1]
+	return &l.styles[l.index[idx]-1]
 }
 
 const (
@@ -176,7 +185,12 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 	estimated := len(l.projection.headings) + len(l.grid) + len(l.projection.defTermLines) +
 		len(l.projection.hiddenLines) + len(l.projection.quoteLines) + len(l.projection.listIndents) +
 		len(l.projection.blankLines)
-	l.lineLayout.reset(snap.LineCount(), estimated)
+	baseLine, spanLines := 0, snap.LineCount()
+	if l.projection.windowed {
+		baseLine = l.projection.winFirst
+		spanLines = max(1, l.projection.winLast-l.projection.winFirst+1)
+	}
+	l.lineLayout.reset(baseLine, spanLines, estimated)
 	for _, heading := range l.projection.headings {
 		style := liveHeading(l.ctx.th, heading.line, heading.level)
 		style.Navigation.TextStart = heading.textStart
@@ -301,10 +315,12 @@ func (l *liveReader) layoutLineStyles(snap editor.Snapshot, line, pendingFrom, p
 			if last > blankLine && l.projection.contentLines.contains(blankLine) &&
 				!beforeBlock && !afterQuote && !beforeQuote && !l.tableEndsAt(blankLine-1) {
 				// 引用与表格已排除，此处只有嵌套列表项带缩进
-				index := l.lineLayout.index[blankLine-1]
-				if index > 0 && l.lineLayout.styles[index-1].Inset > 0 {
-					_, beforeRenderedBlock := l.liveBlockAtLine(snap, last+1)
-					compactListGap = !beforeRenderedBlock
+				prevIdx := blankLine - 1 - l.lineLayout.base
+				if prevIdx >= 0 && prevIdx < len(l.lineLayout.index) {
+					if index := l.lineLayout.index[prevIdx]; index > 0 && l.lineLayout.styles[index-1].Inset > 0 {
+						_, beforeRenderedBlock := l.liveBlockAtLine(snap, last+1)
+						compactListGap = !beforeRenderedBlock
+					}
 				}
 			}
 			if compactListGap {

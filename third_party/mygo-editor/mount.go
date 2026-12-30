@@ -305,7 +305,7 @@ func (ed *editor) Place(w, h float32) {
 		// A diff's side: the diff lays itself out around it.
 		ed.beforePlace(w, h)
 	}
-	more := !v.measureWraps(ed.anchorLine, 4*time.Millisecond)
+	more := !v.measureWraps(ed.anchorLine, 1500*time.Microsecond)
 	if ed.goTo.open {
 		ed.previewGoTo()
 	}

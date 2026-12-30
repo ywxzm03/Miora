@@ -80,3 +80,22 @@ func TestOutlineMatchesHeadingsOutsideDetails(t *testing.T) {
 		t.Fatalf("outline disagrees with visible preview headings: %+v", idx.Items)
 	}
 }
+
+func TestParseOutlineFastParity(t *testing.T) {
+	src := "---\ntitle: # Not a heading\n---\n\n" +
+		"# 顶层 **加粗** 标题\n\n" +
+		"```go\n# fence heading\n```\n\n" +
+		"$$\n# math heading\n$$\n\n" +
+		"<!--\n## commented heading\n-->\n\n" +
+		"<details>\n<summary>Fold</summary>\n\n## Hidden\n\n</details>\n\n" +
+		"Setext 标题\n---\n\n" +
+		"单横线段落\n-\n\n" +
+		"> ## 引用标题\n\n" +
+		"### 结尾标题 ###\n"
+
+	got := parseOutlineFast(src, 7)
+	want := ParseOutline(src, 7)
+	if got.Version != want.Version || !slices.Equal(got.Items, want.Items) {
+		t.Fatalf("parseOutlineFast mismatch:\ngot:  %+v\nwant: %+v", got.Items, want.Items)
+	}
+}

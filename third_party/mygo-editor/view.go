@@ -113,6 +113,7 @@ type view struct {
 	styleViews               map[lineStyleKey]*view
 	styleGen                 int
 	stylesDirty              bool
+	lineStylesSettled        bool
 	textBgs, textBgScratch   []TextBackground
 	textBgsOverlap           bool
 }
@@ -482,6 +483,9 @@ func (v *view) setStyle(f Font, lineHeight, scale float32, tabSize int) {
 // setTheme sets the theme, laying out lines anew when the faces of
 // tokens change.
 func (v *view) setTheme(ct *Theme) {
+	if v.theme == ct {
+		return
+	}
 	v.theme = ct
 	var faces [tokenKinds]uint8
 	styled := false
@@ -550,7 +554,7 @@ func (v *view) sync(moved func(cs []change)) {
 	old := v.text
 	v.text, v.version = text, version
 	v.lineStarts = v.lineStarts[:0]
-	if !ok || len(v.inlays) > 0 || len(v.repls) > 0 || len(v.lineStyles) > 0 {
+	if !ok || len(v.inlays) > 0 {
 		// What moves with the text in the lines laid out: lay them out anew.
 		v.lines.m = nil
 	}
@@ -620,6 +624,11 @@ func (v *view) moveLines(cs []change) {
 	}
 	moved := make(map[int]*lineLayout, len(v.lines.m))
 	first := cs[0].newLine
+	single := len(cs) == 1
+	singleDeltaBytes := 0
+	if single {
+		singleDeltaBytes = (cs[0].newEnd - cs[0].newStart) - (cs[0].oldEnd - cs[0].oldStart)
+	}
 	for n, l := range v.lines.m {
 		to, keep := n, true
 		delta := 0
@@ -628,7 +637,7 @@ func (v *view) moveLines(cs []change) {
 				break
 			}
 			if n <= c.oldEndLine {
-				if n == c.oldEndLine && c.keepsEndLine {
+				if n == c.oldEndLine && c.keepsEndLine && len(l.reps) == 0 {
 					to = c.newEndLine
 				} else {
 					keep = false
@@ -641,6 +650,16 @@ func (v *view) moveLines(cs []change) {
 		}
 		if !keep {
 			continue
+		}
+		// 同步平移编辑点之后保留行的替换偏移，免去整屏 30+ 未改动行重建布局与字形塑形
+		if len(l.reps) > 0 && n > cs[0].oldEndLine {
+			if !single {
+				continue
+			}
+			for i := range l.reps {
+				l.reps[i].Start += singleDeltaBytes
+				l.reps[i].End += singleDeltaBytes
+			}
 		}
 		l.n = to
 		if to >= first {
@@ -1552,6 +1571,11 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 	start := time.Now()
 	measure := func(i, at int, s string) {
 		if w.extra[i] != wrapUnknown {
+			return
+		}
+		// 空行无 inlay 与替换项时必然只有 1 行，避免为数万空样式行触发完整 v.line 布局与高亮
+		if len(s) == 0 && len(v.inlaysIn(at, at)) == 0 && !v.hasReplsIn(at, at) {
+			w.set(i, 1)
 			return
 		}
 		if _, ok := v.lineStyle(i); ok {

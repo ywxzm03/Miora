@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -12,6 +13,7 @@ func (v *view) indexOffsets(decorationCount int) {
 	if decorationCount < minIndexedRanges || v.text.LineCount() < minIndexedRanges || len(v.lineStarts) != 0 {
 		return
 	}
+	v.lineStarts = slices.Grow(v.lineStarts[:0], v.text.LineCount())
 	v.lineStarts = append(v.lineStarts, 0)
 	offset := 0
 	v.text.Chunks(0, v.text.Len(), func(chunk string) bool {

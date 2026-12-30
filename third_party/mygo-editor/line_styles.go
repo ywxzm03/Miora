@@ -122,9 +122,17 @@ type lineStyleKey struct {
 // setLineStyles styles the lines of styles, the last given for a line
 // winning, and lays out again only the lines whose style changed.
 func (ed *editor) setLineStyles(styles []LineStyle) {
+	ed.setLineStylesIter(len(styles), func(yield func(LineStyle)) {
+		for _, s := range styles {
+			yield(s)
+		}
+	})
+}
+
+func (ed *editor) setLineStylesIter(hint int, emit func(yield func(LineStyle))) {
 	v := &ed.view
 	n := v.text.LineCount()
-	v.indexOffsets(len(styles))
+	v.indexOffsets(hint)
 	palette := make([]lineStyleTemplate, 0, 16)
 	paletteIndex := make(map[lineStyleTemplate]uint32, 16)
 	intern := func(s LineStyle) uint32 {
@@ -137,17 +145,23 @@ func (ed *editor) setLineStyles(styles []LineStyle) {
 		paletteIndex[tpl] = idx
 		return idx
 	}
-	next := slices.Grow(v.styleScratch[:0], len(styles))
-	for _, s := range styles {
+	next := slices.Grow(v.styleScratch[:0], hint)
+	sorted := true
+	emit(func(s LineStyle) {
 		if s.Line >= 0 && s.Line < n {
+			if k := len(next); k > 0 && s.Line < next[k-1].line {
+				sorted = false
+			}
 			next = append(next, styledLineRef{
 				line:  s.Line,
 				at:    v.lineOffset(s.Line),
 				style: intern(s),
 			})
 		}
+	})
+	if !sorted {
+		slices.SortStableFunc(next, func(a, b styledLineRef) int { return a.line - b.line })
 	}
-	slices.SortStableFunc(next, func(a, b styledLineRef) int { return a.line - b.line })
 	out := next[:0]
 	for _, s := range next {
 		if k := len(out); k > 0 && out[k-1].line == s.line {
@@ -194,6 +208,110 @@ func (ed *editor) setLineStyles(styles []LineStyle) {
 		v.styleScratch = old[:0]
 	}
 	v.stylesDirty = true
+	v.lineStylesSettled = true
+}
+
+// patchLineStyles replaces line styles only within [firstLine, lastLine],
+// preserving styles outside the range without rebuilding the full slice.
+func (ed *editor) patchLineStyles(firstLine, lastLine int, styles []LineStyle) {
+	v := &ed.view
+	n := v.text.LineCount()
+	if n == 0 || firstLine > lastLine {
+		return
+	}
+	firstLine = max(0, firstLine)
+	lastLine = min(lastLine, n-1)
+
+	// 1. 复用现有调色板映射，避免为未改动区间重编号
+	palette := v.stylePalette
+	paletteIndex := make(map[lineStyleTemplate]uint32, len(palette)+8)
+	for idx, tpl := range palette {
+		paletteIndex[tpl] = uint32(idx)
+	}
+	intern := func(s LineStyle) uint32 {
+		tpl := makeLineStyleTemplate(s)
+		if idx, ok := paletteIndex[tpl]; ok {
+			return idx
+		}
+		idx := uint32(len(palette))
+		palette = append(palette, tpl)
+		paletteIndex[tpl] = idx
+		return idx
+	}
+
+	// 2. 整理窗口内新样式并按行去重
+	patch := make([]styledLineRef, 0, len(styles))
+	for _, s := range styles {
+		if s.Line >= firstLine && s.Line <= lastLine {
+			patch = append(patch, styledLineRef{
+				line:  s.Line,
+				at:    v.lineOffset(s.Line),
+				style: intern(s),
+			})
+		}
+	}
+	slices.SortStableFunc(patch, func(a, b styledLineRef) int { return a.line - b.line })
+	dedup := patch[:0]
+	for _, s := range patch {
+		if k := len(dedup); k > 0 && dedup[k-1].line == s.line {
+			dedup[k-1] = s
+			continue
+		}
+		dedup = append(dedup, s)
+	}
+	patch = dedup
+
+	// 3. 定位旧切片中 [firstLine, lastLine] 对应的区间并做增量对比
+	old := v.lineStyles
+	lo := sort.Search(len(old), func(i int) bool { return old[i].line >= firstLine })
+	hi := lo + sort.Search(len(old)-lo, func(i int) bool { return old[lo+i].line > lastLine })
+	oldSlice := old[lo:hi]
+
+	same := len(oldSlice) == len(patch)
+	if same {
+		for i := range patch {
+			if oldSlice[i].line != patch[i].line || oldSlice[i].at != patch[i].at ||
+				v.stylePalette[oldSlice[i].style] != palette[patch[i].style] {
+				same = false
+				break
+			}
+		}
+	}
+	if same {
+		return
+	}
+
+	for i, j := 0, 0; i < len(oldSlice) || j < len(patch); {
+		switch {
+		case j >= len(patch) || i < len(oldSlice) && oldSlice[i].line < patch[j].line:
+			v.forgetLines(oldSlice[i].at, oldSlice[i].at)
+			i++
+		case i >= len(oldSlice) || patch[j].line < oldSlice[i].line:
+			v.forgetLines(patch[j].at, patch[j].at)
+			j++
+		default:
+			if v.stylePalette[oldSlice[i].style] != palette[patch[j].style] {
+				v.forgetLines(patch[j].at, patch[j].at)
+			}
+			i++
+			j++
+		}
+	}
+
+	// 4. 拼接 [0:lo] + patch + [hi:]，复用 styleScratch 降低分配
+	total := lo + len(patch) + (len(old) - hi)
+	if total == 0 {
+		v.lineStyles, v.styleScratch, v.stylePalette = nil, nil, nil
+	} else {
+		next := slices.Grow(v.styleScratch[:0], total)
+		next = append(next, old[:lo]...)
+		next = append(next, patch...)
+		next = append(next, old[hi:]...)
+		v.lineStyles, v.stylePalette = next, palette
+		v.styleScratch = old[:0]
+	}
+	v.stylesDirty = true
+	v.lineStylesSettled = true
 }
 
 // lineStyle returns the style of line, or zero and false.
@@ -288,15 +406,30 @@ func (v *view) refreshLineHeights() {
 		return
 	}
 	v.styleGen++
-	hs := v.heights.styles[:0]
+	// 按 stylePalette 模板去重计算行高，避免为数万重复空行反复调用 styledView/setTheme
+	type paletteMetric struct {
+		ready     bool
+		rowHeight float32
+		padTop    float32
+		padBottom float32
+	}
+	metrics := make([]paletteMetric, len(v.stylePalette))
+	hs := slices.Grow(v.heights.styles[:0], len(v.lineStyles))
 	for _, ref := range v.lineStyles {
-		s := v.stylePalette[ref.style].forLine(ref.line)
-		child := v.styledView(s)
+		m := &metrics[ref.style]
+		if !m.ready {
+			tpl := v.stylePalette[ref.style]
+			child := v.styledView(tpl.forLine(ref.line))
+			m.rowHeight = child.lineHeight
+			m.padTop = max(0, tpl.PadTop)
+			m.padBottom = max(0, tpl.PadBottom)
+			m.ready = true
+		}
 		hs = append(hs, styleHeight{
 			line:      ref.line,
-			rowHeight: child.lineHeight,
-			padTop:    max(0, s.PadTop),
-			padBottom: max(0, s.PadBottom),
+			rowHeight: m.rowHeight,
+			padTop:    m.padTop,
+			padBottom: m.padBottom,
 		})
 	}
 	v.heights.styles = hs
@@ -312,17 +445,59 @@ func (v *view) refreshLineHeights() {
 // their lines start: settleLineStyles finds their lines once the text is
 // the last of the changes'.
 func (v *view) moveLineStyles(cs []change) {
-	for i := range v.lineStyles {
+	if len(v.lineStyles) == 0 || len(cs) == 0 {
+		return
+	}
+	// 快路径：单处编辑且当前行号已对齐时，仅平移受影响后缀，行内编辑无需重新计算行号和高度
+	if len(cs) == 1 && v.lineStylesSettled {
+		c := cs[0]
+		deltaBytes := (c.newEnd - c.newStart) - (c.oldEnd - c.oldStart)
+		deltaLines := c.newEndLine - c.oldEndLine
+		start := sort.Search(len(v.lineStyles), func(i int) bool { return v.lineStyles[i].at >= c.oldStart })
+		if deltaLines == 0 {
+			for i := start; i < len(v.lineStyles); i++ {
+				if v.lineStyles[i].at >= c.oldEnd {
+					v.lineStyles[i].at += deltaBytes
+				} else {
+					v.lineStyles[i].at = c.newEnd
+				}
+			}
+			return
+		}
+		// 跨行编辑：仅对受影响行区间映射，后续行直接按行差与字节差平移
+		dirtyEnd := start
+		for i := start; i < len(v.lineStyles); i++ {
+			s := &v.lineStyles[i]
+			if s.line > c.oldEndLine {
+				s.line += deltaLines
+				s.at += deltaBytes
+				continue
+			}
+			s.at = mapOffset(s.at, cs, biasRight)
+			dirtyEnd = i + 1
+		}
+		v.stylesDirty = true
+		if dirtyEnd == start {
+			return
+		}
+		v.lineStylesSettled = false
+		return
+	}
+	start := sort.Search(len(v.lineStyles), func(i int) bool { return v.lineStyles[i].at >= cs[0].oldStart })
+	for i := start; i < len(v.lineStyles); i++ {
 		v.lineStyles[i].at = mapOffset(v.lineStyles[i].at, cs, biasRight)
 	}
-	if len(v.lineStyles) > 0 {
-		v.stylesDirty = true
-	}
+	v.stylesDirty = true
+	v.lineStylesSettled = false
 }
 
 // settleLineStyles finds the lines of the styles after edits moved them,
 // keeping the first of those that came to one line.
 func (v *view) settleLineStyles() {
+	if v.lineStylesSettled || len(v.lineStyles) == 0 {
+		v.lineStylesSettled = true
+		return
+	}
 	v.indexOffsets(len(v.lineStyles))
 	for i := range v.lineStyles {
 		s := &v.lineStyles[i]
@@ -330,6 +505,7 @@ func (v *view) settleLineStyles() {
 		s.at = v.lineOffset(s.line)
 	}
 	v.lineStyles = slices.CompactFunc(v.lineStyles, func(a, b styledLineRef) bool { return a.line == b.line })
+	v.lineStylesSettled = true
 }
 
 // rowHeight returns the height of line's rows.
@@ -394,14 +570,31 @@ func (ed *editor) setTextBackgrounds(bgs []TextBackground) bool {
 
 // moveTextBgs moves text backgrounds with edits, growing at inner edges and dropping empty ranges.
 func (v *view) moveTextBgs(cs []change) {
-	if len(v.textBgs) == 0 {
+	if len(v.textBgs) == 0 || len(cs) == 0 {
 		return
 	}
-	out := v.textBgs[:0]
+	first := sort.Search(len(v.textBgs), func(i int) bool { return v.textBgs[i].End >= cs[0].oldStart })
+	out := v.textBgs[:first]
 	overlap := false
-	for _, b := range v.textBgs {
-		b.Start = mapOffset(b.Start, cs, biasLeft)
-		b.End = mapOffset(b.End, cs, biasRight)
+	for i := 1; i < first; i++ {
+		if out[i].Start < out[i-1].End {
+			overlap = true
+			break
+		}
+	}
+	single := len(cs) == 1
+	delta := 0
+	if single {
+		delta = (cs[0].newEnd - cs[0].newStart) - (cs[0].oldEnd - cs[0].oldStart)
+	}
+	for _, b := range v.textBgs[first:] {
+		if single && b.Start > cs[0].oldEnd {
+			b.Start += delta
+			b.End += delta
+		} else {
+			b.Start = mapOffset(b.Start, cs, biasLeft)
+			b.End = mapOffset(b.End, cs, biasRight)
+		}
 		if b.End <= b.Start {
 			continue
 		}

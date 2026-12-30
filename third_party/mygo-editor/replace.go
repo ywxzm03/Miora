@@ -279,8 +279,10 @@ func (ed *editor) setReplacementsIter(hint int, emit func(yield func(Replacement
 		}
 	}
 	old, oldExtras := v.repls, v.replExtras
-	// The lines of the replacements that are not in both, or not alike.
-	v.indexOffsets(max(len(old), len(out)))
+	// 仅在增删变化较多时建立整表行偏移索引，避免小窗口更新触发全文档扫描
+	if absDiff := len(old) - len(out); absDiff >= 512 || absDiff <= -512 {
+		v.indexOffsets(max(len(old), len(out)))
+	}
 	changed := false
 	allocContentID := func(sr storedRepl) {
 		if sr.extra > 0 && extras[sr.extra-1].Content != nil {
@@ -394,12 +396,24 @@ func (v *view) replsChanged() {
 // selections move: the text inserted at their edges left out. Those whose
 // text was deleted go.
 func (v *view) moveRepls(cs []change) {
-	if len(v.repls) == 0 {
+	if len(v.repls) == 0 || len(cs) == 0 {
 		return
 	}
-	out := v.repls[:0]
+	first := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > cs[0].oldStart })
+	out := v.repls[:first]
+	single := len(cs) == 1
+	delta := 0
+	if single {
+		delta = (cs[0].newEnd - cs[0].newStart) - (cs[0].oldEnd - cs[0].oldStart)
+	}
 	c := 0
-	for _, sr := range v.repls {
+	for _, sr := range v.repls[first:] {
+		if single && sr.start > cs[0].oldEnd {
+			sr.start += delta
+			sr.end += delta
+			out = append(out, sr)
+			continue
+		}
 		// Only a change reaching inside it changes the bytes it holds.
 		for c < len(cs) && cs[c].oldEnd <= sr.start {
 			c++
@@ -473,21 +487,34 @@ func (v *view) replacedLines() []lineSpan {
 	}
 	v.replHiddenOK = true
 	v.replHidden = v.replHidden[:0]
-	v.indexOffsets(len(v.repls))
+	// repls 按 start 升序，缓存当前行字节边界即可在 O(1) 排除绝大多数单行内替换，无需全篇 indexOffsets
+	curLine, curStart, curEnd := -1, 0, -1
 	for i := range v.repls {
 		// Most stay within a line, known without looking in the text.
 		if v.repls[i].flags&replFlagCross == 0 {
 			continue
 		}
 		sr := &v.repls[i]
-		a, b := v.offsetLine(sr.start), v.offsetLine(sr.end)
+		if curLine >= 0 && sr.start >= curStart && sr.end <= curEnd {
+			sr.flags &^= replFlagCross
+			continue
+		}
+		a := v.offsetLine(sr.start)
+		curLine = a
+		curStart = v.lineOffset(a)
+		curEnd = v.text.LineEnd(a)
+		if sr.end <= curEnd {
+			sr.flags &^= replFlagCross
+			continue
+		}
+		b := v.offsetLine(sr.end)
 		if b == a {
 			sr.flags &^= replFlagCross
 			continue
 		}
 		r := v.replAt(i)
 		first := a
-		if r.Start > v.lineOffset(a) || r.shown() != "" {
+		if r.Start > curStart || r.shown() != "" {
 			first++
 		}
 		last := b - 1

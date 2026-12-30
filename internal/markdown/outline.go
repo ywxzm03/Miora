@@ -32,22 +32,33 @@ type OutlineRow struct {
 
 // ParseOutline parses Markdown with PreviewExtensions and extracts heading text and source lines.
 func ParseOutline(src string, version uint64) OutlineIndex {
-	src = NormalizePreviewMarkdown(src)
+	// 大文档走单遍流式扫描，避免整篇构建完整 Markdown AST 与百兆临时分配
+	if len(src) >= 32*1024 {
+		return parseOutlineFast(src, version)
+	}
+	// 大纲只需结构标题，无需为非标题正文做 bold+code 重写
+	norm := src
+	if hasCaseInsensitiveSubstr(norm, "<details") || hasCaseInsensitiveSubstr(norm, "<table") || hasCaseInsensitiveSubstr(norm, "<svg") {
+		norm = preserveHTMLContainerBlankLines(norm)
+	}
+	if strings.Contains(src, "<!--") {
+		norm = stripPreviewHTMLComments(norm)
+	}
 	doc := parser.New(PreviewExtensions)
-	doc.Set(src)
+	doc.Set(norm)
 
 	idx := OutlineIndex{Version: version}
 
-	// Track line numbers incrementally in a single forward scan across src.
+	// Track line numbers incrementally in a single forward scan across norm.
 	line := 1
 	cursor := 0
 	for i := 1; i < doc.Len(); i++ {
 		b := doc.Block(i)
-		if b.Kind != parser.Heading || IsSingleDashSetextHeading(src, b) {
+		if b.Kind != parser.Heading || IsSingleDashSetextHeading(norm, b) {
 			continue
 		}
 		if b.Start > cursor {
-			line += strings.Count(src[cursor:b.Start], "\n")
+			line += strings.Count(norm[cursor:b.Start], "\n")
 			cursor = b.Start
 		}
 		text := strings.TrimSpace(parser.PlainText(doc.Inlines(i)))
@@ -60,6 +71,284 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 		})
 	}
 	return idx
+}
+
+func parseOutlineFast(src string, version uint64) OutlineIndex {
+	idx := OutlineIndex{Version: version}
+	var (
+		inlineDoc    *parser.Document
+		inFront      bool
+		fenceChar    byte
+		fenceLen     int
+		inMath       bool
+		inComment    bool
+		htmlTag      string
+		htmlDepth    int
+		prevLineNum  int
+		prevPara     string
+		prevParaOpen bool
+		prevBlank    = true
+		lineNum      = 0
+	)
+	plainHeading := func(raw string) string {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return ""
+		}
+		if !strings.ContainsAny(raw, "*_`[\\<&~$") {
+			return raw
+		}
+		if inlineDoc == nil {
+			inlineDoc = parser.New(PreviewExtensions)
+		}
+		inlineDoc.Set("# " + raw + "\n")
+		if inlineDoc.Len() > 1 {
+			return strings.TrimSpace(parser.PlainText(inlineDoc.Inlines(1)))
+		}
+		return raw
+	}
+
+	pos := 0
+	for pos <= len(src) {
+		var rawLine string
+		if pos == len(src) {
+			break
+		}
+		nl := strings.IndexByte(src[pos:], '\n')
+		if nl < 0 {
+			rawLine = src[pos:]
+			pos = len(src)
+		} else {
+			rawLine = src[pos : pos+nl]
+			pos += nl + 1
+		}
+		lineNum++
+		line := strings.TrimSuffix(rawLine, "\r")
+
+		// 1. Frontmatter（仅首行 --- 起头）
+		if lineNum == 1 && strings.TrimSpace(line) == "---" {
+			inFront = true
+			prevParaOpen = false
+			prevBlank = false
+			continue
+		}
+		if inFront {
+			if t := strings.TrimSpace(line); t == "---" || t == "..." {
+				inFront = false
+			}
+			prevParaOpen = false
+			prevBlank = false
+			continue
+		}
+
+		// 2. HTML 注释多行跳过
+		if inComment {
+			if strings.Contains(line, "-->") {
+				inComment = false
+			}
+			prevParaOpen = false
+			prevBlank = false
+			continue
+		}
+
+		// 3. <details>/<table>/<svg> 容器跳过
+		if htmlDepth > 0 {
+			lower := strings.ToLower(line)
+			if strings.Contains(lower, "<"+htmlTag) {
+				htmlDepth++
+			}
+			if strings.Contains(lower, "</"+htmlTag+">") {
+				htmlDepth--
+				if htmlDepth <= 0 {
+					htmlDepth = 0
+					htmlTag = ""
+				}
+			}
+			prevParaOpen = false
+			prevBlank = false
+			continue
+		}
+
+		// 剥离引用前缀（> ）以处理引用内围栏与标题
+		content := stripQuotePrefixForOutline(line)
+		leadSpaces := countLeadingSpaces(content)
+		trimmed := strings.TrimSpace(content)
+
+		// 4. 围栏代码块跳过
+		if fenceLen > 0 {
+			if leadSpaces <= 3 && isClosingFenceLine(trimmed, fenceChar, fenceLen) {
+				fenceChar, fenceLen = 0, 0
+			}
+			prevParaOpen = false
+			prevBlank = false
+			continue
+		}
+
+		// 5. 数学块 $$ 跳过
+		if inMath {
+			if leadSpaces <= 3 && trimmed == "$$" {
+				inMath = false
+			}
+			prevParaOpen = false
+			prevBlank = false
+			continue
+		}
+
+		if trimmed == "" {
+			prevParaOpen = false
+			prevBlank = true
+			continue
+		}
+
+		// 缩进代码块（前一行空且缩进 >= 4 空格或 Tab）
+		if prevBlank && (leadSpaces >= 4 || (len(content) > 0 && content[0] == '\t')) {
+			prevParaOpen = false
+			prevBlank = false
+			continue
+		}
+
+		// 开启围栏代码 / 数学块 / HTML 注释 / HTML 容器
+		if leadSpaces <= 3 {
+			if ch, n, ok := openingFencePrefix(trimmed); ok {
+				fenceChar, fenceLen = ch, n
+				prevParaOpen = false
+				prevBlank = false
+				continue
+			}
+			if strings.HasPrefix(trimmed, "$$") {
+				rest := strings.TrimSpace(trimmed[2:])
+				if rest == "" || !strings.HasSuffix(rest, "$$") {
+					inMath = true
+				}
+				prevParaOpen = false
+				prevBlank = false
+				continue
+			}
+			if strings.HasPrefix(trimmed, "<!--") {
+				if !strings.Contains(trimmed[4:], "-->") {
+					inComment = true
+				}
+				prevParaOpen = false
+				prevBlank = false
+				continue
+			}
+			if tag := previewHTMLContainerTag(trimmed); tag != "" {
+				if !strings.Contains(strings.ToLower(trimmed), "</"+tag+">") {
+					htmlTag = tag
+					htmlDepth = 1
+				}
+				prevParaOpen = false
+				prevBlank = false
+				continue
+			}
+		}
+
+		// 6. ATX 标题 (#..######)
+		if leadSpaces <= 3 && len(trimmed) > 0 && trimmed[0] == '#' {
+			level := 0
+			for level < len(trimmed) && level < 6 && trimmed[level] == '#' {
+				level++
+			}
+			if level > 0 && (level == len(trimmed) || trimmed[level] == ' ' || trimmed[level] == '\t') {
+				text := stripATXClosingHashes(trimmed[level:])
+				idx.Items = append(idx.Items, HeadingItem{
+					Ordinal:    len(idx.Items),
+					Level:      level,
+					Text:       plainHeading(text),
+					SourceLine: lineNum,
+				})
+				prevParaOpen = false
+				prevBlank = false
+				continue
+			}
+		}
+
+		// 7. Setext 标题下划线（排除单独的 "-"）
+		if prevParaOpen && leadSpaces <= 3 && trimmed != "-" {
+			if level := setextUnderlineLevel(trimmed); level > 0 {
+				idx.Items = append(idx.Items, HeadingItem{
+					Ordinal:    len(idx.Items),
+					Level:      level,
+					Text:       plainHeading(prevPara),
+					SourceLine: prevLineNum,
+				})
+				prevParaOpen = false
+				prevBlank = false
+				continue
+			}
+		}
+
+		// 普通段落首行记录（供 Setext 判断）
+		if !prevParaOpen {
+			prevPara = trimmed
+			prevLineNum = lineNum
+			prevParaOpen = true
+		} else {
+			prevPara += " " + trimmed
+		}
+		prevBlank = false
+	}
+	return idx
+}
+
+func stripQuotePrefixForOutline(line string) string {
+	for {
+		i := 0
+		for i < len(line) && i < 3 && line[i] == ' ' {
+			i++
+		}
+		if i < len(line) && line[i] == '>' {
+			i++
+			if i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+				i++
+			}
+			line = line[i:]
+			continue
+		}
+		return line
+	}
+}
+
+func countLeadingSpaces(s string) int {
+	n := 0
+	for n < len(s) && s[n] == ' ' {
+		n++
+	}
+	return n
+}
+
+func stripATXClosingHashes(s string) string {
+	s = strings.TrimSpace(s)
+	end := len(s)
+	for end > 0 && s[end-1] == '#' {
+		end--
+	}
+	if end == 0 {
+		return ""
+	}
+	if end < len(s) && (s[end-1] == ' ' || s[end-1] == '\t') {
+		return strings.TrimSpace(s[:end])
+	}
+	return s
+}
+
+func setextUnderlineLevel(trimmed string) int {
+	if len(trimmed) == 0 {
+		return 0
+	}
+	ch := trimmed[0]
+	if ch != '=' && ch != '-' {
+		return 0
+	}
+	for i := 1; i < len(trimmed); i++ {
+		if trimmed[i] != ch {
+			return 0
+		}
+	}
+	if ch == '=' {
+		return 1
+	}
+	return 2
 }
 
 // IsSingleDashSetextHeading distinguishes a pending list marker from an underline.

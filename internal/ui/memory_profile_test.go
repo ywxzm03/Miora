@@ -147,8 +147,7 @@ func makeMediumDoc() string {
 }
 
 func makeLargeDoc() string {
-	const paragraph = "多语言正文 **bold** and [reference](https://example.com/article).\n\n"
-	return "# 超大文档样例\n\n" + strings.Repeat(paragraph, 60000)
+	return make100kLineDoc()
 }
 
 func makeLongLineDoc() string {
@@ -234,7 +233,7 @@ func TestMemoryProfileSuite(t *testing.T) {
 	}{
 		{"doc_small_500L", makeSmallDoc},
 		{"doc_medium_10kL", makeMediumDoc},
-		{"doc_large_120kL", makeLargeDoc},
+		{"doc_large_100kL", makeLargeDoc},
 		{"doc_longline_16KB", makeLongLineDoc},
 		{"media_math_cjk", makeMathCJKDoc},
 		{"rich_complex", makeRichComplexDoc},
@@ -289,6 +288,51 @@ func TestMemoryProfileSuite(t *testing.T) {
 			tt.Frame()
 		}
 		captureMemSnapshot(t, "media_images_16", "steady", ta, gc, st)
+	})
+
+	t.Run("multi_tab_10_rich", func(t *testing.T) {
+		dir := t.TempDir()
+		imgDoc := makeImageDoc(t, dir, 4)
+		sources := []string{
+			makeMediumDoc(),
+			makeRichComplexDoc(),
+			makeMathCJKDoc(),
+			imgDoc,
+			makeSmallDoc(),
+		}
+		var paths []string
+		for i := range 10 {
+			p := filepath.Join(dir, fmt.Sprintf("rich_tab_%02d.md", i+1))
+			content := fmt.Sprintf("# 富文本标签页 %d\n\n%s", i+1, sources[i%len(sources)])
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			paths = append(paths, p)
+		}
+		ta, gc, st := startCounters()
+		a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+		defer a.Shutdown()
+		tt := ui.NewTester(NewView(a), 1160, 760)
+		defer tt.Close()
+		for _, p := range paths {
+			openAndSettleDoc(t, a, tt, p)
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 450)
+			tt.Frame()
+		}
+		time.Sleep(150 * time.Millisecond)
+		for range 5 {
+			tt.Frame()
+		}
+		captureMemSnapshot(t, "multi_tab_10_rich", "opened_10", ta, gc, st)
+
+		for _, tab := range append([]*app.Tab(nil), a.Tabs.Peek()...) {
+			a.RequestCloseTab(tab.ID)
+			tt.Frame()
+		}
+		for range 6 {
+			tt.Frame()
+		}
+		captureMemSnapshot(t, "multi_tab_10_rich", "closed_all", ta, gc, st)
 	})
 
 	t.Run("multi_tab_15_lifecycle", func(t *testing.T) {
@@ -423,6 +467,7 @@ func TestMemoryProfileSuite(t *testing.T) {
 		defer a.Shutdown()
 		tt := ui.NewTester(NewView(a), 1160, 760)
 		defer tt.Close()
+		mountStart := time.Now()
 		a.OpenFolderPath(dir)
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
@@ -432,15 +477,19 @@ func TestMemoryProfileSuite(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+		mountDur := time.Since(mountStart)
 		// 展开前 15 个子目录并做一次搜索
 		for d := range 15 {
 			a.ToggleDir(workspace.SectionTemp, filepath.Join(dir, fmt.Sprintf("folder_%02d", d)))
 		}
 		tt.Frame()
+		searchStart := time.Now()
 		a.SetSearchQuery("note_05")
 		for range 4 {
 			tt.Frame()
 		}
+		searchDur := time.Since(searchStart)
+		t.Logf("WORKSPACE_3000: mount=%dms search=%dus", mountDur.Milliseconds(), searchDur.Microseconds())
 		a.SetSearchQuery("")
 		for range 4 {
 			tt.Frame()

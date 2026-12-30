@@ -41,6 +41,7 @@ type liveQuoteDeletePress struct {
 type liveReader struct {
 	st                   *editor.State
 	projection           liveProjection
+	docIndex             liveDocIndex
 	ctx                  *previewRenderCtx
 	version              uint64
 	ready                bool
@@ -127,9 +128,29 @@ func (l *liveReader) applyTypography(c *ui.Context, gen settings.GeneralConfig) 
 	l.ctx.th.Font = gen.FontFamily
 	l.ctx.th.FontSize = float32(gen.FontSize)
 	l.ctx.th.LineHeight = gen.LineHeight
+	l.docIndex.baseStylesReady = false
 	l.ready = false
 	l.update(c, l.st.Buffer.Snapshot(), l.st.Selection().Head)
 	l.st.Refresh()
+}
+
+// ensureProjection 按文档规模选择全量投影或大文档视窗投影
+func (l *liveReader) ensureProjection(snap editor.Snapshot, focusLine int) {
+	if snap.LineCount() > liveWindowThreshold {
+		if !l.docIndex.baseStylesReady {
+			idx := buildLiveDocIndex(snap, l.ctx.th, l.st)
+			l.docIndex = idx
+			l.docIndex.baseStylesReady = true
+		} else if delta := snap.LineCount() - l.docIndex.lineCount; delta != 0 {
+			l.docIndex.shiftLines(focusLine, delta)
+		}
+		visFirst, visLast := l.st.VisibleLines()
+		winFirst, winLast := computeLiveWindow(snap, &l.docIndex, focusLine, visFirst, visLast)
+		l.projection.readWindow(snap, winFirst, winLast, l.docIndex.contentLines, l.docIndex.refDefs)
+		return
+	}
+	l.docIndex = liveDocIndex{}
+	l.projection.read(snap)
 }
 
 // followLink opens the link whose source a Cmd+click landed on.
@@ -186,9 +207,24 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 	}
 	head := sel.Head
 	snap := l.st.Buffer.Snapshot()
-	l.projection.read(snap)
 	caretLine := snap.LineOf(head)
-	for _, mark := range l.projection.markers {
+	// 非列表行直接短路返回，避免普通退格触发投影重建或全表扫描
+	lineText := snap.Line(caretLine)
+	if _, content, quoted := nestedQuoteLineContent(lineText); quoted {
+		lineText = content
+	}
+	if !mayStartList(lineText) {
+		return false
+	}
+	l.ensureProjection(snap, caretLine)
+	lineStart := snap.LineStart(caretLine)
+	lineEnd := snap.LineEnd(caretLine)
+	markers := l.projection.markers
+	startIdx := sort.Search(len(markers), func(i int) bool { return markers[i].Start >= lineStart })
+	for _, mark := range markers[startIdx:] {
+		if mark.Start > lineEnd {
+			break
+		}
 		if !mark.has(markerCaretAfter) || !mark.isList() {
 			continue
 		}
@@ -520,7 +556,8 @@ func (l *liveReader) deleteInlineSyntax(ev editor.InputEvent) bool {
 }
 
 func (l *liveReader) syncProjection() {
-	l.projection.read(l.st.Buffer.Snapshot())
+	snap := l.st.Buffer.Snapshot()
+	l.ensureProjection(snap, snap.LineOf(l.st.Selection().Head))
 }
 
 func (l *liveReader) expandInlineDeletion(start, end int) (int, int) {
@@ -554,13 +591,24 @@ func (l *liveReader) protectMarkerBoundary(ev editor.InputEvent) bool {
 	if sel.Anchor != sel.Head {
 		return false
 	}
-	for _, mark := range l.projection.markers {
-		if mark.has(markerCaretAfter) {
-			continue
+	markers := l.projection.markers
+	if ev.Key == ui.KeyDelete {
+		i := sort.Search(len(markers), func(i int) bool { return markers[i].Start >= sel.Head })
+		for ; i < len(markers) && markers[i].Start == sel.Head; i++ {
+			if !markers[i].has(markerCaretAfter) {
+				return true
+			}
 		}
-		if ev.Key == ui.KeyDelete && mark.Start == sel.Head ||
-			ev.Key == ui.KeyBackspace && mark.End == sel.Head {
-			return true
+		return false
+	}
+	if ev.Key == ui.KeyBackspace {
+		snap := l.st.Buffer.Snapshot()
+		minStart := snap.LineStart(max(0, snap.LineOf(sel.Head)-1))
+		i := sort.Search(len(markers), func(i int) bool { return markers[i].Start >= sel.Head })
+		for j := i - 1; j >= 0 && markers[j].Start >= minStart; j-- {
+			if !markers[j].has(markerCaretAfter) && markers[j].End == sel.Head {
+				return true
+			}
 		}
 	}
 	return false
@@ -587,6 +635,7 @@ func (l *liveReader) detach() {
 	l.st.Refresh()
 	l.ready = false
 	l.projection = liveProjection{}
+	l.docIndex = liveDocIndex{}
 	l.grid, l.blocks = nil, nil
 	l.lineLayout = liveLineLayout{}
 	l.blankSeparators = nil
@@ -637,14 +686,19 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		}
 		l.preserveBlank = false
 	}
-	if changed {
-		l.projection.read(snap)
+	line := snap.LineOf(head)
+	visFirst, visLast := l.st.VisibleLines()
+	useWindow := snap.LineCount() > liveWindowThreshold
+	windowMoved := useWindow && (!l.projection.windowed || !l.projection.windowCovers(visFirst, visLast, line, snap.LineCount()))
+	reproject := changed || windowMoved || (!useWindow && l.projection.windowed)
+	if reproject {
+		l.ensureProjection(snap, line)
 		l.readCodeBlocks(snap)
 		l.st.SetTextBackgrounds(l.codeBackgrounds())
 		l.version, l.ready = snap.Version(), true
 		l.ctx.refDefs = l.projection.refDefs
 	}
-	if changed || widthChanged {
+	if reproject || widthChanged {
 		l.tableWidth = textWidth
 		l.grid = l.layoutTables(c, snap, l.tableWidth, !widthChanged)
 		l.prepareTableMotion(c, snap)
@@ -656,14 +710,14 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 			head = at
 		}
 	}
-	line := snap.LineOf(head)
+	line = snap.LineOf(head)
 	editingImageChanged := false
 	if l.editingImage.active && line != l.editingImage.line {
 		l.editingImage = liveEditingImage{}
 		editingImageChanged = true
 	}
 	cell := l.cellAt(head)
-	if !changed && !widthChanged && !editingImageChanged && line == l.line && cell == l.cell {
+	if !reproject && !widthChanged && !editingImageChanged && line == l.line && cell == l.cell {
 		return
 	}
 	l.line, l.cell = line, cell
@@ -681,7 +735,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 		}
 	})
 	// 光标移动时保留图片控件，避免双击被拆成两次单击
-	if changed || widthChanged || editingImageChanged {
+	if reproject || widthChanged || editingImageChanged {
 		l.setTableMotionBlocks()
 	}
 	l.blockLine = blockLine
@@ -1546,10 +1600,13 @@ func (l *liveReader) isSeparatorBlockLine(snap editor.Snapshot, line int) bool {
 }
 
 func (l *liveReader) leadingInlineStart(at, lineStart int) int {
+	markers := l.projection.markers
+	lo := sort.Search(len(markers), func(i int) bool { return markers[i].Start >= lineStart })
 	for at > lineStart {
 		moved := false
-		for _, mark := range l.projection.markers {
-			if mark.has(markerInline) && !mark.has(markerImage) && mark.End == at && mark.Start >= lineStart {
+		for i := lo; i < len(markers) && markers[i].Start < at; i++ {
+			mark := markers[i]
+			if mark.has(markerInline) && !mark.has(markerImage) && mark.End == at {
 				at = mark.Start
 				moved = true
 				break
@@ -1563,10 +1620,13 @@ func (l *liveReader) leadingInlineStart(at, lineStart int) int {
 }
 
 func (l *liveReader) trailingInlineEnd(at, lineEnd int) int {
+	markers := l.projection.markers
 	for at < lineEnd {
 		moved := false
-		for _, mark := range l.projection.markers {
-			if mark.has(markerInline) && !mark.has(markerImage) && mark.Start == at && mark.End <= lineEnd {
+		i := sort.Search(len(markers), func(i int) bool { return markers[i].Start >= at })
+		for ; i < len(markers) && markers[i].Start == at; i++ {
+			mark := markers[i]
+			if mark.has(markerInline) && !mark.has(markerImage) && mark.End <= lineEnd {
 				at = mark.End
 				moved = true
 				break
@@ -2390,6 +2450,18 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 		}
 		editorEl.Repaint()
 	})
+	if scroll != nil {
+		ui.Watch(scroll.Get, func(_, _ float32) {
+			if cleaned || !l.projection.windowed {
+				return
+			}
+			snap := l.st.Buffer.Snapshot()
+			visFirst, visLast := l.st.VisibleLines()
+			if !l.projection.windowCovers(visFirst, visLast, l.line, snap.LineCount()) {
+				l.update(c, snap, l.st.Selection().Head)
+			}
+		})
+	}
 	var cancel func()
 	var refresh func()
 	var cancelDocRelease func()

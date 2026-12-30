@@ -3,6 +3,7 @@ package ui
 import (
 	"crypto/sha256"
 	"html"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,6 +166,10 @@ type liveProjection struct {
 	doc            *parser.Document
 	version        uint64
 	loaded         bool
+	windowed       bool // 是否启用大文档视窗投影
+	winFirst       int  // 视窗覆盖首行（含）
+	winLast        int  // 视窗覆盖末行（含）
+	winBase        int  // snap.LineStart(winFirst)
 	sourceLen      int
 	sourceHash     [32]byte
 	refDefs        string
@@ -262,9 +267,28 @@ func (p *liveProjection) releaseDoc() {
 	p.source = mdxmd.SourceIndex{}
 }
 
+// windowCovers 判断当前视窗是否完整覆盖光标且距离视口边界尚有安全余量
+func (p *liveProjection) windowCovers(visFirst, visLast, focusLine, lineCount int) bool {
+	if !p.windowed {
+		return true
+	}
+	if focusLine < p.winFirst || focusLine > p.winLast {
+		return false
+	}
+	if visFirst >= 0 && visLast >= visFirst && visFirst < lineCount {
+		if p.winFirst > 0 && visFirst < p.winFirst+liveWindowMargin {
+			return false
+		}
+		if p.winLast < lineCount-1 && visLast > p.winLast-liveWindowMargin {
+			return false
+		}
+	}
+	return true
+}
+
 // acquireDoc 为低频列表缩进与重排按需构建临时 AST，使用后由调用方释放
 func (p *liveProjection) acquireDoc(snap editor.Snapshot) (*parser.Document, func()) {
-	if p.doc != nil && p.loaded && p.version == snap.Version() {
+	if p.doc != nil && p.loaded && !p.windowed && p.version == snap.Version() {
 		prevSource := p.source
 		p.source.Reset(p.doc.Source())
 		return p.doc, func() {
@@ -284,24 +308,64 @@ func (p *liveProjection) acquireDoc(snap editor.Snapshot) (*parser.Document, fun
 }
 
 func (p *liveProjection) read(snap editor.Snapshot) {
-	if p.loaded && (p.version == snap.Version() || p.matchesSnapshot(snap)) {
+	p.readRange(snap, 0, max(0, snap.LineCount()-1), false, liveLines{}, "")
+}
+
+func (p *liveProjection) readWindow(snap editor.Snapshot, winFirst, winLast int, contentLines liveLines, extraRefDefs string) {
+	p.readRange(snap, winFirst, winLast, true, contentLines, extraRefDefs)
+}
+
+func (p *liveProjection) readRange(snap editor.Snapshot, winFirst, winLast int, windowed bool, docContentLines liveLines, extraRefDefs string) {
+	if windowed {
+		if p.loaded && p.windowed && p.version == snap.Version() && p.winFirst == winFirst && p.winLast == winLast {
+			return
+		}
+	} else if p.loaded && !p.windowed && (p.version == snap.Version() || p.matchesSnapshot(snap)) {
 		p.version = snap.Version()
 		return
 	}
 	initialLoad := !p.loaded
 	p.loaded, p.version = true, snap.Version()
+	p.windowed = windowed
+	p.winFirst, p.winLast = winFirst, winLast
 	p.hiddenReady = false
 	if p.doc == nil {
 		p.doc = parser.New(mdxmd.PreviewExtensions)
 	}
 	d := p.doc
-	src := snap.String()
-	p.sourceLen = len(src)
-	p.sourceHash = sha256.Sum256([]byte(src))
-	d.Set(src)
-	src = d.Source()
-	p.source.Reset(src)
-	syntheticLists, syntheticShifts := p.findSyntheticLists(snap)
+	baseOff := 0
+	var winSrc string
+	if windowed {
+		baseOff = snap.LineStart(winFirst)
+		winSrc = snap.Slice(baseOff, snap.LineEnd(winLast))
+		p.sourceLen = 0
+	} else {
+		winSrc = snap.String()
+		p.sourceLen = len(winSrc)
+		p.sourceHash = sha256.Sum256([]byte(winSrc))
+	}
+	p.winBase = baseOff
+	winSrcLen := len(winSrc)
+	parseSrc := winSrc
+	if windowed && extraRefDefs != "" && strings.Contains(winSrc, "[") {
+		parseSrc = winSrc + "\n\n" + extraRefDefs
+	}
+	d.Set(parseSrc)
+	src := d.Source()
+	if winSrcLen > len(src) {
+		winSrcLen = len(src)
+	}
+	p.source.Reset(src[:winSrcLen])
+	lineOfLocal := func(localOff int) int {
+		if localOff < 0 {
+			localOff = 0
+		}
+		if localOff > winSrcLen {
+			localOff = winSrcLen
+		}
+		return winFirst + p.source.LineOf(localOff)
+	}
+	syntheticLists, syntheticShifts := p.findSyntheticLists(snap, winFirst, winLast, baseOff, winSrcLen)
 	p.markers = p.markers[:0]
 	clear(p.markerExtras)
 	p.markerExtras = p.markerExtras[:0]
@@ -331,78 +395,100 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 	p.formats.code = p.formats.code[:0]
 	p.formats.strike = p.formats.strike[:0]
 	p.refDefs = ""
-	p.contentLines = liveLines{first: snap.LineCount(), last: -1}
-	for line, text := range p.source.Lines {
-		if strings.TrimSpace(text) == "" {
-			p.blankLines = append(p.blankLines, line)
-		} else {
-			p.contentLines.first = min(p.contentLines.first, line)
-			p.contentLines.last = line
+	if windowed {
+		p.contentLines = docContentLines
+		for rel, text := range p.source.Lines {
+			if strings.TrimSpace(text) == "" {
+				p.blankLines = append(p.blankLines, winFirst+rel)
+			}
+		}
+	} else {
+		p.contentLines = liveLines{first: snap.LineCount(), last: -1}
+		for rel, text := range p.source.Lines {
+			line := winFirst + rel
+			if strings.TrimSpace(text) == "" {
+				p.blankLines = append(p.blankLines, line)
+			} else {
+				p.contentLines.first = min(p.contentLines.first, line)
+				p.contentLines.last = line
+			}
 		}
 	}
 	var noteNumbers map[string]int
-	if strings.Contains(src, "[^") {
+	if strings.Contains(src[:winSrcLen], "[^") {
 		noteNumbers = indexFootnoteNumbers(d)
 	}
 	linkIntern := map[string]string{}
 	ordinals := map[int]int{}
 	coveredUntil := 0
-	spans := mdxmd.PreviewBoldCodeMarkers(src, d)
+	spans := mdxmd.PreviewBoldCodeMarkers(src[:winSrcLen], d)
 	for i := 0; i < len(spans); i += 2 {
-		if mark := p.marker(spans[i].Start, spans[i].End, ""); mark != nil {
-			mark.set(markerInline)
-		}
-		if i+1 >= len(spans) {
+		if spans[i].Start >= winSrcLen {
 			continue
 		}
-		if mark := p.marker(spans[i+1].Start, spans[i+1].End, ""); mark != nil {
+		if mark := p.marker(baseOff+spans[i].Start, baseOff+min(spans[i].End, winSrcLen), ""); mark != nil {
+			mark.set(markerInline)
+		}
+		if i+1 >= len(spans) || spans[i+1].Start >= winSrcLen {
+			continue
+		}
+		if mark := p.marker(baseOff+spans[i+1].Start, baseOff+min(spans[i+1].End, winSrcLen), ""); mark != nil {
 			mark.set(markerInline)
 		}
 	}
 	quoteLines := map[int]liveQuoteLine{}
 	var coveredLines []bool
-	if strings.Contains(src, "]:") {
-		coveredLines = make([]bool, snap.LineCount())
+	spanLines := winLast - winFirst + 1
+	if strings.Contains(src[:winSrcLen], "]:") {
+		coveredLines = make([]bool, max(1, spanLines))
 	}
 	markCovered := func(first, last int) {
-		for ln := max(0, first); ln <= min(last, len(coveredLines)-1); ln++ {
-			coveredLines[ln] = true
+		lo := max(0, first-winFirst)
+		hi := min(len(coveredLines)-1, last-winFirst)
+		for idx := lo; idx <= hi; idx++ {
+			coveredLines[idx] = true
 		}
 	}
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)
-		if b.Kind == parser.List && b.Ordered && b.Start < b.End {
+		if b.Start >= winSrcLen {
+			break
+		}
+		bEndLocal := min(b.End, winSrcLen)
+		bStart := baseOff + b.Start
+		bEnd := baseOff + bEndLocal
+		if b.Kind == parser.List && b.Ordered && b.Start < bEndLocal {
 			p.orderedLists = append(p.orderedLists, liveLines{
-				first: p.source.LineOf(b.Start),
-				last:  p.source.LineOf(max(b.Start, b.End-1)),
+				first: lineOfLocal(b.Start),
+				last:  lineOfLocal(max(b.Start, bEndLocal-1)),
 			})
 		}
-		if len(coveredLines) > 0 && b.Start < b.End && b.Parent == 0 {
-			markCovered(p.source.LineOf(b.Start), p.source.LineOf(max(b.Start, b.End-1)))
+		if len(coveredLines) > 0 && b.Start < bEndLocal && b.Parent == 0 {
+			markCovered(lineOfLocal(b.Start), lineOfLocal(max(b.Start, bEndLocal-1)))
 		}
-		if b.Start < coveredUntil || b.Start >= b.End && b.Kind != parser.Quote && b.Kind != parser.Heading {
+		if b.Start < coveredUntil || b.Start >= bEndLocal && b.Kind != parser.Quote && b.Kind != parser.Heading {
 			continue
 		}
-		line := p.source.LineOf(b.Start)
+		line := lineOfLocal(b.Start)
 		switch b.Kind {
 		case parser.Heading:
 			lineStart := snap.LineStart(line)
 			lineEnd := snap.LineEnd(line)
-			prefix := liveHeadingPrefix(snap.Slice(b.Start, lineEnd))
+			prefix := liveHeadingPrefix(snap.Slice(bStart, lineEnd))
 			if prefix > 0 {
 				heading := liveHeadingLine{line: line, level: b.Level}
-				prefixStart := headingPrefixStart(snap, line, b.Start)
+				prefixStart := headingPrefixStart(snap, line, bStart)
 				in := d.Inlines(i)
-				prefixEnd := b.Start + prefix
+				prefixEnd := bStart + prefix
 				if len(in) > 0 {
-					prefixEnd = in[0].Start
-					tailStart := in[0].End
+					prefixEnd = baseOff + in[0].Start
+					tailStart := baseOff + in[0].End
 					for _, node := range in[1:] {
-						if node.End > tailStart {
-							tailStart = node.End
+						if baseOff+node.End > tailStart {
+							tailStart = baseOff + node.End
 						}
 					}
-					if tailEnd := snap.LineEnd(p.source.LineOf(b.End)); tailStart < tailEnd && strings.Contains(snap.Slice(tailStart, tailEnd), "#") {
+					if tailEnd := snap.LineEnd(lineOfLocal(bEndLocal)); tailStart < tailEnd && strings.Contains(snap.Slice(tailStart, tailEnd), "#") {
 						p.marker(tailStart, tailEnd, "")
 					}
 				}
@@ -411,8 +497,8 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 					mark.set(markerCaretAfter)
 				}
 				p.headings = append(p.headings, heading)
-			} else if !mdxmd.IsSingleDashSetextHeading(src, b) {
-				lastLine := p.source.LineOf(max(b.Start, b.End-1))
+			} else if !mdxmd.IsSingleDashSetextHeading(src[:winSrcLen], b) {
+				lastLine := lineOfLocal(max(b.Start, bEndLocal-1))
 				underlineLine := lastLine
 				if !isSetextUnderline(snap.Line(underlineLine)) && lastLine+1 < snap.LineCount() && isSetextUnderline(snap.Line(lastLine+1)) {
 					underlineLine = lastLine + 1
@@ -428,14 +514,14 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 				}
 			}
 		case parser.Item:
-			if !listItemRenderable(d, snap, i) {
+			if !listItemRenderable(d, snap, i, baseOff) {
 				continue
 			}
 			list := d.Block(b.Parent)
 			mark := "• "
 			end := b.Start + 1
 			if list.Ordered {
-				for end < b.End && src[end] != '.' && src[end] != ')' {
+				for end < bEndLocal && src[end] != '.' && src[end] != ')' {
 					end++
 				}
 				end++
@@ -446,19 +532,19 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 				mark = orderedListLabel(startNum+ordinals[b.Parent], mdxmd.ListDepth(d, b.Parent), list.Marker)
 				ordinals[b.Parent]++
 			}
-			if end >= b.End || src[end] != ' ' && src[end] != '\t' {
+			if end >= bEndLocal || src[end] != ' ' && src[end] != '\t' {
 				continue
 			}
-			for end < b.End && (src[end] == ' ' || src[end] == '\t') {
+			for end < bEndLocal && (src[end] == ' ' || src[end] == '\t') {
 				end++
 			}
 			task := parser.NoTask
 			taskOffset := -1
-			if b.Task != parser.NoTask && end+3 <= b.End && src[end] == '[' && src[end+2] == ']' {
+			if b.Task != parser.NoTask && end+3 <= bEndLocal && src[end] == '[' && src[end+2] == ']' {
 				task = b.Task
-				taskOffset = end + 1
+				taskOffset = baseOff + end + 1
 				end += 3
-				for end < b.End && (src[end] == ' ' || src[end] == '\t') {
+				for end < bEndLocal && (src[end] == ' ' || src[end] == '\t') {
 					end++
 				}
 			}
@@ -468,12 +554,12 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 				if prefix, _, quoted := nestedQuoteLineContent(snap.Line(line)); quoted {
 					content += len(prefix)
 				}
-				if indent := p.marker(content, b.Start, ""); indent != nil {
+				if indent := p.marker(content, bStart, ""); indent != nil {
 					indent.set(markerCaretAfter)
 				}
 				p.listIndents = append(p.listIndents, liveListIndent{line: line, depth: depth})
 			}
-			replacement := p.marker(b.Start, min(end, b.End), mark)
+			replacement := p.marker(bStart, baseOff+min(end, bEndLocal), mark)
 			if replacement != nil {
 				replacement.set(markerCaretAfter)
 				if list.Ordered {
@@ -495,24 +581,24 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 				}
 			}
 		case parser.Quote:
-			p.collectQuote(snap, d, i, b.Start, b.End, quoteLines, syntheticLists)
+			p.collectQuote(snap, d, i, bStart, bEnd, quoteLines, syntheticLists)
 		case parser.Table:
-			p.table(snap, i)
+			p.table(snap, i, baseOff)
 			i = b.Next - 1
 			continue
 		case parser.FootnoteDefinition:
-			if lineEnd := snap.LineEnd(line); b.Start < lineEnd {
-				head := snap.Slice(b.Start, lineEnd)
+			if lineEnd := snap.LineEnd(line); bStart < lineEnd {
+				head := snap.Slice(bStart, lineEnd)
 				if colon := strings.Index(head, "]:"); colon >= 0 {
-					end := b.Start + colon + 2
-					for end < lineEnd && (src[end] == ' ' || src[end] == '\t') {
+					end := bStart + colon + 2
+					for end < lineEnd && (src[end-baseOff] == ' ' || src[end-baseOff] == '\t') {
 						end++
 					}
 					label := b.Label()
 					if note := noteNumbers[parser.NormalizeLabel(label)]; note > 0 {
 						label = strconv.Itoa(note)
 					}
-					if mark := p.marker(b.Start, end, "["+label+"] "); mark != nil {
+					if mark := p.marker(bStart, end, "["+label+"] "); mark != nil {
 						mark.set(markerCaretAfter | markerHasFootnote)
 						p.ensureExtra(mark).footnote = "[" + label + "]"
 					}
@@ -521,13 +607,13 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 			continue
 		case parser.CodeBlock, parser.MathBlock, parser.HTMLBlock, parser.Frontmatter, parser.ThematicBreak:
 			if b.Kind == parser.CodeBlock {
-				if !liveCodeBlockReady(snap, b) {
+				if !liveCodeBlockReady(snap, b, baseOff) {
 					continue
 				}
-				p.fences = append(p.fences, liveRange{b.Start, snap.LineEnd(p.source.LineOf(b.End)) + 1})
-				firstLine := p.source.LineOf(b.Start)
-				lastLine := p.source.LineOf(max(b.Start, b.End-1))
-				firstText := snap.Slice(b.Start, snap.LineEnd(firstLine))
+				p.fences = append(p.fences, liveRange{bStart, snap.LineEnd(lineOfLocal(bEndLocal)) + 1})
+				firstLine := lineOfLocal(b.Start)
+				lastLine := lineOfLocal(max(b.Start, bEndLocal-1))
+				firstText := snap.Slice(bStart, snap.LineEnd(firstLine))
 				if _, content, quoted := nestedQuoteLineContent(firstText); quoted {
 					firstText = content
 				}
@@ -544,22 +630,22 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 			}
 			images, imageBlock := mdxmd.ExtractImageBlock(d, i)
 			if b.Kind != parser.HTMLBlock || imageBlock || supportedLiveHTML(d.Lines(i)) {
-				end := snap.LineEnd(p.source.LineOf(b.End))
+				end := snap.LineEnd(lineOfLocal(bEndLocal))
 				if b.Kind == parser.HTMLBlock {
-					if n, ok := mdxmd.HTMLContainerEnd(src[b.Start:]); ok {
-						end = snap.LineEnd(p.source.LineOf(b.Start + n))
-						coveredUntil = end
+					if n, ok := mdxmd.HTMLContainerEnd(src[b.Start:winSrcLen]); ok {
+						end = snap.LineEnd(lineOfLocal(b.Start + n))
+						coveredUntil = end - baseOff
 					}
 				}
 				if b.Kind != parser.CodeBlock {
-					firstLine := p.source.LineOf(b.Start)
-					lastLine := p.source.LineOf(max(b.Start, end))
+					firstLine := lineOfLocal(b.Start)
+					lastLine := lineOfLocal(max(b.Start, end-baseOff))
 					for ln := firstLine; ln <= lastLine; ln++ {
 						p.markFullLineHidden(ln)
 					}
 				}
 				p.blocks = append(p.blocks, liveBlock{
-					liveRange: liveRange{b.Start, end}, kind: b.Kind, text: src[b.Start:end],
+					liveRange: liveRange{bStart, end}, kind: b.Kind, text: snap.Slice(bStart, end),
 					images: images, imageOnly: imageBlock,
 				})
 				i = b.Next - 1
@@ -571,33 +657,39 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 		}
 		if b.Kind == parser.Paragraph {
 			if images, ok := mdxmd.ExtractImageBlock(d, i); ok {
-				end := snap.LineEnd(p.source.LineOf(b.End))
-				p.blocks = append(p.blocks, liveBlock{liveRange: liveRange{b.Start, end}, kind: b.Kind, text: src[b.Start:end], images: images, imageOnly: true})
+				end := snap.LineEnd(lineOfLocal(bEndLocal))
+				p.blocks = append(p.blocks, liveBlock{liveRange: liveRange{bStart, end}, kind: b.Kind, text: snap.Slice(bStart, end), images: images, imageOnly: true})
 				continue
 			}
 			if images, imageEnd, ok := mdxmd.ExtractLeadingImageBlock(d, i); ok {
-				end := snap.LineEnd(p.source.LineOf(max(imageEnd-1, b.Start)))
-				p.blocks = append(p.blocks, liveBlock{liveRange: liveRange{b.Start, end}, kind: b.Kind, text: src[b.Start:end], images: images})
-				p.inline(snap, d.Inlines(i), noteNumbers, linkIntern, end)
+				end := snap.LineEnd(lineOfLocal(max(imageEnd-1, b.Start)))
+				p.blocks = append(p.blocks, liveBlock{liveRange: liveRange{bStart, end}, kind: b.Kind, text: snap.Slice(bStart, end), images: images})
+				p.inline(snap, d.Inlines(i), noteNumbers, linkIntern, end-baseOff, baseOff)
 				continue
 			}
 			if needsLiveRichHTMLBlock(d, i) {
-				end := snap.LineEnd(p.source.LineOf(b.End))
-				p.blocks = append(p.blocks, liveBlock{liveRange: liveRange{b.Start, end}, kind: b.Kind, text: src[b.Start:end]})
+				end := snap.LineEnd(lineOfLocal(bEndLocal))
+				p.blocks = append(p.blocks, liveBlock{liveRange: liveRange{bStart, end}, kind: b.Kind, text: snap.Slice(bStart, end)})
 				continue
 			}
-			p.detectDefinitionList(snap, b, line)
+			p.detectDefinitionList(snap, b, line, winFirst, winSrcLen)
 		}
-		p.inline(snap, d.Inlines(i), noteNumbers, linkIntern, 0)
+		p.inline(snap, d.Inlines(i), noteNumbers, linkIntern, 0, baseOff)
 	}
 	if len(syntheticLists) != 0 {
-		p.addSyntheticLists(snap, syntheticLists)
+		p.addSyntheticLists(snap, syntheticLists, winFirst, winLast)
 	}
 	p.finalizeQuotes(snap, quoteLines)
 	if len(coveredLines) > 0 {
-		p.collectLinkRefDefLines(snap, coveredLines)
+		p.collectLinkRefDefLines(snap, coveredLines, winFirst, winLast)
 	}
 	sort.Ints(p.hiddenLines)
+	slices.SortStableFunc(p.markers, func(a, b liveMarker) int {
+		if a.Start != b.Start {
+			return a.Start - b.Start
+		}
+		return a.End - b.End
+	})
 	sort.SliceStable(p.quotes, func(i, j int) bool {
 		if p.quotes[i].last == p.quotes[j].last {
 			return p.quotes[i].first < p.quotes[j].first
@@ -606,7 +698,11 @@ func (p *liveProjection) read(snap editor.Snapshot) {
 	})
 	p.dropBlankLinesInFences(snap)
 	if len(p.blocks) > 0 {
-		p.refDefs = mdxmd.ExtractLinkRefDefs(src)
+		if windowed {
+			p.refDefs = extraRefDefs
+		} else {
+			p.refDefs = mdxmd.ExtractLinkRefDefs(src[:winSrcLen])
+		}
 	}
 	// 行索引仅在投影构建阶段使用，始终及时释放；初次只读加载后也立即释放整棵 AST
 	p.source = mdxmd.SourceIndex{}
@@ -862,10 +958,9 @@ func needsLiveRichHTMLBlock(d *parser.Document, blockIdx int) bool {
 	return false
 }
 
-func (p *liveProjection) collectLinkRefDefLines(snap editor.Snapshot, covered []bool) {
-	n := snap.LineCount()
-	for line := 0; line < n; {
-		if covered[line] {
+func (p *liveProjection) collectLinkRefDefLines(snap editor.Snapshot, covered []bool, winFirst, winLast int) {
+	for line := winFirst; line <= winLast; {
+		if covered[line-winFirst] {
 			line++
 			continue
 		}
@@ -874,15 +969,15 @@ func (p *liveProjection) collectLinkRefDefLines(snap editor.Snapshot, covered []
 			line++
 			continue
 		}
-		for line < n && !covered[line] && strings.TrimSpace(snap.Line(line)) != "" {
+		for line <= winLast && !covered[line-winFirst] && strings.TrimSpace(snap.Line(line)) != "" {
 			p.hiddenLines = append(p.hiddenLines, line)
 			line++
 		}
 	}
 }
 
-func (p *liveProjection) detectDefinitionList(snap editor.Snapshot, b *parser.Block, first int) {
-	last := p.source.LineOf(max(b.Start, b.End-1))
+func (p *liveProjection) detectDefinitionList(snap editor.Snapshot, b *parser.Block, first, winFirst, winSrcLen int) {
+	last := winFirst + p.source.LineOf(min(max(b.Start, b.End-1), winSrcLen))
 	if last <= first {
 		return
 	}
@@ -916,9 +1011,9 @@ func (p *liveProjection) detectDefinitionList(snap editor.Snapshot, b *parser.Bl
 	}
 }
 
-func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes map[string]int, linkIntern map[string]string, from int) {
-	p.collectFormats(in, from)
-	p.collectInlineSyntax(p.doc.Source(), in, from)
+func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes map[string]int, linkIntern map[string]string, from, baseOff int) {
+	p.collectFormats(in, from, baseOff)
+	p.collectInlineSyntax(p.doc.Source(), in, from, baseOff)
 	src := p.doc.Source()
 	for i, node := range in {
 		if node.Start >= node.End || node.End <= from {
@@ -926,8 +1021,8 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 		}
 		switch node.Kind {
 		case parser.Text:
-			p.escapeMarkers(node)
-			p.entityMarkers(node)
+			p.escapeMarkers(node, baseOff)
+			p.entityMarkers(node, baseOff)
 		case parser.Strong, parser.Emphasis, parser.Strikethrough, parser.Link:
 			if node.Kind == parser.Link && node.Dest != "" && !node.Pending {
 				dest := node.Dest
@@ -937,7 +1032,7 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 					dest = strings.Clone(dest)
 					linkIntern[dest] = dest
 				}
-				p.links = append(p.links, liveLink{liveRange{node.Start, node.End}, dest})
+				p.links = append(p.links, liveLink{liveRange{baseOff + node.Start, baseOff + node.End}, dest})
 			}
 			if i+1 < node.Next {
 				childEnd := in[i+1].End
@@ -946,14 +1041,14 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 						childEnd = in[k].End
 					}
 				}
-				inner := liveRange{in[i+1].Start, childEnd}
+				inner := liveRange{baseOff + in[i+1].Start, baseOff + childEnd}
 				if inner.start < inner.end {
 					p.inlineSpans = append(p.inlineSpans, inner)
 				}
-				if mark := p.marker(node.Start, in[i+1].Start, ""); mark != nil {
+				if mark := p.marker(baseOff+node.Start, baseOff+in[i+1].Start, ""); mark != nil {
 					mark.set(markerInline)
 				}
-				if mark := p.marker(childEnd, node.End, ""); mark != nil {
+				if mark := p.marker(baseOff+childEnd, baseOff+node.End, ""); mark != nil {
 					mark.set(markerInline | markerClickAfter)
 				}
 				if node.Kind == parser.Strikethrough {
@@ -961,12 +1056,12 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 				}
 			} else if node.Auto && src[node.Start] == '<' {
 				if node.Start+1 < node.End-1 {
-					p.inlineSpans = append(p.inlineSpans, liveRange{node.Start + 1, node.End - 1})
+					p.inlineSpans = append(p.inlineSpans, liveRange{baseOff + node.Start + 1, baseOff + node.End - 1})
 				}
-				if mark := p.marker(node.Start, node.Start+1, ""); mark != nil {
+				if mark := p.marker(baseOff+node.Start, baseOff+node.Start+1, ""); mark != nil {
 					mark.set(markerInline)
 				}
-				if mark := p.marker(node.End-1, node.End, ""); mark != nil {
+				if mark := p.marker(baseOff+node.End-1, baseOff+node.End, ""); mark != nil {
 					mark.set(markerInline | markerClickAfter)
 				}
 			}
@@ -982,14 +1077,14 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 				innerEnd--
 			}
 			if innerStart < innerEnd {
-				inner := liveRange{innerStart, innerEnd}
+				inner := liveRange{baseOff + innerStart, baseOff + innerEnd}
 				p.codeSpans = append(p.codeSpans, liveCodeSpan{
-					full:  liveRange{node.Start, node.End},
+					full:  liveRange{baseOff + node.Start, baseOff + node.End},
 					inner: inner,
 				})
 				p.inlineSpans = append(p.inlineSpans, inner)
 			}
-			if mark := p.marker(node.Start, innerStart, ""); mark != nil {
+			if mark := p.marker(baseOff+node.Start, baseOff+innerStart, ""); mark != nil {
 				mark.set(markerInline | markerCode)
 				if before, _ := utf8.DecodeLastRuneInString(src[:node.Start]); node.Start > 0 && innerStart < innerEnd {
 					if !unicode.IsSpace(before) {
@@ -997,7 +1092,7 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 					}
 				}
 			}
-			if mark := p.marker(innerEnd, node.End, ""); mark != nil {
+			if mark := p.marker(baseOff+innerEnd, baseOff+node.End, ""); mark != nil {
 				mark.set(markerInline | markerCode | markerClickAfter)
 				if innerStart < innerEnd {
 					if node.End >= len(src) {
@@ -1009,7 +1104,7 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 			}
 		case parser.FootnoteRef:
 			if ord := notes[parser.NormalizeLabel(node.Text)]; ord > 0 {
-				if mark := p.marker(node.Start, node.End, "["+strconv.Itoa(ord)+"]"); mark != nil {
+				if mark := p.marker(baseOff+node.Start, baseOff+node.End, "["+strconv.Itoa(ord)+"]"); mark != nil {
 					mark.set(markerInline)
 				}
 			}
@@ -1017,24 +1112,24 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 			if strings.TrimSpace(node.Dest) == "" {
 				continue
 			}
-			if mark := p.marker(node.Start, node.End, parser.PlainText(in[i+1:node.Next])); mark != nil {
+			if mark := p.marker(baseOff+node.Start, baseOff+node.End, parser.PlainText(in[i+1:node.Next])); mark != nil {
 				mark.set(markerInline | markerImage)
 			}
 		case parser.Math:
 			if liveEscapedMath(src, node) {
-				p.escapeAt(node.Start)
-				p.escapeAt(node.End - 2)
+				p.escapeAt(baseOff + node.Start)
+				p.escapeAt(baseOff + node.End - 2)
 				continue
 			}
-			if !node.Display && snap.LineOf(node.Start) == snap.LineOf(node.End) {
-				if mark := p.marker(node.Start, node.End, node.Text); mark != nil {
+			if !node.Display && snap.LineOf(baseOff+node.Start) == snap.LineOf(baseOff+node.End) {
+				if mark := p.marker(baseOff+node.Start, baseOff+node.End, node.Text); mark != nil {
 					mark.set(markerInline | markerHasFormula)
 					p.ensureExtra(mark).formula = node.Text
 				}
 			}
 		case parser.HTML:
 			if liveInlineTag(node.Text) {
-				if mark := p.marker(node.Start, node.End, ""); mark != nil {
+				if mark := p.marker(baseOff+node.Start, baseOff+node.End, ""); mark != nil {
 					mark.set(markerInline)
 					if strings.HasPrefix(node.Text, "</") {
 						mark.set(markerClickAfter)
@@ -1045,19 +1140,19 @@ func (p *liveProjection) inline(snap editor.Snapshot, in []parser.Inline, notes 
 	}
 }
 
-func (p *liveProjection) collectInlineSyntax(src string, in []parser.Inline, from int) {
+func (p *liveProjection) collectInlineSyntax(src string, in []parser.Inline, from, baseOff int) {
 	for _, node := range in {
 		if node.End <= from {
 			continue
 		}
 		switch node.Kind {
 		case parser.Strong, parser.Emphasis, parser.Strikethrough, parser.Code, parser.Link:
-			p.addInlineSyntax(src, node)
+			p.addInlineSyntax(src, node, baseOff)
 		}
 	}
 }
 
-func (p *liveProjection) addInlineSyntax(src string, node parser.Inline) {
+func (p *liveProjection) addInlineSyntax(src string, node parser.Inline, baseOff int) {
 	if node.Start < 0 || node.End > len(src) || node.Start >= node.End {
 		return
 	}
@@ -1096,8 +1191,8 @@ func (p *liveProjection) addInlineSyntax(src string, node parser.Inline) {
 		return
 	}
 	p.inlineSyntax = append(p.inlineSyntax, liveInlineSyntax{
-		full:    liveRange{node.Start, node.End},
-		content: liveRange{node.Start + open, node.End - close},
+		full:    liveRange{baseOff + node.Start, baseOff + node.End},
+		content: liveRange{baseOff + node.Start + open, baseOff + node.End - close},
 	})
 }
 
@@ -1161,12 +1256,12 @@ func liveLinkContentEnd(src string, node parser.Inline) int {
 
 // collectFormats records the source spans of inline formats so the
 // selection toolbar can show which ones cover the selected text.
-func (p *liveProjection) collectFormats(in []parser.Inline, from int) {
+func (p *liveProjection) collectFormats(in []parser.Inline, from, baseOff int) {
 	for _, node := range in {
 		if node.Start >= node.End || node.End <= from {
 			continue
 		}
-		span := liveRange{node.Start, node.End}
+		span := liveRange{baseOff + node.Start, baseOff + node.End}
 		switch node.Kind {
 		case parser.Strong:
 			p.formats.bold = append(p.formats.bold, liveFormatRange{full: span})
@@ -1181,13 +1276,13 @@ func (p *liveProjection) collectFormats(in []parser.Inline, from int) {
 }
 
 // escapeMarkers hides the backslash of a CommonMark escape in rendered text.
-func (p *liveProjection) escapeMarkers(node parser.Inline) {
+func (p *liveProjection) escapeMarkers(node parser.Inline, baseOff int) {
 	src := p.doc.Source()
 	for i := node.Start; i+1 < node.End; i++ {
 		if src[i] != '\\' || !liveEscapable(src[i+1]) {
 			continue
 		}
-		p.escapeAt(i)
+		p.escapeAt(baseOff + i)
 		i++
 	}
 }
@@ -1199,7 +1294,7 @@ func (p *liveProjection) escapeAt(at int) {
 }
 
 // entityMarkers decodes CommonMark HTML character references in rendered text.
-func (p *liveProjection) entityMarkers(node parser.Inline) {
+func (p *liveProjection) entityMarkers(node parser.Inline, baseOff int) {
 	src := p.doc.Source()
 	for i := node.Start; i < node.End; i++ {
 		if src[i] == '\\' && i+1 < node.End && liveEscapable(src[i+1]) {
@@ -1226,7 +1321,7 @@ func (p *liveProjection) entityMarkers(node parser.Inline) {
 		}
 		raw := src[i : semi+1]
 		if decoded := html.UnescapeString(raw); decoded != raw {
-			if mark := p.marker(i, semi+1, decoded); mark != nil {
+			if mark := p.marker(baseOff+i, baseOff+semi+1, decoded); mark != nil {
 				mark.set(markerInline)
 			}
 			i = semi
@@ -1384,17 +1479,20 @@ func parseListMarkerLine(snap editor.Snapshot, line int) (liveListLine, bool) {
 	return info, true
 }
 
-func recognizedListLines(d *parser.Document, snap editor.Snapshot) map[int]liveListLine {
+func recognizedListLines(d *parser.Document, snap editor.Snapshot, baseOff, winSrcLen int) map[int]liveListLine {
 	lines := map[int]liveListLine{}
 	ordinals := map[int]int{}
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)
-		if b.Kind != parser.Item || !listItemRenderable(d, snap, i) {
+		if b.Start >= winSrcLen {
+			break
+		}
+		if b.Kind != parser.Item || !listItemRenderable(d, snap, i, baseOff) {
 			continue
 		}
-		line := snap.LineOf(b.Start)
+		line := snap.LineOf(baseOff + b.Start)
 		info, ok := parseListMarkerLine(snap, line)
-		if !ok || info.markerStart != b.Start || info.tokenEnd >= b.End {
+		if !ok || info.markerStart != baseOff+b.Start || info.tokenEnd >= baseOff+min(b.End, winSrcLen) {
 			continue
 		}
 		listIdx := b.Parent
@@ -1446,29 +1544,33 @@ func updateListStack(stack *[]liveListStackEntry, info liveListLine) {
 	*stack = s
 }
 
-func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) (map[int]liveSyntheticList, map[int]liveSyntheticListShift) {
+func (p *liveProjection) findSyntheticLists(snap editor.Snapshot, winFirst, winLast, baseOff, winSrcLen int) (map[int]liveSyntheticList, map[int]liveSyntheticListShift) {
 	d := p.doc
-	lineCount := snap.LineCount()
-	recognized := recognizedListLines(d, snap)
-	skip := make([]bool, lineCount)
-	inItem := make([]bool, lineCount)
+	spanLines := max(1, winLast-winFirst+1)
+	recognized := recognizedListLines(d, snap, baseOff, winSrcLen)
+	skip := make([]bool, spanLines)
+	inItem := make([]bool, spanLines)
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)
+		if b.Start >= winSrcLen {
+			break
+		}
+		bEndLocal := min(b.End, winSrcLen)
 		switch b.Kind {
 		case parser.CodeBlock, parser.MathBlock, parser.HTMLBlock, parser.Frontmatter, parser.ThematicBreak:
 			first := p.source.LineOf(b.Start)
-			last := p.source.LineOf(max(b.Start, b.End-1))
-			for ln := first; ln <= last && ln < lineCount; ln++ {
-				skip[ln] = true
+			last := p.source.LineOf(max(b.Start, bEndLocal-1))
+			for rel := first; rel <= last && rel < spanLines; rel++ {
+				skip[rel] = true
 			}
 		case parser.Item:
-			if !listItemRenderable(d, snap, i) {
+			if !listItemRenderable(d, snap, i, baseOff) {
 				continue
 			}
 			first := p.source.LineOf(b.Start)
-			last := p.source.LineOf(max(b.Start, b.End-1))
-			for ln := first; ln <= last && ln < lineCount; ln++ {
-				inItem[ln] = true
+			last := p.source.LineOf(max(b.Start, bEndLocal-1))
+			for rel := first; rel <= last && rel < spanLines; rel++ {
+				inItem[rel] = true
 			}
 		}
 	}
@@ -1476,7 +1578,8 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) (map[int]liveS
 	quoteDepth := 0
 	out := map[int]liveSyntheticList{}
 	shifts := map[int]liveSyntheticListShift{}
-	for line, text := range p.source.Lines {
+	for rel, text := range p.source.Lines {
+		line := winFirst + rel
 		prefix, qd, _, quoted := quoteLinePrefix(text)
 		if qd != quoteDepth {
 			stack = stack[:0]
@@ -1508,8 +1611,8 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) (map[int]liveS
 			updateListStack(&stack, info)
 			continue
 		}
-		if skip[line] {
-			if len(stack) > 0 && !inItem[line] {
+		if rel < len(skip) && skip[rel] {
+			if len(stack) > 0 && (rel >= len(inItem) || !inItem[rel]) {
 				top := stack[len(stack)-1]
 				if liveLineIndentCols(text, contentRel) < top.contentIndent {
 					stack = stack[:0]
@@ -1611,7 +1714,7 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) (map[int]liveS
 		}
 		if len(stack) > 0 {
 			top := stack[len(stack)-1]
-			if !inItem[line] && liveLineIndentCols(text, contentRel) < top.contentIndent {
+			if (rel >= len(inItem) || !inItem[rel]) && liveLineIndentCols(text, contentRel) < top.contentIndent {
 				stack = stack[:0]
 			}
 		}
@@ -1619,8 +1722,8 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot) (map[int]liveS
 	return out, shifts
 }
 
-func (p *liveProjection) addSyntheticLists(snap editor.Snapshot, lists map[int]liveSyntheticList) {
-	for line := 0; line < snap.LineCount(); line++ {
+func (p *liveProjection) addSyntheticLists(snap editor.Snapshot, lists map[int]liveSyntheticList, winFirst, winLast int) {
+	for line := winFirst; line <= winLast; line++ {
 		info, ok := lists[line]
 		if !ok {
 			continue
@@ -1657,18 +1760,19 @@ func (p *liveProjection) addSyntheticLists(snap editor.Snapshot, lists map[int]l
 // listItemRenderable reports whether an item may render as a list:
 // top-level items must sit flush at the content edge with no leading spaces,
 // while nested items require a renderable parent item.
-func listItemRenderable(d *parser.Document, snap editor.Snapshot, itemIdx int) bool {
+func listItemRenderable(d *parser.Document, snap editor.Snapshot, itemIdx, baseOff int) bool {
 	b := d.Block(itemIdx)
 	if b.Kind != parser.Item {
 		return false
 	}
-	line := snap.LineOf(b.Start)
+	bStart := baseOff + b.Start
+	line := snap.LineOf(bStart)
 	text := snap.Line(line)
 	content := 0
 	if prefix, _, _, ok := quoteLinePrefix(text); ok {
 		content = len(prefix)
 	}
-	rel := b.Start - snap.LineStart(line)
+	rel := bStart - snap.LineStart(line)
 	if rel < content || rel > len(text) || strings.Trim(text[content:rel], " \t") != "" {
 		return false
 	}
@@ -1677,7 +1781,7 @@ func listItemRenderable(d *parser.Document, snap editor.Snapshot, itemIdx int) b
 		return false
 	}
 	if list.Parent > 0 && d.Block(list.Parent).Kind == parser.Item {
-		return listItemRenderable(d, snap, list.Parent)
+		return listItemRenderable(d, snap, list.Parent, baseOff)
 	}
 	return rel == content
 }
@@ -1688,7 +1792,7 @@ func listPrevSiblingItem(d *parser.Document, snap editor.Snapshot, block int) (i
 	item := d.Block(block)
 	prev := 0
 	for i := item.Parent + 1; i < block; i++ {
-		if b := d.Block(i); b.Parent == item.Parent && b.Kind == parser.Item && listItemRenderable(d, snap, i) {
+		if b := d.Block(i); b.Parent == item.Parent && b.Kind == parser.Item && listItemRenderable(d, snap, i, 0) {
 			prev = i
 		}
 	}
@@ -1713,7 +1817,7 @@ func listPrevSiblingItem(d *parser.Document, snap editor.Snapshot, block int) (i
 	}
 	lastItem := 0
 	for i := range d.Children(prevSibling) {
-		if d.Block(i).Kind == parser.Item && listItemRenderable(d, snap, i) {
+		if d.Block(i).Kind == parser.Item && listItemRenderable(d, snap, i, 0) {
 			lastItem = i
 		}
 	}
@@ -1780,8 +1884,8 @@ func listUnindentNumber(d *parser.Document, block int) int {
 }
 
 // liveCodeBlockReady keeps a fence as source until its closing fence exists.
-func liveCodeBlockReady(snap editor.Snapshot, block *parser.Block) bool {
-	first := snap.LineOf(block.Start)
+func liveCodeBlockReady(snap editor.Snapshot, block *parser.Block, baseOff int) bool {
+	first := snap.LineOf(baseOff + block.Start)
 	line := snap.Line(first)
 	if _, content, quoted := nestedQuoteLineContent(line); quoted {
 		line = content
@@ -1790,7 +1894,7 @@ func liveCodeBlockReady(snap editor.Snapshot, block *parser.Block) bool {
 	if !fenced {
 		return true
 	}
-	last := snap.LineOf(max(block.Start, block.End-1))
+	last := snap.LineOf(max(baseOff+block.Start, baseOff+block.End-1))
 	for line := first + 1; line <= last; line++ {
 		text := snap.Line(line)
 		if _, content, quoted := nestedQuoteLineContent(text); quoted {
@@ -1819,7 +1923,7 @@ func (p *liveProjection) markFullLineHidden(line int) {
 	p.fullLineHidden[line] = true
 }
 
-func (p *liveProjection) table(snap editor.Snapshot, table int) {
+func (p *liveProjection) table(snap editor.Snapshot, table, baseOff int) {
 	d := p.doc
 	source := d.Source()
 	tableBlock := d.Block(table)
@@ -1827,7 +1931,7 @@ func (p *liveProjection) table(snap editor.Snapshot, table int) {
 	var rows []liveTableRow
 	for r := range d.Children(table) {
 		row := d.Block(r)
-		line := snap.LineOf(row.Start)
+		line := snap.LineOf(baseOff + row.Start)
 		if last >= 0 && line > last+1 {
 			for dl := last + 1; dl < line; dl++ {
 				p.markFullLineHidden(dl)
@@ -1835,7 +1939,8 @@ func (p *liveProjection) table(snap editor.Snapshot, table int) {
 			p.marker(snap.LineStart(last+1), snap.LineStart(line), "")
 		}
 		last = line
-		view := liveTableRow{liveRange: liveRange{row.Start, snap.LineEnd(line)}, header: row.Header}
+		view := liveTableRow{liveRange: liveRange{baseOff + row.Start, snap.LineEnd(line)}, header: row.Header}
+		viewEndLocal := view.end - baseOff
 		column := 0
 		for c := range d.Children(r) {
 			b := d.Block(c)
@@ -1844,7 +1949,7 @@ func (p *liveProjection) table(snap editor.Snapshot, table int) {
 				align = tableBlock.Align[column]
 			}
 			start, end := b.Start, b.End
-			if start == b.End && start > row.Start && start < view.end && source[start] == '|' {
+			if start == b.End && start > row.Start && start < viewEndLocal && source[start] == '|' {
 				// Keep one padding character as the editable range of an empty cell.
 				if ch := source[start-1]; ch == ' ' || ch == '\t' {
 					start--
@@ -1852,29 +1957,38 @@ func (p *liveProjection) table(snap editor.Snapshot, table int) {
 			}
 			if b.Start < b.End {
 				// 保留用户键入的尾随空格，最后一个空格仍作为竖线前的排版间隔
-				for end < view.end && (source[end] == ' ' || source[end] == '\t') {
+				for end < viewEndLocal && (source[end] == ' ' || source[end] == '\t') {
 					end++
 				}
-				if end > b.End && end < view.end && source[end] == '|' {
+				if end > b.End && end < viewEndLocal && source[end] == '|' {
 					end--
 				}
 			}
 			inlines := d.Inlines(c)
-			p.collectFormats(inlines, 0)
-			p.collectInlineSyntax(source, inlines, 0)
+			p.collectFormats(inlines, 0, baseOff)
+			p.collectInlineSyntax(source, inlines, 0, baseOff)
+			if baseOff != 0 && len(inlines) > 0 {
+				shifted := make([]parser.Inline, len(inlines))
+				copy(shifted, inlines)
+				for k := range shifted {
+					shifted[k].Start += baseOff
+					shifted[k].End += baseOff
+				}
+				inlines = shifted
+			}
 			displayEnd := end
-			if start == end && end < view.end && source[end] == '|' {
+			if start == end && end < viewEndLocal && source[end] == '|' {
 				// 相邻竖线之间没有源字符，借分隔符排出这个空单元格
 				displayEnd++
 			}
 			view.cells = append(view.cells, liveTableCell{
-				liveRange: liveRange{start, end}, displayEnd: displayEnd, inlines: inlines, align: align, empty: b.Start == b.End,
+				liveRange: liveRange{baseOff + start, baseOff + end}, displayEnd: baseOff + displayEnd, inlines: inlines, align: align, empty: b.Start == b.End,
 			})
 			column++
 		}
 		rows = append(rows, view)
 	}
-	if last == snap.LineOf(d.Block(table).Start) && last+1 < snap.LineCount() {
+	if last == snap.LineOf(baseOff+d.Block(table).Start) && last+1 < snap.LineCount() {
 		p.markFullLineHidden(last + 1)
 		p.marker(snap.LineStart(last+1), snap.LineStart(last+2), "")
 	}

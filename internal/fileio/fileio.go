@@ -106,9 +106,28 @@ func ReadFile(path string) (ReadResult, error) {
 	if err != nil {
 		return ReadResult{}, err
 	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return ReadResult{}, err
+	var data []byte
+	if size := info.Size(); size >= 0 && size <= 512<<20 {
+		// 按文件实际大小预分配，避免 io.ReadAll 多次倍增扩容
+		buf := make([]byte, size+1)
+		n, rerr := io.ReadFull(f, buf)
+		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+			return ReadResult{}, rerr
+		}
+		if int64(n) == size+1 {
+			tail, terr := io.ReadAll(f)
+			if terr != nil {
+				return ReadResult{}, terr
+			}
+			data = append(buf, tail...)
+		} else {
+			data = buf[:n]
+		}
+	} else {
+		data, err = io.ReadAll(f)
+		if err != nil {
+			return ReadResult{}, err
+		}
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
 		return ReadResult{}, ErrBinaryFile
