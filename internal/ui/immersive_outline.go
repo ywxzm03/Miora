@@ -528,6 +528,7 @@ func immersiveOutlineView(
 								return
 							}
 							activeOrd := tab.ActiveHeading.Peek()
+							reveal := lensReveal.Peek()
 							clippedTop := start > 0
 							clippedBottom := end < len(rows)
 
@@ -548,7 +549,8 @@ func immersiveOutlineView(
 								heightMix := energy
 								if active {
 									extra = max(extra, 10)
-									colorMix = 1
+									// 预览其他章节时当前章节柔和退为深灰次焦点，移出刻度条后平滑恢复主色
+									colorMix = max(energy, 1-0.48*reveal*(1-energy))
 									heightMix = 1
 								}
 
@@ -569,19 +571,6 @@ func immersiveOutlineView(
 									H: h,
 								}
 								p.Fill(rect, col, h/2)
-
-								// 预览其他章节时，在当前所在章节刻度左侧柔和浮现微点锚定位置
-								if active && hoverActive && energy < 0.75 {
-									const dotSize float32 = 2.5
-									dotAlpha := float32(0.75) * (1 - energy)
-									dot := ui.Rect{
-										X: leftEdge - 6,
-										Y: slotTop + (immersiveTickStep-dotSize)/2,
-										W: dotSize,
-										H: dotSize,
-									}
-									p.Fill(dot, appPalette.TextPrimary.Alpha(dotAlpha), dotSize/2)
-								}
 							}
 						})
 
@@ -593,6 +582,7 @@ func immersiveOutlineView(
 						_ = window.Get()
 						_ = tab.ActiveHeading.Get()
 						_ = hoveredIdx.Get()
+						_ = lensReveal.Get()
 						_ = manualWindowStart.Get()
 						tickEl.Repaint()
 					})
