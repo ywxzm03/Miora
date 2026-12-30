@@ -157,28 +157,6 @@ func tickWaveEnergy(slot int, pointerY float32) float32 {
 	return float32(v)
 }
 
-func lerpByte(a, b uint8, t float32) uint8 {
-	return uint8(math.Round(float64(a) + (float64(b)-float64(a))*float64(t)))
-}
-
-func tickInterpolatedColor(t float32) s.Color {
-	t = max(0, min(1, t))
-	// 浅色 #C6C6CC -> #2C2C31，深色 #484850 -> #F5F5F7
-	light := s.RGBA(
-		lerpByte(0xC6, 0x2C, t),
-		lerpByte(0xC6, 0x2C, t),
-		lerpByte(0xCC, 0x31, t),
-		1,
-	)
-	dark := s.RGBA(
-		lerpByte(0x48, 0xF5, t),
-		lerpByte(0x48, 0xF5, t),
-		lerpByte(0x50, 0xF7, t),
-		1,
-	)
-	return s.LightDark(light, dark)
-}
-
 type reelState struct {
 	center int
 	frac   float32
@@ -226,7 +204,6 @@ func immersiveOutlineView(
 		smoothFloatSlot float32
 		smoothAnchorY   float32
 		reelInitialized bool
-		lastFrameAt     time.Time
 		repaintTicks    func()
 	)
 
@@ -261,12 +238,9 @@ func immersiveOutlineView(
 		}
 
 		dt := 1.0 / 60.0
-		if !lastFrameAt.IsZero() {
-			if d := f.Now.Sub(lastFrameAt).Seconds(); d > 0 && d < 0.1 {
-				dt = d
-			}
+		if d := f.Delta.Seconds(); d > 0 && d < 0.1 {
+			dt = d
 		}
-		lastFrameAt = f.Now
 
 		reduceMotion := c.Preferences().ReduceMotion
 		riseAlpha := float32(1 - math.Exp(-immersiveWaveRiseRate*dt))
@@ -318,16 +292,12 @@ func immersiveOutlineView(
 		if repaintTicks != nil {
 			repaintTicks()
 		}
-		if !stillMoving {
-			lastFrameAt = time.Time{}
-		}
 		return stillMoving
 	})
 	motionLoop.Stop()
 	ui.OnCleanup(motionLoop.Stop)
 
 	startMotion := func() {
-		lastFrameAt = time.Time{}
 		motionLoop.Start()
 	}
 
@@ -534,6 +504,10 @@ func immersiveOutlineView(
 
 							leftEdge := r.X + immersiveTickLeftInset
 							topY := r.Y + (r.H-float32(visible)*immersiveTickStep)/2
+							// 在绘制期按当前主题解析起止色再混色，避免逐帧分配全局 LightDark 槽位导致溢出闪烁
+							th := p.Theme()
+							tickBase := th.Resolve(appPalette.OutlineTick)
+							tickPeak := th.Resolve(appPalette.TextPrimary)
 
 							for slot := range visible {
 								i := start + slot
@@ -556,7 +530,7 @@ func immersiveOutlineView(
 
 								w := immersiveTickBaseWidth(row.Depth) + extra
 								h := immersiveTickHeight + (immersiveTickActiveHeight-immersiveTickHeight)*heightMix
-								col := tickInterpolatedColor(colorMix)
+								col := tickBase.Mix(tickPeak, colorMix)
 								if !active && energy < 0.7 {
 									if edge := tickEdgeAlpha(slot, visible, clippedTop, clippedBottom); edge < 1 {
 										col = col.Alpha(edge + (1-edge)*energy)
@@ -656,13 +630,16 @@ func immersiveReelRow(
 				s.Padding(2, 6),
 				s.Radius(6),
 				s.MaxWidth(maxWidth),
+				s.Opacity(func() float32 {
+					d := dist()
+					return max(0, min(1, (1.65-d)/0.55))
+				}),
 				s.Background(appPalette.EditorBg.Alpha(0.94)),
 			).Children(func() {
 				ui.Text(text).Style(s.Dynamic(func() s.Attr {
 					d := dist()
 					focus := float32(math.Exp(-float64(d*d) / (2 * 0.78 * 0.78)))
-					edgeFade := max(0, min(1, (1.65-d)/0.55))
-					alpha := (0.16 + 0.84*focus) * edgeFade
+					alpha := 0.16 + 0.84*focus
 					w := s.Weight(400)
 					if d < 0.45 {
 						w = s.Weight(500)

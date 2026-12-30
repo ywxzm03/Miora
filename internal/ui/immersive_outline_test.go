@@ -299,3 +299,66 @@ func TestImmersiveOutlineLongDocWheelScrollsTickWindow(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestImmersiveOutlineDarkSweepNoLightFallbackFlicker(t *testing.T) {
+	var b strings.Builder
+	for i := 1; i <= 12; i++ {
+		fmt.Fprintf(&b, "## 章节 %02d\n\n正文段落。\n\n", i)
+	}
+	path := filepath.Join(t.TempDir(), "dark-sweep.md")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	t.Cleanup(a.Shutdown)
+	a.UpdateGeneralConfig(func(c *settings.GeneralConfig) { c.Theme = settings.ThemeDark })
+
+	tt := ui.NewTester(NewView(a), DefaultWindowWidth, 700)
+	t.Cleanup(tt.Close)
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool {
+		tab := a.ActiveTab()
+		return tab != nil && len(tab.Outline.Peek().Items) == 12
+	})
+
+	a.ToggleImmersiveMode()
+	tt.Advance(workspaceMotion.Duration + 40*time.Millisecond)
+
+	tickBounds, ok := tt.Find("目录")
+	if !ok {
+		t.Fatal("missing immersive outline ticks in dark mode")
+	}
+
+	// 连续扫过超过全局 LightDark 上限（224）的帧步，校验深色刻度始终高亮，不回退成浅色深灰导致闪烁
+	topY := tickBounds.Y + tickSlotCenterY(0)
+	bottomY := tickBounds.Y + tickSlotCenterY(11)
+	for step := range 260 {
+		frac := float32(step%130) / 129.0
+		if step >= 130 {
+			frac = 1 - frac
+		}
+		y := topY + (bottomY-topY)*frac
+		tt.MoveTo(ui.Point{X: 18, Y: y})
+		tt.Advance(16 * time.Millisecond)
+	}
+
+	// 停在第 6 条刻度并稳定后，刻度中心像素应明显亮于背景（绝不是浅色主题的 #2C2C31）
+	targetY := tickBounds.Y + tickSlotCenterY(5)
+	tt.MoveTo(ui.Point{X: 18, Y: targetY})
+	tt.Advance(220 * time.Millisecond)
+	img := tt.Image()
+	var maxLuma uint8
+	for y := int(targetY) - 2; y <= int(targetY)+2; y++ {
+		for x := int(immersiveTickLeftInset); x < int(immersiveTickLeftInset)+24; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R > maxLuma {
+				maxLuma = c.R
+			}
+		}
+	}
+	if maxLuma < 200 {
+		t.Fatalf("dark hovered tick peak luminance = %d, want >= 200 (must not fall back to light color)", maxLuma)
+	}
+	assertNoReactiveIssues(t, tt)
+}
