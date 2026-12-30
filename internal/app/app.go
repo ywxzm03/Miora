@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -510,6 +511,24 @@ func (a *App) SelectTab(id string) {
 	if err := a.workspace.EnsurePathVisible(tab.Path); err == nil {
 		a.RebuildFileRows()
 	}
+}
+
+// MoveTab 将标签从 fromIdx 移动到 toIdx，保持其他标签相对顺序不变
+func (a *App) MoveTab(fromIdx, toIdx int) bool {
+	tabs := a.Tabs.Peek()
+	if fromIdx == toIdx || fromIdx < 0 || fromIdx >= len(tabs) || toIdx < 0 || toIdx >= len(tabs) {
+		return false
+	}
+	next := slices.Clone(tabs)
+	moved := next[fromIdx]
+	if fromIdx < toIdx {
+		copy(next[fromIdx:toIdx], next[fromIdx+1:toIdx+1])
+	} else {
+		copy(next[toIdx+1:fromIdx+1], next[toIdx:fromIdx])
+	}
+	next[toIdx] = moved
+	a.Tabs.Set(next)
+	return true
 }
 
 // SelectAdjacentTab selects the tab at offset from the active tab in the tab strip.

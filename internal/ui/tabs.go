@@ -115,6 +115,11 @@ var headerControlsMotion = s.Of(
 
 func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func() float32) {
 	isActive := ui.NewSelector(a.ActiveTabID)
+	scroll := ui.NewScrollState()
+	drag := newTabDragController(a, scroll)
+	var wheelGoalX float32
+	ui.OnCleanup(drag.stopEdgeScroll)
+
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(headerGap), s.Align(s.Center), headerControlsMotion).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 			if len(a.Tabs.Peek()) <= 1 || p.Preferences().ReduceTransparency {
@@ -124,19 +129,55 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 			if r.W <= fadeW*2 {
 				return
 			}
-			p.FillGradient(ui.Rect{X: r.X + r.W - fadeW, Y: r.Y, W: fadeW, H: r.H}, ui.LinearGradient{
-				From: appPalette.EditorBg.Alpha(0), To: appPalette.EditorBg, Angle: 90,
-			}, 0)
+			scrollX, maxX := scroll.X(), scroll.MaxX()
+			if scrollX > 1 {
+				p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: fadeW, H: r.H}, ui.LinearGradient{
+					From: appPalette.EditorBg, To: appPalette.EditorBg.Alpha(0), Angle: 90,
+				}, 0)
+			}
+			if maxX > 1 && scrollX < maxX-1 {
+				p.FillGradient(ui.Rect{X: r.X + r.W - fadeW, Y: r.Y, W: fadeW, H: r.H}, ui.LinearGradient{
+					From: appPalette.EditorBg.Alpha(0), To: appPalette.EditorBg, Angle: 90,
+				}, 0)
+			}
 		}).Children(func() {
-			ui.Row().Role(ui.RoleTabList).Scrollbars(false).Style(
+			ui.Row().Ref(&drag.stripEl).Role(ui.RoleTabList).Scrollbars(false).TrackScroll(scroll).OnScroll(func(ev ui.ScrollEvent) bool {
+				// 拖拽排序期间锁住滚轮，避免误滚打断手势
+				if drag.isDragging() {
+					return true
+				}
+				// 触控板双指横向滑动交给原生 ScrollX 处理，保留系统惯性
+				if ev.DX != 0 {
+					return false
+				}
+				// 鼠标纯垂直滚轮自动转为标签条横向平滑滚动
+				if ev.DY == 0 || scroll.MaxX() <= 0 {
+					return false
+				}
+				baseX := scroll.X()
+				if scroll.Scrolling() {
+					baseX = wheelGoalX
+				}
+				target := min(scroll.MaxX(), max(0, baseX+ev.DY))
+				wheelGoalX = target
+				if target == scroll.X() {
+					return true
+				}
+				if ev.Precise {
+					scroll.ScrollTo(target, 0)
+				} else {
+					scroll.ScrollTo(target, 0, tabWheelScrollMotion)
+				}
+				return true
+			}).Style(
 				s.Width(s.Fill),
 				s.Height(s.Fill),
-				s.Gap(3),
+				s.Gap(tabListGap),
 				s.Align(s.Center),
 				s.Overflow(s.ScrollX),
 			).Children(func() {
 				ui.For(a.Tabs, func(tab *app.Tab) string { return tab.ID }, func(tab *app.Tab) {
-					tabItemView(a, tab, isActive, tabWidth)
+					tabItemView(a, tab, isActive, tabWidth, drag)
 				})
 				ui.Box().DragWindow().Style(s.Grow(1), s.MinWidth(24), s.Height(s.Fill))
 			})
@@ -185,30 +226,64 @@ func immersiveToggleButton(a *app.App, exit bool) {
 	})
 }
 
-var tabSlide = ui.Animate(&ui.Transition{
-	Position:  true,
-	Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
-})
-
-func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWidth func() float32) {
+func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWidth func() float32, drag *tabDragController) {
 	c := ui.Current()
 	hovered := ui.NewSignal(false)
 	closeHovered := ui.NewSignal(false)
+	dragX := ui.NewAnimated(0, tabDragReleaseSpring)
+	item := &tabDragItem{dragX: dragX}
+	var closeEl ui.Element
+
+	ui.Watch(dragX.Settled, func(settled, _ bool) {
+		if settled {
+			drag.onSettled(tab.ID)
+		}
+	})
+	ui.OnCleanup(func() {
+		drag.unregister(tab.ID, item)
+	})
+
 	displayTitle := ui.NewMemo(func() string {
 		return fitTabTitle(c, tab.Title, max(1, tabWidth()-tabChromeWidth))
 	})
-	ui.Row().Role(ui.RoleTab).Label(l10n.F("标签 %s", tab.Title)).Style(tabSlide, s.Dynamic(func() s.Attr {
-		base := s.Of(
-			s.Height(28),
-			s.Padding(0, tabPaddingRight, 0, tabPaddingLeft),
-			s.Gap(tabItemGap),
-			s.Align(s.Center),
-			s.Radius(appPalette.RowRadius),
-			s.NoShrink(true),
-			s.Cursor(s.CursorPointer),
-		)
-		return selectablePillStyle(isActive.Is(tab.ID), base)
-	})).OnHover(hovered.Set).PopoverMenu(func(m *ui.Menu) {
+	ui.Row().Ref(&item.el).Role(ui.RoleTab).Label(l10n.F("标签 %s", tab.Title)).Style(
+		ui.LivePose(ui.AnimatedPose{X: dragX}),
+		s.Dynamic(func() s.Attr {
+			dragging := drag.isDraggingID(tab.ID)
+			elevated := drag.isElevatedID(tab.ID)
+			base := s.Of(
+				s.Height(28),
+				s.Padding(0, tabPaddingRight, 0, tabPaddingLeft),
+				s.Gap(tabItemGap),
+				s.Align(s.Center),
+				s.Radius(appPalette.RowRadius),
+				s.BorderWidth(1),
+				s.BorderStyle(s.Solid),
+				s.BorderColor(s.Transparent),
+				s.NoShrink(true),
+				s.Cursor(s.CursorPointer),
+			)
+			if dragging {
+				return s.Of(
+					base,
+					s.Background(tabDragBg),
+					s.BorderColor(appPalette.PopoverBorder),
+					s.TextColor(appPalette.TextPrimary),
+					s.Cursor(s.CursorGrabbing),
+					s.ZIndex(tabDragActiveZIndex),
+					tabDragElevation,
+					ui.Animate(tabDragStyleTransition),
+				)
+			}
+			styled := selectablePillStyle(isActive.Is(tab.ID), base)
+			if elevated {
+				return s.Of(styled, s.ZIndex(tabDragSettlingZIndex), ui.Animate(tabDragStyleTransition))
+			}
+			return s.Of(styled, ui.Animate(tabSlideSpring))
+		}),
+	).OnHover(hovered.Set).OnPointer(func(ev ui.PointerEvent) {
+		drag.handlePointer(tab.ID, &closeEl, ev)
+	}).PopoverMenu(func(m *ui.Menu) {
 		stylePopoverMenu(m)
 		if !a.IsNotePath(tab.Path) {
 			m.Item(l10n.T("导入到笔记")).OnClick(func() { a.ImportPath(tab.Path) })
@@ -216,8 +291,12 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 		}
 		m.Item(l10n.T("关闭标签页")).OnClick(func() { a.RequestCloseTab(tab.ID) })
 	}).OnClick(func() {
+		if drag.consumeSuppressedClick(tab.ID) {
+			return
+		}
 		a.SelectTab(tab.ID)
 	}).Children(func() {
+		drag.register(tab.ID, item)
 		ui.Box().Style(
 			s.Width(tabIconWidth),
 			s.Height(16),
@@ -229,7 +308,9 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			ui.Show(tab.Dirty, func() {
 				ui.Box().Style(s.Dynamic(func() s.Attr {
 					ring := appPalette.EditorBg
-					if isActive.Is(tab.ID) {
+					if drag.isDraggingID(tab.ID) {
+						ring = tabDragBg
+					} else if isActive.Is(tab.ID) {
 						ring = appPalette.SelectionBg
 					}
 					return s.Of(
@@ -277,7 +358,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			})
 		})
 
-		ui.Box().Label(l10n.F("关闭 %s", tab.Title)).Role(ui.RoleButton).Style(
+		ui.Box().Ref(&closeEl).Label(l10n.F("关闭 %s", tab.Title)).Role(ui.RoleButton).Style(
 			s.Width(tabCloseWidth),
 			s.Height(18),
 			s.Radius(5),
