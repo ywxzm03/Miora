@@ -73,7 +73,7 @@ func fileTreePillStyle(selected bool, base s.Attr) s.Attr {
 		base,
 		fileTreeRowColorTransition,
 		s.Background(s.Transparent),
-		s.TextColor(appPalette.TextSecondary),
+		s.TextColor(appPalette.SidebarText),
 		s.Hover(s.Background(appPalette.HoverBg), s.TextColor(appPalette.TextPrimary)),
 		s.Pressed(s.Background(appPalette.PressedBg), s.TextColor(appPalette.TextPrimary)),
 	)
@@ -602,7 +602,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 				})
 				ui.Box().Style(s.Width(3), s.Height(1), s.NoShrink(true))
 				if rowData.Section == workspace.SectionTemp {
-					ui.Icon(iconFolderOutline).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
+					ui.Icon(iconFolderOutline).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.RowSubtitle), s.NoShrink(true))
 				} else {
 					ui.Icon(iconFolder).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
 				}
@@ -711,7 +711,7 @@ func revealSelectedRow(el ui.Element, selected func() bool) {
 func fileDocumentIcon(section workspace.Section) {
 	st := s.Of(s.Width(15), s.Height(15), s.NoShrink(true))
 	if section == workspace.SectionTemp {
-		st = s.Of(st, s.TextColor(appPalette.TextMuted))
+		st = s.Of(st, s.TextColor(appPalette.RowSubtitle))
 	}
 	ui.Icon(iconDoc).Style(st)
 }

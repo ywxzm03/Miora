@@ -21,7 +21,7 @@ func workspaceEmptyView() {
 		ui.Icon(iconEmptyHash).Style(
 			s.Width(72),
 			s.Height(72),
-			s.TextColor(s.LightDark(s.RGBA(44, 44, 49, 0.09), s.RGBA(236, 238, 242, 0.10))),
+			s.TextColor(s.LightDark(s.RGBA(44, 44, 49, 0.09), s.RGBA(250, 250, 250, 0.08))),
 		)
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(18), s.Opacity(0.72)).Children(func() {

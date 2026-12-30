@@ -119,7 +119,7 @@ func outlineRowView(a *app.App, vb *viewBridge, row mdxmd.OutlineRow, isActive *
 			if isActive.Is(ord) {
 				return s.Of(base, s.TextColor(appPalette.TextPrimary))
 			}
-			return selectablePillStyle(false, base)
+			return s.Of(base, selectionHoverBackground, selectionPressBackground, s.TextColor(appPalette.SidebarText))
 		})).OnClick(func() {
 			vb.jumpOutline(a, ord)
 		}).Children(func() {

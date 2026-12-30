@@ -192,10 +192,10 @@ func TestFindMatchHighlightsLightAndDarkThemes(t *testing.T) {
 		{
 			name:          "dark",
 			theme:         settings.ThemeDark,
-			matchFill:     color.RGBA{R: 0x12, G: 0x49, B: 0x57, A: 0xFF},
-			matchBorder:   color.RGBA{R: 0x1E, G: 0x75, B: 0x8A, A: 0xFF},
-			currentFill:   color.RGBA{R: 0x21, G: 0x42, B: 0x83, A: 0xFF},
-			currentBorder: color.RGBA{R: 0xCE, G: 0xD0, B: 0xD5, A: 0xFF},
+			matchFill:     color.RGBA{R: 0x4A, G: 0x3F, B: 0x1A, A: 0xFF},
+			matchBorder:   color.RGBA{R: 0x78, G: 0x64, B: 0x26, A: 0xFF},
+			currentFill:   color.RGBA{R: 0x23, G: 0x49, B: 0x7D, A: 0xFF},
+			currentBorder: color.RGBA{R: 0xD4, G: 0xD4, B: 0xD4, A: 0xFF},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

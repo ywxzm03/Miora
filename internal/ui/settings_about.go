@@ -116,7 +116,7 @@ func aboutBrandHero() {
 		ui.Text(l10n.T("一款简约，轻量，且优雅的本地 Markdown 编辑器")).Style(
 			s.MarginTop(5),
 			s.FontSize(13),
-			s.TextColor(appPalette.TextMuted),
+			s.TextColor(appPalette.RowSubtitle),
 			s.NoWrap(true),
 		)
 	})
@@ -158,7 +158,7 @@ func aboutGitHubRow(onClick func()) {
 			)
 			ui.Text(l10n.T("查看项目源码与版本发布")).Style(
 				s.FontSize(12),
-				s.TextColor(appPalette.TextMuted),
+				s.TextColor(appPalette.RowSubtitle),
 			)
 		})
 		ui.Icon(iconExternalLink).Style(

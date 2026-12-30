@@ -31,6 +31,9 @@ type palette struct {
 	TextPrimary          s.Color
 	TextSecondary        s.Color
 	TextMuted            s.Color
+	SidebarText          s.Color
+	SectionTitle         s.Color
+	RowSubtitle          s.Color
 	HeaderIcon           s.Color
 	OutlineToggleIcon    s.Color
 	Chevron              s.Color
@@ -39,6 +42,9 @@ type palette struct {
 	OutlineTick          s.Color
 	DirtyDot             s.Color
 	BorderSubtle         s.Color
+	CardBorder           s.Color
+	HeaderDivider        s.Color
+	SidebarDivider       s.Color
 	Hairline             s.Color
 	ButtonBorder         s.Color
 	ButtonBorderHover    s.Color
@@ -69,51 +75,57 @@ type palette struct {
 }
 
 var appPalette = palette{
-	SidebarBg:            ld("#F8F8FA", "#161618"),
-	EditorBg:             ld("#FFFFFF", "#1C1C1E"),
-	CardBg:               ld("#FBFBFC", "#222224"),
-	SurfaceElevated:      ld("#FFFFFF", "#262629"),
-	ControlBg:            ld("#FFFFFF", "#2C2C2E"),
-	ControlHoverBg:       ld("#FAFAFC", "#343437"),
-	ControlPressedBg:     ld("#EFEFF3", "#3D3D41"),
-	PillBg:               ld("#EAEAEF", "#2A2A2E"),
-	SelectionBg:          ld("#E4E4E9", "#303034"),
-	HoverBg:              ld("#F1F1F4", "#28282C"),
-	PressedBg:            ld("#E4E4E9", "#36363B"),
-	RowHoverBg:           ld("#F4F4F7", "#26262A"),
-	TextPrimary:          ld("#2C2C31", "#F5F5F7"),
-	TextSecondary:        ld("#55555B", "#A1A1A6"),
-	TextMuted:            ld("#84848A", "#78787D"),
-	HeaderIcon:           ld("#3C3C40", "#C7C7CC"),
-	OutlineToggleIcon:    ld("#828288", "#8B909C"),
-	Chevron:              ld("#3A3A3E", "#8E8E93"),
-	FolderIcon:           ld("#9CA1AF", "#8E8E93"),
-	GuideLine:            ld("#C8C7CC", "#383A42"),
-	OutlineTick:          ld("#C6C6CC", "#484850"),
+	SidebarBg:            ld("#F8F8FA", "#262727"),
+	EditorBg:             ld("#FFFFFF", "#1D1D1D"),
+	CardBg:               ld("#FBFBFC", "#262626"),
+	SurfaceElevated:      ld("#FFFFFF", "#262626"),
+	ControlBg:            ld("#FFFFFF", "#303030"),
+	ControlHoverBg:       ld("#FAFAFC", "#383838"),
+	ControlPressedBg:     ld("#EFEFF3", "#404040"),
+	PillBg:               ld("#EAEAEF", "#333333"),
+	SelectionBg:          ld("#E4E4E9", "#363737"),
+	HoverBg:              s.LightDark(s.Hex("#F1F1F4"), s.RGBA(255, 255, 255, 0.06)),
+	PressedBg:            ld("#E4E4E9", "#404040"),
+	RowHoverBg:           s.LightDark(s.Hex("#F4F4F7"), s.RGBA(255, 255, 255, 0.045)),
+	TextPrimary:          ld("#2C2C31", "#FAFAFA"),
+	TextSecondary:        ld("#55555B", "#A1A1A1"),
+	TextMuted:            ld("#84848A", "#808080"),
+	SidebarText:          ld("#55555B", "#FAFAFA"),
+	SectionTitle:         ld("#84848A", "#FAFAFA"),
+	RowSubtitle:          ld("#84848A", "#A1A1A1"),
+	HeaderIcon:           ld("#3C3C40", "#FAFAFA"),
+	OutlineToggleIcon:    ld("#828288", "#FAFAFA"),
+	Chevron:              ld("#3A3A3E", "#FAFAFA"),
+	FolderIcon:           ld("#9CA1AF", "#FAFAFA"),
+	GuideLine:            ld("#C8C7CC", "#3A3B3C"),
+	OutlineTick:          ld("#C6C6CC", "#525252"),
 	DirtyDot:             ld("#3B82F6", "#60A5FA"),
-	BorderSubtle:         ld("#EAEAEF", "#2E2E33"),
-	Hairline:             ld("#EAEAEF", "#2A2A2F"),
-	ButtonBorder:         ld("#E2E2E8", "#3A3A40"),
-	ButtonBorderHover:    ld("#D4D4DC", "#4B4B52"),
-	FocusBorder:          ld("#D4D4DC", "#AEAEB2"),
-	BrandTileBg:          ld("#2C2C31", "#F5F5F7"),
-	PrimaryButtonHover:   ld("#45454B", "#FFFFFF"),
-	PrimaryButtonPressed: ld("#1F1F24", "#D1D1D6"),
-	PrimaryText:          ld("#FFFFFF", "#1C1C1E"),
-	CodeBlockHeaderBg:    ld("#F2F2F5", "#202023"),
-	ConflictBg:           ld("#FEF9E7", "#2D2514"),
-	ConflictBorder:       ld("#F3DF99", "#5C481C"),
-	DangerBg:             ld("#FEF2F2", "#2D1A1C"),
-	DangerBorder:         ld("#FECACA", "#6B262B"),
-	DangerText:           ld("#B91C1C", "#FCA5A5"),
-	SuccessIcon:          ld("#16A34A", "#4ADE80"),
-	BackdropOverlay:      s.LightDark(s.RGBA(18, 18, 24, 0.22), s.RGBA(0, 0, 0, 0.50)),
-	PopoverBorder:        s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(255, 255, 255, 0.12)),
-	PopoverShadow1:       s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(0, 0, 0, 0.32)),
-	PopoverShadow2:       s.LightDark(s.RGBA(0, 0, 0, 0.11), s.RGBA(0, 0, 0, 0.52)),
-	InnerRimHighlight:    s.LightDark(s.RGBA(255, 255, 255, 0.72), s.RGBA(255, 255, 255, 0.08)),
-	ControlShadow:        s.LightDark(s.RGBA(0, 0, 0, 0.04), s.RGBA(0, 0, 0, 0.26)),
-	PopoverSeparator:     ld("#E5E5E7", "#323238"),
+	BorderSubtle:         s.LightDark(s.Hex("#EAEAEF"), s.RGBA(255, 255, 255, 0.10)),
+	CardBorder:           ld("#EAEAEF", "#2D2D2D"),
+	HeaderDivider:        ld("#EAEAEF", "#2A2A2A"),
+	SidebarDivider:       ld("#EAEAEF", "#1F2020"),
+	Hairline:             s.LightDark(s.Hex("#EAEAEF"), s.RGBA(255, 255, 255, 0.10)),
+	ButtonBorder:         ld("#E2E2E8", "#464646"),
+	ButtonBorderHover:    ld("#D4D4DC", "#585858"),
+	FocusBorder:          ld("#D4D4DC", "#737373"),
+	BrandTileBg:          ld("#2C2C31", "#E5E5E5"),
+	PrimaryButtonHover:   ld("#45454B", "#D4D4D4"),
+	PrimaryButtonPressed: ld("#1F1F24", "#BDBDBD"),
+	PrimaryText:          ld("#FFFFFF", "#171717"),
+	CodeBlockHeaderBg:    ld("#F2F2F5", "#262729"),
+	ConflictBg:           ld("#FEF9E7", "#312918"),
+	ConflictBorder:       ld("#F3DF99", "#695220"),
+	DangerBg:             ld("#FEF2F2", "#332021"),
+	DangerBorder:         ld("#FECACA", "#683335"),
+	DangerText:           ld("#B91C1C", "#FF6467"),
+	SuccessIcon:          ld("#16A34A", "#00C950"),
+	BackdropOverlay:      s.LightDark(s.RGBA(18, 18, 24, 0.22), s.RGBA(0, 0, 0, 0.45)),
+	PopoverBorder:        s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(255, 255, 255, 0.14)),
+	PopoverShadow1:       s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(0, 0, 0, 0.35)),
+	PopoverShadow2:       s.LightDark(s.RGBA(0, 0, 0, 0.11), s.RGBA(0, 0, 0, 0.60)),
+	InnerRimHighlight:    s.LightDark(s.RGBA(255, 255, 255, 0.72), s.RGBA(255, 255, 255, 0.04)),
+	ControlShadow:        s.LightDark(s.RGBA(0, 0, 0, 0.04), s.RGBA(0, 0, 0, 0.28)),
+	PopoverSeparator:     s.LightDark(s.Hex("#E5E5E7"), s.RGBA(255, 255, 255, 0.10)),
 	PillRadius:           999,
 	CardRadius:           8,
 	RowRadius:            7,
@@ -208,38 +220,38 @@ const (
 )
 
 var (
-	listMarkerColor     = ld("#787878", "#8E8E93")
+	listMarkerColor     = ld("#787878", "#A1A1A1")
 	editorDarkBlue      = ld("#1554B3", "#7CB7FF")
-	editorURLColor      = ld("#000000", "#E5E5EA")
+	editorURLColor      = ld("#000000", "#DCE0E8")
 	editorURLHoverColor = ld("#389BFF", "#60A5FA")
 )
 
 func markdownCodeColors() *markdown.CodeColors {
-	cc := &markdown.CodeColors{Text: ld("#2C2C31", "#E4E6EC")}
+	cc := &markdown.CodeColors{Text: ld("#2C2C31", "#DEDEDE")}
 	set := func(k syntax.TokenKind, light, dark string) {
 		cc.Tokens[k].Color = ld(light, dark)
 	}
-	set(syntax.TokenKeyword, "#CF222E", "#FF7B72")
-	set(syntax.TokenOperator, "#CF222E", "#FF7B72")
-	set(syntax.TokenType, "#9A4B00", "#FFA657")
-	set(syntax.TokenFunction, "#6F42C1", "#D2A8FF")
-	set(syntax.TokenMeta, "#6F42C1", "#D2A8FF")
-	set(syntax.TokenProperty, "#0550AE", "#79C0FF")
-	set(syntax.TokenConstant, "#0550AE", "#79C0FF")
-	set(syntax.TokenNumber, "#0550AE", "#79C0FF")
-	set(syntax.TokenAttribute, "#6F42C1", "#D2A8FF")
-	set(syntax.TokenString, "#116329", "#8CE99A")
-	set(syntax.TokenEscape, "#0550AE", "#79C0FF")
-	set(syntax.TokenRegexp, "#0D7A5F", "#7EE787")
-	set(syntax.TokenTag, "#116329", "#7EE787")
-	set(syntax.TokenComment, "#7A7F87", "#8B949E")
-	set(syntax.TokenPunctuation, "#5E626A", "#A8B0BC")
-	set(syntax.TokenHeading, "#0550AE", "#79C0FF")
-	set(syntax.TokenLink, "#2563EB", "#60A5FA")
-	set(syntax.TokenCode, "#0550AE", "#79C0FF")
-	set(syntax.TokenInserted, "#116329", "#7EE787")
-	set(syntax.TokenDeleted, "#A40E26", "#FF7B72")
-	set(syntax.TokenInvalid, "#CF222E", "#FF7B72")
+	set(syntax.TokenKeyword, "#CF222E", "#D87A7F")
+	set(syntax.TokenOperator, "#CF222E", "#D87A7F")
+	set(syntax.TokenType, "#9A4B00", "#6CA9E0")
+	set(syntax.TokenFunction, "#6F42C1", "#90B471")
+	set(syntax.TokenMeta, "#6F42C1", "#90B471")
+	set(syntax.TokenProperty, "#0550AE", "#6CA9E0")
+	set(syntax.TokenConstant, "#0550AE", "#BE82DC")
+	set(syntax.TokenNumber, "#0550AE", "#BE82DC")
+	set(syntax.TokenAttribute, "#6F42C1", "#6CA9E0")
+	set(syntax.TokenString, "#116329", "#C5A869")
+	set(syntax.TokenEscape, "#0550AE", "#6CA9E0")
+	set(syntax.TokenRegexp, "#0D7A5F", "#7EC286")
+	set(syntax.TokenTag, "#116329", "#D87A7F")
+	set(syntax.TokenComment, "#7A7F87", "#82858B")
+	set(syntax.TokenPunctuation, "#5E626A", "#9E9E9E")
+	set(syntax.TokenHeading, "#0550AE", "#6CA9E0")
+	set(syntax.TokenLink, "#2563EB", "#5A9BFF")
+	set(syntax.TokenCode, "#0550AE", "#6CA9E0")
+	set(syntax.TokenInserted, "#116329", "#7EC286")
+	set(syntax.TokenDeleted, "#A40E26", "#D87A7F")
+	set(syntax.TokenInvalid, "#CF222E", "#FF6467")
 	cc.Tokens[syntax.TokenComment].Italic = true
 	cc.Tokens[syntax.TokenHeading].Bold = true
 	cc.Tokens[syntax.TokenStrong].Bold = true
@@ -248,26 +260,26 @@ func markdownCodeColors() *markdown.CodeColors {
 }
 
 func markdownTheme() *markdown.Theme {
-	headingInk := ld("#2C2C32", "#F5F5F7")
+	headingInk := ld("#2C2C32", "#DCE0E8")
 	return &markdown.Theme{
 		FontSize:       17,
 		LineHeight:     settings.DefaultLineHeight,
 		CodeFont:       "monospace",
 		CodeLineHeight: 1.55,
-		Text:           ld("#44444A", "#E5E5EA"),
+		Text:           ld("#44444A", "#DCE0E8"),
 		Muted:          appPalette.TextMuted,
 		Link:           ld("#2563EB", "#60A5FA"),
-		Strong:         ld("#29292E", "#FFFFFF"),
+		Strong:         ld("#29292E", "#E8ECF2"),
 		StrongWeight:   s.Bold,
-		Code:           ld("#3A3A40", "#EAEAEF"),
-		CodeBackground: ld("#E6E6EB", "#2B2D35"),
+		Code:           ld("#3A3A40", "#DCE0E8"),
+		CodeBackground: ld("#E6E6EB", "#252628"),
 		CodeSize:       0.875,
 		InlineCodeSize: 0.88,
 		BlockSpacing:   0.9,
 		ItemSpacing:    0.22,
 		ListIndent:     1.6,
-		QuoteBar:       ld("#DCDCE0", "#434652"),
-		QuoteText:      ld("#6B6B72", "#A1A1A6"),
+		QuoteBar:       ld("#DCDCE0", "#474A4F"),
+		QuoteText:      ld("#6B6B72", "#A1A1A1"),
 		QuoteBarWidth:  3.5,
 		Alerts: [5]markdown.Color{
 			ld("#0969DA", "#58A6FF"),
@@ -276,23 +288,23 @@ func markdownTheme() *markdown.Theme {
 			ld("#9A6700", "#E3B341"),
 			ld("#D1242F", "#F85149"),
 		},
-		Rule:                ld("#EAEAEF", "#30323B"),
-		CodeBlockBackground: ld("#F7F7F9", "#171719"),
-		CodeBlockBorder:     ld("#EAEAEF", "#2E2E33"),
+		Rule:                ld("#EAEAEF", "#303234"),
+		CodeBlockBackground: ld("#F7F7F9", "#222324"),
+		CodeBlockBorder:     ld("#EAEAEF", "#303234"),
 		CodeBlockRadius:     8,
 		CodeBlockPadding:    0.9,
 		CodeColors:          markdownCodeColors(),
-		TableBorder:         ld("#E5E5EA", "#33353E"),
-		TableHeader:         ld("#F7F7F8", "#232326"),
+		TableBorder:         ld("#E5E5EA", "#343434"),
+		TableHeader:         ld("#F7F7F8", "#242424"),
 		TableCellPadding:    [2]float32{0.75, 0.5},
-		Mark:                s.LightDark(s.RGBA(250, 204, 21, 0.35), s.RGBA(234, 179, 8, 0.26)),
+		Mark:                s.LightDark(s.RGBA(250, 204, 21, 0.35), s.RGBA(245, 226, 49, 0.22)),
 		Checkbox:            ld("#2563EB", "#3B82F6"),
 		Headings: [6]markdown.HeadingStyle{
 			{Size: 2.15, Weight: s.Bold, Color: headingInk, Top: 0.85, Bottom: 0.55},
 			{Size: 1.60, Weight: s.Bold, Color: headingInk, Top: 1.3, Bottom: 0.45},
 			{Size: 1.34, Weight: s.Weight(650), Color: headingInk, Top: 1.15, Bottom: 0.38},
 			{Size: 1.18, Weight: s.Weight(620), Color: headingInk, Top: 1.05, Bottom: 0.34},
-			{Size: 1.10, Weight: s.Weight(600), Color: ld("#45454B", "#E5E5EA"), Top: 0.95, Bottom: 0.28},
+			{Size: 1.10, Weight: s.Weight(600), Color: ld("#45454B", "#DCE0E8"), Top: 0.95, Bottom: 0.28},
 			{Size: 1.04, Weight: s.Weight(600), Color: appPalette.TextSecondary, Top: 0.9, Bottom: 0.26},
 		},
 	}
@@ -318,52 +330,52 @@ func editorTheme(base *ui.Theme) *editor.Theme {
 	th := editor.DefaultTheme(base)
 	// 所有颜色采用 LightDark 双色对，窗口切换浅色/深色时自动解析
 	th.Background = appPalette.EditorBg
-	th.Text = appPalette.TextPrimary
+	th.Text = ld("#2C2C31", "#DCE0E8")
 	th.LineNumber = appPalette.TextMuted
 	th.ActiveLineNumber = appPalette.TextPrimary
-	th.ActiveLine = s.LightDark(s.RGBA(0, 0, 0, 0.03), s.RGBA(255, 255, 255, 0.04))
-	th.Selection = s.LightDark(s.RGBA(59, 130, 246, 0.16), s.RGBA(96, 165, 250, 0.28))
-	th.InactiveSelection = s.LightDark(s.RGBA(59, 130, 246, 0.09), s.RGBA(96, 165, 250, 0.16))
+	th.ActiveLine = s.LightDark(s.RGBA(0, 0, 0, 0.03), s.RGBA(255, 255, 255, 0.035))
+	th.Selection = s.LightDark(s.RGBA(59, 130, 246, 0.16), s.RGBA(58, 133, 247, 0.26))
+	th.InactiveSelection = s.LightDark(s.RGBA(59, 130, 246, 0.09), s.RGBA(58, 133, 247, 0.15))
 	th.Cursor = appPalette.TextPrimary
-	th.MatchingBracket = s.LightDark(s.RGBA(0, 0, 0, 0.28), s.RGBA(255, 255, 255, 0.32))
-	th.Match = ld("#FDD47E", "#124957")
-	th.MatchBorder = s.LightDark(s.Transparent, s.Hex("#1E758A"))
-	th.CurrentMatch = ld("#A6D2FF", "#214283")
-	th.CurrentMatchBorder = ld("#080808", "#CED0D5")
-	th.Occurrence = s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(255, 255, 255, 0.09))
+	th.MatchingBracket = s.LightDark(s.RGBA(0, 0, 0, 0.28), s.RGBA(255, 255, 255, 0.30))
+	th.Match = ld("#FDD47E", "#4A3F1A")
+	th.MatchBorder = s.LightDark(s.Transparent, s.Hex("#786426"))
+	th.CurrentMatch = ld("#A6D2FF", "#23497D")
+	th.CurrentMatchBorder = ld("#080808", "#D4D4D4")
+	th.Occurrence = s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(255, 255, 255, 0.08))
 	th.IndentGuide = s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.08))
 	th.ActiveIndentGuide = s.LightDark(s.RGBA(0, 0, 0, 0.18), s.RGBA(255, 255, 255, 0.2))
 	th.WrapGuide = s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.08))
 	th.Whitespace = s.LightDark(s.RGBA(0, 0, 0, 0.18), s.RGBA(255, 255, 255, 0.2))
-	th.Error = ld("#D1242F", "#F85149")
-	th.Warning = ld("#9A6700", "#E3B341")
+	th.Error = ld("#D1242F", "#FF6467")
+	th.Warning = ld("#9A6700", "#FFB900")
 	th.Info = editorDarkBlue
-	th.Hint = ld("#6E7781", "#8B949E")
+	th.Hint = ld("#6E7781", "#82858B")
 
 	set := func(k editor.TokenKind, c s.Color) {
 		th.Tokens[k].Color = c
 	}
-	set(editor.TokenKeyword, ld("#CF222E", "#FF7B72"))
-	set(editor.TokenOperator, ld("#CF222E", "#FF7B72"))
-	set(editor.TokenType, ld("#9A4B00", "#FFA657"))
-	set(editor.TokenFunction, ld("#6F42C1", "#D2A8FF"))
-	set(editor.TokenMeta, ld("#6F42C1", "#D2A8FF"))
+	set(editor.TokenKeyword, ld("#CF222E", "#D87A7F"))
+	set(editor.TokenOperator, ld("#CF222E", "#D87A7F"))
+	set(editor.TokenType, ld("#9A4B00", "#6CA9E0"))
+	set(editor.TokenFunction, ld("#6F42C1", "#90B471"))
+	set(editor.TokenMeta, ld("#6F42C1", "#90B471"))
 	set(editor.TokenProperty, editorDarkBlue)
-	set(editor.TokenConstant, editorDarkBlue)
-	set(editor.TokenNumber, editorDarkBlue)
+	set(editor.TokenConstant, ld("#1554B3", "#BE82DC"))
+	set(editor.TokenNumber, ld("#1554B3", "#BE82DC"))
 	set(editor.TokenAttribute, editorDarkBlue)
-	set(editor.TokenString, ld("#1554B3", "#8CE99A"))
+	set(editor.TokenString, ld("#1554B3", "#C5A869"))
 	set(editor.TokenEscape, editorDarkBlue)
-	set(editor.TokenRegexp, ld("#116329", "#7EE787"))
-	set(editor.TokenTag, ld("#116329", "#7EE787"))
-	set(editor.TokenComment, ld("#6E7781", "#8B949E"))
-	set(editor.TokenPunctuation, ld("#5E626A", "#A8B0BC"))
+	set(editor.TokenRegexp, ld("#116329", "#7EC286"))
+	set(editor.TokenTag, ld("#116329", "#D87A7F"))
+	set(editor.TokenComment, ld("#6E7781", "#82858B"))
+	set(editor.TokenPunctuation, ld("#5E626A", "#9E9E9E"))
 	set(editor.TokenHeading, editorDarkBlue)
 	set(editor.TokenLink, ld("#1554B3", "#60A5FA"))
 	set(editor.TokenBoldLink, ld("#1554B3", "#60A5FA"))
 	set(editor.TokenCode, editorDarkBlue)
-	set(editor.TokenInserted, ld("#116329", "#7EE787"))
-	set(editor.TokenDeleted, ld("#A40E26", "#FF7B72"))
+	set(editor.TokenInserted, ld("#116329", "#7EC286"))
+	set(editor.TokenDeleted, ld("#A40E26", "#D87A7F"))
 	// URL 常态随正文高亮，悬停时为浅蓝
 	set(editor.TokenVariable, editorURLColor)
 	set(editor.TokenInvalid, editorURLHoverColor)
@@ -428,24 +440,24 @@ func newMioraLightTheme() *ui.Theme {
 
 func newMioraDarkTheme() *ui.Theme {
 	t := ui.DarkTheme()
-	t.Background = s.Hex("#1C1C1E")
-	t.Surface = s.Hex("#262629")
-	t.SurfaceHover = s.Hex("#303034")
-	t.SurfacePressed = s.Hex("#3A3A3F")
-	t.Border = s.Hex("#38383D")
-	t.Text = s.Hex("#F5F5F7")
-	t.TextMuted = s.Hex("#8E8E93")
+	t.Background = s.Hex("#1D1D1D")
+	t.Surface = s.Hex("#262626")
+	t.SurfaceHover = s.Hex("#333333")
+	t.SurfacePressed = s.Hex("#404040")
+	t.Border = s.Hex("#363636")
+	t.Text = s.Hex("#FAFAFA")
+	t.TextMuted = s.Hex("#A1A1A1")
 	t.Accent = popoverMenuAccentBlue
 	t.AccentHover = s.Hex("#1E88FF")
 	t.AccentPressed = s.Hex("#0066D6")
 	t.AccentText = s.Hex("#FFFFFF")
 	t.InactiveAccent = popoverMenuAccentBlue
-	t.Danger = s.Hex("#F87171")
+	t.Danger = s.Hex("#FF6467")
 	t.Selection = s.RGBA(96, 165, 250, 0.32)
 	t.Focus = s.RGBA(59, 130, 246, 0.6)
-	t.Scrollbar = s.RGBA(255, 255, 255, 0.24)
-	t.Inverse = s.Hex("#F5F5F7")
-	t.InverseText = s.Hex("#1C1C1E")
+	t.Scrollbar = s.RGBA(255, 255, 255, 0.22)
+	t.Inverse = s.Hex("#FAFAFA")
+	t.InverseText = s.Hex("#1D1D1D")
 	return t
 }
 
@@ -467,7 +479,7 @@ func bindWindowTheme(c *ui.Context, a *app.App, rootTransparent func() bool) {
 		return s.Attr{}
 	}))
 	c.SetTooltipStyle(s.Of(
-		s.Background(ld("#FFFFFF", "#343438")),
+		s.Background(ld("#FFFFFF", "#2E2E2E")),
 		s.TextColor(appPalette.TextPrimary),
 		s.Radius(7),
 		s.BorderWidth(1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.PopoverBorder),

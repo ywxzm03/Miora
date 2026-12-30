@@ -67,7 +67,7 @@ func unsavedPromptDialog(a *app.App, prompt *app.UnsavedPrompt, panel ui.Element
 			)
 		})
 		if multi {
-			rowBg := ld("#F5F5F7", "#2F2F34")
+			rowBg := ld("#F5F5F7", "#2F2F2F")
 			ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(156)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 					for _, name := range prompt.Titles {

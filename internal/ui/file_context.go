@@ -20,7 +20,7 @@ var (
 
 	inlineInputFocusBorder = ld("#3B82F6", "#60A5FA")
 	inlineInputFocusGlow   = s.LightDark(s.RGBA(59, 130, 246, 0.16), s.RGBA(96, 165, 250, 0.22))
-	inlineInputDangerGlow  = s.LightDark(s.RGBA(220, 38, 38, 0.16), s.RGBA(248, 113, 113, 0.22))
+	inlineInputDangerGlow  = s.LightDark(s.RGBA(220, 38, 38, 0.16), s.RGBA(255, 100, 103, 0.24))
 
 	inlineInputTransition = &ui.Transition{
 		Colors:    true,
@@ -354,7 +354,7 @@ func workspaceDeleteDialog(a *app.App, d *fileTreeDialogs, target fileActionTarg
 		})
 	}
 
-	cardBg := ld("#F5F5F7", "#2F2F34")
+	cardBg := ld("#F5F5F7", "#2F2F2F")
 	panel.Label(title).Style(
 		s.Width(372),
 		s.Padding(20, 22, 18, 22),
@@ -443,13 +443,13 @@ func workspaceDeleteDialog(a *app.App, d *fileTreeDialogs, target fileActionTarg
 			}).Disabled(busy).Style(
 				s.Padding(6, 14),
 				s.Radius(appPalette.CardRadius),
-				s.Background(ld("#DC2626", "#E03E3E")),
+				s.Background(ld("#DC2626", "#E0484B")),
 				s.BorderWidth(0),
 				s.FontSize(13),
 				s.FontWeight(s.Weight(500)),
 				s.TextColor(s.RGB(255, 255, 255)),
-				s.Hover(s.Background(ld("#B91C1C", "#DC2626"))),
-				s.Pressed(s.Background(ld("#991B1B", "#B91C1C")), s.Scale(0.97)),
+				s.Hover(s.Background(ld("#B91C1C", "#C83B3E"))),
+				s.Pressed(s.Background(ld("#991B1B", "#B03033")), s.Scale(0.97)),
 				dialogButtonMotion,
 			).OnClick(confirm).Focus()
 		})

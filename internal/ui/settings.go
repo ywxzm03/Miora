@@ -136,7 +136,7 @@ func settingsSidebarView(a *app.App) {
 		s.Background(settingsSidebarBackground(c)),
 		s.BorderWidth(0, 1, 0, 0),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(appPalette.Hairline),
+		s.BorderColor(appPalette.SidebarDivider),
 	).Children(func() {
 		// macOS 隐藏标题栏时为红绿灯预留占位；设置窗口固定居中，不开启拖拽
 		ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
@@ -212,7 +212,7 @@ func settingsSidebarView(a *app.App) {
 								if active() {
 									return s.TextColor(appPalette.TextPrimary)
 								}
-								return s.Of(s.TextColor(appPalette.TextSecondary), selectionHoverBackground)
+								return s.Of(s.TextColor(appPalette.SidebarText), selectionHoverBackground)
 							}),
 						).OnClick(func() {
 							a.SelectSettingsSection(it.section)
@@ -253,7 +253,7 @@ func settingsContentPaneView(a *app.App) {
 				s.Justify(s.SpaceBetween),
 				s.BorderWidth(0, 0, 1, 0),
 				s.BorderStyle(s.Solid),
-				s.BorderColor(appPalette.BorderSubtle),
+				s.BorderColor(appPalette.HeaderDivider),
 				s.NoShrink(true),
 			)
 		})).Children(func() {
@@ -300,7 +300,7 @@ func settingsCardGroup(title string, clip bool, rows func()) {
 		s.Background(appPalette.CardBg),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
-		s.BorderColor(appPalette.BorderSubtle),
+		s.BorderColor(appPalette.CardBorder),
 		cardElevation(),
 	)
 	if clip {
@@ -312,7 +312,7 @@ func settingsCardGroup(title string, clip bool, rows func()) {
 			s.FontSize(12),
 			s.FontWeight(s.Weight(600)),
 			s.LetterSpacing(0.2),
-			s.TextColor(appPalette.TextMuted),
+			s.TextColor(appPalette.SectionTitle),
 		)
 		ui.Column().Style(cardStyle).Children(rows)
 	})
@@ -349,7 +349,7 @@ func settingsRow(title, subtitle string, divider bool, control func()) {
 				)
 				ui.Text(subtitle).Style(
 					s.FontSize(12),
-					s.TextColor(appPalette.TextMuted),
+					s.TextColor(appPalette.RowSubtitle),
 				)
 			})
 		} else {

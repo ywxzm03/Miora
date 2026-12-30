@@ -368,6 +368,8 @@ func settingsGeneralView(a *app.App) {
 						s.Width(settingsControlWidth),
 						s.Height(30),
 						s.Radius(appPalette.CardRadius),
+						s.Background(appPalette.ControlBg),
+						s.BorderColor(appPalette.ButtonBorder),
 						s.FontSize(12.5),
 					)
 				})
@@ -400,6 +402,8 @@ func settingsGeneralView(a *app.App) {
 						s.Width(settingsControlWidth),
 						s.Height(30),
 						s.Radius(appPalette.CardRadius),
+						s.Background(appPalette.ControlBg),
+						s.BorderColor(appPalette.ButtonBorder),
 						s.FontSize(12.5),
 					)
 				})
@@ -418,6 +422,8 @@ func settingsGeneralView(a *app.App) {
 						s.Width(settingsControlWidth),
 						s.Height(30),
 						s.Radius(appPalette.CardRadius),
+						s.Background(appPalette.ControlBg),
+						s.BorderColor(appPalette.ButtonBorder),
 						s.FontSize(12.5),
 					)
 				})
@@ -429,6 +435,8 @@ func settingsGeneralView(a *app.App) {
 						s.Width(settingsControlWidth),
 						s.Height(30),
 						s.Radius(appPalette.CardRadius),
+						s.Background(appPalette.ControlBg),
+						s.BorderColor(appPalette.ButtonBorder),
 						s.FontSize(12.5),
 					)
 				})
@@ -440,6 +448,8 @@ func settingsGeneralView(a *app.App) {
 						s.Width(settingsControlWidth),
 						s.Height(30),
 						s.Radius(appPalette.CardRadius),
+						s.Background(appPalette.ControlBg),
+						s.BorderColor(appPalette.ButtonBorder),
 						s.FontSize(12.5),
 					)
 				})

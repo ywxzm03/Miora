@@ -202,10 +202,10 @@ func shortcutRecorderPill(
 				switch {
 				case hasErr:
 					return s.Of(
-						s.Background(s.LightDark(s.RGBA(217, 45, 32, 0.08), s.RGBA(248, 113, 113, 0.16))),
+						s.Background(s.LightDark(s.RGBA(217, 45, 32, 0.08), s.RGBA(255, 100, 103, 0.16))),
 						s.BorderWidth(1.5),
 						s.BorderStyle(s.Solid),
-						s.BorderColor(ld("#D92D20", "#F87171")),
+						s.BorderColor(ld("#D92D20", "#FF6467")),
 					)
 				case rec:
 					return s.Of(
@@ -310,7 +310,7 @@ func shortcutRecorderPill(
 			weight := s.Weight(550)
 			switch {
 			case rec && errorMsg.Get() != "":
-				color = ld("#D92D20", "#F87171")
+				color = ld("#D92D20", "#FF6467")
 				weight = s.Weight(500)
 			case rec:
 				color = popoverMenuAccentBlue

@@ -44,7 +44,7 @@ var (
 		Ease:     ui.EaseOut,
 	}
 
-	tabDragBg = ld("#FFFFFF", "#38383E")
+	tabDragBg = ld("#FFFFFF", "#333333")
 
 	tabDragElevation = s.Shadow(
 		s.BoxShadow{Y: 1, Blur: 0, Color: appPalette.InnerRimHighlight, Inset: true},
