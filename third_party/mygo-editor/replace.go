@@ -459,6 +459,9 @@ func (v *view) moveRepls(cs []change) {
 }
 
 func (v *view) hasReplsIn(a, b int) bool {
+	if len(v.repls) == 0 || b < v.repls[0].start || a >= v.repls[len(v.repls)-1].end {
+		return false
+	}
 	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > a })
 	return i < len(v.repls) && v.repls[i].start <= b
 }
@@ -484,17 +487,21 @@ func (v *view) forEachExtraReplIn(a, b int, fn func(r *Replacement) bool) {
 // end, b: those holding some of its bytes, its newline among them, or
 // starting at its end.
 func (v *view) replsIn(a, b int) []Replacement {
+	return v.replsInBuf(a, b, nil)
+}
+
+func (v *view) replsInBuf(a, b int, dst []Replacement) []Replacement {
 	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > a })
 	j := i
 	for j < len(v.repls) && v.repls[j].start <= b {
 		j++
 	}
 	if i == j {
-		return nil
+		return dst[:0]
 	}
-	out := make([]Replacement, j-i)
+	out := slices.Grow(dst[:0], j-i)
 	for k := i; k < j; k++ {
-		out[k-i] = v.replAt(k)
+		out = append(out, v.replAt(k))
 	}
 	return out
 }

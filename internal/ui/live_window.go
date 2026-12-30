@@ -11,9 +11,9 @@ import (
 
 const (
 	liveWindowThreshold = 1500 // 超过该行数的文档启用视窗投影，保持常数级编辑延迟与内存占用
-	liveWindowOverscan  = 96   // 视口与光标上下预留行数
-	liveWindowMargin    = 36   // 视口距视窗边界小于该值时触发重定位
-	liveWindowMaxExpand = 96   // 对齐顶层块边界的最大额外扩展行数
+	liveWindowOverscan  = 48   // 视口与光标上下预留行数
+	liveWindowMargin    = 20   // 视口距视窗边界小于该值时触发重定位
+	liveWindowMaxExpand = 48   // 对齐顶层块边界的最大额外扩展行数
 )
 
 // liveDocIndex 为大文档提供单遍扫描得到的全篇轻量结构索引（围栏范围、正文首末行与链接引用定义）
@@ -45,7 +45,7 @@ func (idx *liveDocIndex) shiftLines(atLine, delta int) {
 	}
 }
 
-// buildLiveDocIndex 流式扫描整篇快照，在不复制整篇字符串与整份 []LineStyle 切片的前提下构建索引并注册基础行样式
+// buildLiveDocIndex 流式扫描整篇快照，在不复制整篇字符串与中间样式表的前提下构建索引并注册基础行样式
 func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.State) liveDocIndex {
 	n := snap.LineCount()
 	idx := liveDocIndex{
@@ -54,133 +54,158 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 	}
 	var refBuilder strings.Builder
 
-	type compactBaseStyle struct {
-		line      int32
-		textStart uint16
-		level     uint8 // 0 表示空行，1..6 表示标题级别
+	type pendingBlank struct {
+		line int
+		off  int
 	}
-	items := make([]compactBaseStyle, 0, n/2+256)
-
 	var (
-		inFront   bool
-		fenceChar byte
-		fenceLen  int
-		fenceFrom int
-		inMath    bool
-		mathFrom  int
-		lineNum   int
-		pending   strings.Builder
+		inFront       bool
+		fenceChar     byte
+		fenceLen      int
+		fenceFrom     int
+		inMath        bool
+		mathFrom      int
+		lineNum       int
+		lineOff       int
+		pending       strings.Builder
+		pendingBlanks []pendingBlank
 	)
 
-	processLine := func(raw string) {
-		line := strings.TrimSuffix(raw, "\r")
-		cur := lineNum
-		lineNum++
+	blankStyle := editor.LineStyle{
+		LineHeight: liveBlankLineHeight,
+		Navigation: editor.LineNavigation{Skip: true},
+	}
 
-		if cur == 0 && strings.TrimSpace(line) == "---" {
-			inFront = true
+	st.SetLineStylesWithOffsetsIter(n/2+64, func(yield func(editor.LineStyle, int)) {
+		flushBlanks := func() {
+			for _, b := range pendingBlanks {
+				ls := blankStyle
+				ls.Line = b.line
+				yield(ls, b.off)
+			}
+			pendingBlanks = pendingBlanks[:0]
+		}
+
+		processLine := func(raw string, off int) {
+			line := strings.TrimSuffix(raw, "\r")
+			cur := lineNum
+			lineNum++
+
+			if cur == 0 && strings.TrimSpace(line) == "---" {
+				inFront = true
+				idx.contentLines.first = min(idx.contentLines.first, cur)
+				idx.contentLines.last = cur
+				return
+			}
+			if inFront {
+				idx.contentLines.last = cur
+				if t := strings.TrimSpace(line); t == "---" || t == "..." {
+					inFront = false
+					idx.fences = append(idx.fences, liveLines{first: 0, last: cur})
+				}
+				return
+			}
+
+			if strings.TrimSpace(line) == "" {
+				// 首行正文之前的空行跳过；正文之间的空行暂存，遇到下一条正文时再提交，文末空行自动丢弃
+				if fenceLen == 0 && !inMath && idx.contentLines.last >= 0 {
+					pendingBlanks = append(pendingBlanks, pendingBlank{line: cur, off: off})
+				}
+				return
+			}
+			if len(pendingBlanks) > 0 {
+				flushBlanks()
+			}
 			idx.contentLines.first = min(idx.contentLines.first, cur)
 			idx.contentLines.last = cur
-			return
-		}
-		if inFront {
-			idx.contentLines.last = cur
-			if t := strings.TrimSpace(line); t == "---" || t == "..." {
-				inFront = false
-				idx.fences = append(idx.fences, liveLines{first: 0, last: cur})
-			}
-			return
-		}
 
-		if strings.TrimSpace(line) == "" {
-			if fenceLen == 0 && !inMath {
-				items = append(items, compactBaseStyle{line: int32(cur)})
-			}
-			return
-		}
-		idx.contentLines.first = min(idx.contentLines.first, cur)
-		idx.contentLines.last = cur
-
-		content := line
-		if line[0] == '>' || line[0] == ' ' || line[0] == '\t' {
-			if _, c, quoted := nestedQuoteLineContent(line); quoted {
-				content = c
-			}
-		}
-		trimmed := strings.TrimSpace(content)
-
-		if fenceLen > 0 {
-			if codeFence(content, fenceChar, fenceLen, true) {
-				idx.fences = append(idx.fences, liveLines{first: fenceFrom, last: cur})
-				fenceChar, fenceLen = 0, 0
-			}
-			return
-		}
-		if inMath {
-			if trimmed == "$$" {
-				idx.fences = append(idx.fences, liveLines{first: mathFrom, last: cur})
-				inMath = false
-			}
-			return
-		}
-
-		if ch, fl, fenced := openingCodeFence(content); fenced {
-			fenceChar, fenceLen, fenceFrom = ch, fl, cur
-			return
-		}
-		if strings.HasPrefix(trimmed, "$$") {
-			rest := strings.TrimSpace(trimmed[2:])
-			if rest == "" || !strings.HasSuffix(rest, "$$") {
-				inMath = true
-				mathFrom = cur
-			}
-			return
-		}
-
-		if len(trimmed) > 0 && trimmed[0] == '#' {
-			if prefix := liveHeadingPrefix(content); prefix > 0 {
-				level := 0
-				t := strings.TrimLeft(content, " ")
-				for level < len(t) && level < 6 && t[level] == '#' {
-					level++
-				}
-				if level > 0 {
-					items = append(items, compactBaseStyle{line: int32(cur), level: uint8(level), textStart: uint16(min(prefix, 0xffff))})
-					return
+			content := line
+			if line[0] == '>' || line[0] == ' ' || line[0] == '\t' {
+				if _, c, quoted := nestedQuoteLineContent(line); quoted {
+					content = c
 				}
 			}
+			trimmed := strings.TrimSpace(content)
+
+			if fenceLen > 0 {
+				if codeFence(content, fenceChar, fenceLen, true) {
+					idx.fences = append(idx.fences, liveLines{first: fenceFrom, last: cur})
+					fenceChar, fenceLen = 0, 0
+				}
+				return
+			}
+			if inMath {
+				if trimmed == "$$" {
+					idx.fences = append(idx.fences, liveLines{first: mathFrom, last: cur})
+					inMath = false
+				}
+				return
+			}
+
+			if ch, fl, fenced := openingCodeFence(content); fenced {
+				fenceChar, fenceLen, fenceFrom = ch, fl, cur
+				return
+			}
+			if strings.HasPrefix(trimmed, "$$") {
+				rest := strings.TrimSpace(trimmed[2:])
+				if rest == "" || !strings.HasSuffix(rest, "$$") {
+					inMath = true
+					mathFrom = cur
+				}
+				return
+			}
+
+			if len(trimmed) > 0 && trimmed[0] == '#' {
+				if prefix := liveHeadingPrefix(content); prefix > 0 {
+					level := 0
+					t := strings.TrimLeft(content, " ")
+					for level < len(t) && level < 6 && t[level] == '#' {
+						level++
+					}
+					if level > 0 {
+						ls := liveHeading(th, cur, level)
+						ls.Navigation.TextStart = prefix
+						yield(ls, off)
+						return
+					}
+				}
+			}
+
+			if len(trimmed) > 3 && trimmed[0] == '[' && strings.Contains(trimmed, "]:") {
+				if refBuilder.Len() > 0 {
+					refBuilder.WriteByte('\n')
+				}
+				refBuilder.WriteString(line)
+			}
 		}
 
-		if len(trimmed) > 3 && trimmed[0] == '[' && strings.Contains(trimmed, "]:") {
-			if refBuilder.Len() > 0 {
-				refBuilder.WriteByte('\n')
+		// 按块流式切行并直接提交基础样式与行起点，消除中间样式切片与二次全篇扫描
+		snap.Chunks(0, snap.Len(), func(chunk string) bool {
+			for len(chunk) > 0 {
+				nl := strings.IndexByte(chunk, '\n')
+				if nl < 0 {
+					pending.WriteString(chunk)
+					break
+				}
+				if pending.Len() > 0 {
+					pending.WriteString(chunk[:nl])
+					raw := pending.String()
+					processLine(raw, lineOff)
+					lineOff += len(raw) + 1
+					pending.Reset()
+				} else {
+					raw := chunk[:nl]
+					processLine(raw, lineOff)
+					lineOff += len(raw) + 1
+				}
+				chunk = chunk[nl+1:]
 			}
-			refBuilder.WriteString(line)
+			return true
+		})
+		if pending.Len() > 0 || lineNum < n {
+			processLine(pending.String(), lineOff)
 		}
-	}
-
-	// 按块流式切行，避免 snap.String() 整篇拷贝
-	snap.Chunks(0, snap.Len(), func(chunk string) bool {
-		for len(chunk) > 0 {
-			nl := strings.IndexByte(chunk, '\n')
-			if nl < 0 {
-				pending.WriteString(chunk)
-				break
-			}
-			if pending.Len() > 0 {
-				pending.WriteString(chunk[:nl])
-				processLine(pending.String())
-				pending.Reset()
-			} else {
-				processLine(chunk[:nl])
-			}
-			chunk = chunk[nl+1:]
-		}
-		return true
 	})
-	if pending.Len() > 0 || lineNum < n {
-		processLine(pending.String())
-	}
 
 	if fenceLen > 0 {
 		idx.fences = append(idx.fences, liveLines{first: fenceFrom, last: max(fenceFrom, n-1)})
@@ -189,30 +214,6 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 		idx.fences = append(idx.fences, liveLines{first: mathFrom, last: max(mathFrom, n-1)})
 	}
 	idx.refDefs = refBuilder.String()
-
-	if idx.contentLines.last >= idx.contentLines.first {
-		st.SetLineStylesIter(len(items), func(yield func(editor.LineStyle)) {
-			for _, it := range items {
-				ln := int(it.line)
-				if it.level == 0 {
-					if !idx.contentLines.contains(ln) {
-						continue
-					}
-					yield(editor.LineStyle{
-						Line:       ln,
-						LineHeight: liveBlankLineHeight,
-						Navigation: editor.LineNavigation{Skip: true},
-					})
-				} else {
-					ls := liveHeading(th, ln, int(it.level))
-					ls.Navigation.TextStart = int(it.textStart)
-					yield(ls)
-				}
-			}
-		})
-	} else {
-		st.SetLineStyles(nil)
-	}
 	return idx
 }
 

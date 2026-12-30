@@ -356,8 +356,6 @@ func main() {
 		pref := controller.Settings.Peek().General.Language
 		mygo.App.SetLocale(pref)
 		controller.SyncLanguage()
-		menuReady = true
-		refreshMenu()
 
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Miora",
@@ -373,6 +371,8 @@ func main() {
 			Content:         ui.View(mdxui.NewView(controller)),
 		})
 		dialogs.SetWindow(win)
+		menuReady = true
+		mygo.RunOnMain(refreshMenu)
 
 		win.OnMove(syncSettingsBounds)
 		win.OnResize(syncSettingsBounds)

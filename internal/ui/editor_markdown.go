@@ -43,6 +43,7 @@ type markdownURLController struct {
 	hovered     editorURLHover
 	lastPointer ui.Point
 	pointerIn   bool
+	urlScratch  []mdxmd.EditorURLSpan
 
 	linkVersion uint64
 	linkReady   bool
@@ -282,12 +283,12 @@ func (c *markdownURLController) drawUnderlines(p *ui.Painter, bounds ui.Rect) {
 				continue
 			}
 			text := snap.Line(line)
-			urls := mdxmd.FindMarkdownLineURLs(text)
-			if len(urls) == 0 {
+			c.urlScratch = mdxmd.AppendMarkdownLineURLs(text, c.urlScratch[:0])
+			if len(c.urlScratch) == 0 {
 				continue
 			}
 			lineStart := snap.LineStart(line)
-			for _, u := range urls {
+			for _, u := range c.urlScratch {
 				color := editorURLColor
 				if c.hovered.matches(line, u) {
 					color = editorURLHoverColor
@@ -354,9 +355,11 @@ type markdownEditorHighlighter struct {
 	langs       []*syntax.Language       // 围栏代码语言查表，避免在 states 中存指针
 	ready       int                      // 已确认的前缀长度
 	dirtyUntil  int                      // 最后一个需要重新扫描的行
-	scratch     []editor.Token
-	baseScratch []editor.Token
-	styles      []markdownInlineStyle
+	scratch      []editor.Token
+	baseScratch  []editor.Token
+	styles       []markdownInlineStyle
+	urlScratch   []mdxmd.EditorURLSpan
+	delimScratch []markdownInlineDelimiter
 }
 
 type markdownHighlightState struct {
@@ -408,7 +411,14 @@ func (h *markdownEditorHighlighter) Edit(old, next editor.Snapshot, changes []ed
 			case oldEnd >= len(h.states)-1:
 				h.states = h.states[:from]
 			case removed != added:
-				h.states = slices.Replace(h.states, from, oldEnd+1, make([]markdownHighlightState, added)...)
+				oldLen := len(h.states)
+				newLen := oldLen - (oldEnd + 1 - from) + added
+				if newLen > cap(h.states) {
+					h.states = slices.Grow(h.states, newLen-oldLen)
+				}
+				h.states = h.states[:newLen]
+				copy(h.states[from+added:], h.states[oldEnd+1:oldLen])
+				clear(h.states[from : from+added])
 			}
 		}
 		h.ready = min(h.ready, from)
@@ -548,20 +558,20 @@ func (h *markdownEditorHighlighter) Tokens(line int, text string, dst []editor.T
 		h.scratch, _ = h.tokenize(text, h.states[line], h.scratch[:0])
 		return append(dst, h.scratch...), true
 	}
-	urls := mdxmd.FindMarkdownLineURLs(text)
+	h.urlScratch = mdxmd.AppendMarkdownLineURLs(text, h.urlScratch[:0])
 	if state == 0 && !markdownNeedsTokens(text) {
-		if len(urls) == 0 {
+		if len(h.urlScratch) == 0 {
 			return dst, true
 		}
-		base := []editor.Token{{End: len(text), Kind: editor.TokenText}}
-		return overlayEditorURLTokens(dst, base, len(text), urls, line, h.ctrl.hovered), true
+		base := [1]editor.Token{{End: len(text), Kind: editor.TokenText}}
+		return overlayEditorURLTokens(dst, base[:], len(text), h.urlScratch, line, h.ctrl.hovered), true
 	}
 	h.baseScratch, _ = h.base.Tokenize(text, state, h.baseScratch[:0])
-	h.scratch, h.styles = markdownInlineTokens(h.baseScratch, text, h.styles, h.scratch[:0])
-	if len(urls) == 0 {
+	h.scratch, h.styles, h.delimScratch = markdownInlineTokensScratch(h.baseScratch, text, h.styles, h.delimScratch, h.scratch[:0])
+	if len(h.urlScratch) == 0 {
 		return append(dst, h.scratch...), true
 	}
-	return overlayEditorURLTokens(dst, h.scratch, len(text), urls, line, h.ctrl.hovered), true
+	return overlayEditorURLTokens(dst, h.scratch, len(text), h.urlScratch, line, h.ctrl.hovered), true
 }
 
 type markdownInlineStyle uint8
@@ -584,13 +594,18 @@ type markdownInlineDelimiter struct {
 }
 
 func markdownInlineTokens(toks []editor.Token, text string, styles []markdownInlineStyle, out []editor.Token) ([]editor.Token, []markdownInlineStyle) {
+	out, styles, _ = markdownInlineTokensScratch(toks, text, styles, nil, out)
+	return out, styles
+}
+
+func markdownInlineTokensScratch(toks []editor.Token, text string, styles []markdownInlineStyle, delims []markdownInlineDelimiter, out []editor.Token) ([]editor.Token, []markdownInlineStyle, []markdownInlineDelimiter) {
 	if cap(styles) < len(text) {
 		styles = make([]markdownInlineStyle, len(text))
 	} else {
 		styles = styles[:len(text)]
 		clear(styles)
 	}
-	scanMarkdownInline(text, 0, len(text), styles)
+	delims = scanMarkdownInline(text, 0, len(text), styles, delims[:0])
 
 	out = out[:0]
 	pos := 0
@@ -646,7 +661,7 @@ func markdownInlineTokens(toks []editor.Token, text string, styles []markdownInl
 		out = appendMarkdownToken(out, j, markdownKindOfStyle(style))
 		i = j
 	}
-	return out, styles
+	return out, styles, delims
 }
 
 func markdownInlineKind(k editor.TokenKind) bool {
@@ -697,8 +712,8 @@ func appendMarkdownToken(out []editor.Token, end int, kind editor.TokenKind) []e
 	return append(out, editor.Token{End: end, Kind: kind})
 }
 
-func scanMarkdownInline(text string, from, to int, styles []markdownInlineStyle) {
-	var stack []markdownInlineDelimiter
+func scanMarkdownInline(text string, from, to int, styles []markdownInlineStyle, stack []markdownInlineDelimiter) []markdownInlineDelimiter {
+	baseLen := len(stack)
 	for i := from; i < to; {
 		c := text[i]
 		switch {
@@ -742,7 +757,7 @@ func scanMarkdownInline(text string, from, to int, styles []markdownInlineStyle)
 				if text[open] == '!' {
 					open++
 				}
-				scanMarkdownInline(text, open+1, labelEnd-1, styles)
+				stack = scanMarkdownInline(text, open+1, labelEnd-1, styles, stack)
 				i = next
 			} else {
 				open := i
@@ -771,7 +786,7 @@ func scanMarkdownInline(text string, from, to int, styles []markdownInlineStyle)
 			canOpen, canClose := markdownDelimiterFlanking(text, i, i+run, c, to)
 			remaining := run
 			if canClose {
-				for remaining > 0 && len(stack) > 0 {
+				for remaining > 0 && len(stack) > baseLen {
 					op := &stack[len(stack)-1]
 					if op.char != c || op.count == 0 {
 						break
@@ -810,6 +825,7 @@ func scanMarkdownInline(text string, from, to int, styles []markdownInlineStyle)
 			i++
 		}
 	}
+	return stack[:baseLen]
 }
 
 func markdownDelimiterFlanking(text string, start, end int, c byte, to int) (canOpen, canClose bool) {

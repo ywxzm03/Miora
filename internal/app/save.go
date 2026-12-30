@@ -12,6 +12,7 @@ import (
 
 	"github.com/ywxzm03/Miora/internal/fileio"
 	"github.com/ywxzm03/Miora/internal/l10n"
+	"github.com/ywxzm03/Miora/internal/markdown"
 )
 
 func (a *App) SaveActiveTab() {
@@ -394,6 +395,12 @@ func (a *App) removeTab(id string) {
 	a.unwatchTabDir(removed.Path)
 	removed.outlineSource = editor.Snapshot{}
 	removed.afterSave = nil
+	if removed.Editor != nil {
+		removed.Editor.ReleaseRenderCache()
+	}
+	if removed.Outline != nil {
+		removed.Outline.Set(markdown.OutlineIndex{})
+	}
 
 	next := make([]*Tab, 0, len(tabs)-1)
 	next = append(next, tabs[:idx]...)

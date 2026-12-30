@@ -49,12 +49,12 @@ const (
 type lineSpan struct{ from, to int }
 
 type heightEntry struct {
-	line  int
+	line  int32
 	extra float32 // the height of blocks
 }
 
 type styleHeight struct {
-	line      int
+	line      int32
 	rowHeight float32
 	padTop    float32
 	padBottom float32
@@ -89,6 +89,7 @@ type wrapRows struct {
 	tree        []int32  // Fenwick tree of the extra rows
 	stale       bool     // the tree needs building
 	known       int      // lines measured
+	wrapped     int      // 实际产生折行（extra > 0）的行数；为 0 时免分配 Fenwick 树
 }
 
 const wrapUnknown = 0xffff
@@ -98,16 +99,21 @@ func (w *wrapRows) reset(n int, on bool) {
 	w.on = on
 	if !on {
 		w.extra, w.tree = nil, nil
+		w.known, w.wrapped = 0, 0
 		if hadWrapped {
 			w.rowsVersion++
 		}
 		return
 	}
-	w.extra = slices.Grow(w.extra[:0], n)[:n]
+	if cap(w.extra) < n {
+		w.extra = make([]uint16, n)
+	} else {
+		w.extra = w.extra[:n]
+	}
 	for i := range w.extra {
 		w.extra[i] = wrapUnknown
 	}
-	w.stale, w.known = true, 0
+	w.stale, w.known, w.wrapped = true, 0, 0
 	w.version++
 	if hadWrapped {
 		w.rowsVersion++
@@ -137,10 +143,15 @@ func (w *wrapRows) set(line, rows int) {
 		w.known++
 		oldExtra = 0
 	}
+	if oldExtra == 0 && v > 0 {
+		w.wrapped++
+	} else if oldExtra > 0 && v == 0 {
+		w.wrapped--
+	}
 	if oldExtra != v {
 		w.rowsVersion++
 	}
-	if !w.stale && oldExtra != v {
+	if !w.stale && oldExtra != v && len(w.tree) > len(w.extra) {
 		for i := line + 1; i <= len(w.extra); i += i & -i {
 			w.tree[i] += int32(v) - int32(oldExtra)
 		}
@@ -149,10 +160,14 @@ func (w *wrapRows) set(line, rows int) {
 
 func (w *wrapRows) build() {
 	n := len(w.extra)
-	w.tree = slices.Grow(w.tree[:0], n+1)[:n+1]
-	clear(w.tree)
+	if cap(w.tree) < n+1 {
+		w.tree = make([]int32, n+1)
+	} else {
+		w.tree = w.tree[:n+1]
+		clear(w.tree)
+	}
 	for i, e := range w.extra {
-		if e != wrapUnknown {
+		if e != wrapUnknown && e != 0 {
 			w.tree[i+1] += int32(e)
 		}
 	}
@@ -166,10 +181,10 @@ func (w *wrapRows) build() {
 
 // before returns the extra rows of the lines before line.
 func (w *wrapRows) before(line int) int {
-	if !w.on {
+	if !w.on || w.wrapped == 0 {
 		return 0
 	}
-	if w.stale {
+	if w.stale || len(w.tree) <= len(w.extra) {
 		w.build()
 	}
 	s := 0
@@ -193,6 +208,7 @@ func (w *wrapRows) forget(from, to int) {
 			w.known--
 			changed = true
 			if old != 0 {
+				w.wrapped--
 				rowsChanged = true
 			}
 		}
@@ -222,8 +238,9 @@ func (w *wrapRows) splice(at, removed, added int) {
 				w.extra[i] = wrapUnknown
 				w.known--
 				if old != 0 {
+					w.wrapped--
 					rowsChanged = true
-					if !w.stale {
+					if !w.stale && len(w.tree) > len(w.extra) {
 						for j := i + 1; j <= len(w.extra); j += j & -j {
 							w.tree[j] -= int32(old)
 						}
@@ -237,9 +254,14 @@ func (w *wrapRows) splice(at, removed, added int) {
 		}
 		return
 	}
+	hadWrapped := false
 	for _, e := range w.extra[at:end] {
 		if e != wrapUnknown {
 			w.known--
+			if e != 0 {
+				w.wrapped--
+				hadWrapped = true
+			}
 		}
 	}
 	oldLen := len(w.extra)
@@ -254,7 +276,9 @@ func (w *wrapRows) splice(at, removed, added int) {
 	}
 	w.stale = true
 	w.version++
-	w.rowsVersion++
+	if hadWrapped || w.wrapped > 0 {
+		w.rowsVersion++
+	}
 }
 
 func (h *heights) setLines(n int) {
@@ -329,28 +353,38 @@ func (h *heights) update() {
 	}
 	h.dirty = false
 	h.wrapsSeen = h.wraps.rowsVersion
-	h.entries = slices.Grow(h.entries[:0], len(h.blocks)+len(h.styles))
+	needEntries := len(h.blocks) + len(h.styles)
+	if cap(h.entries) < needEntries {
+		h.entries = make([]heightEntry, 0, needEntries)
+	} else {
+		h.entries = h.entries[:0]
+	}
 	// 快路径：无隐藏行且无行间块（或仅有文末垫底块），单遍直算 entries 与 prefix
-	if len(h.hidden) == 0 && (len(h.blocks) == 0 || (len(h.blocks) == 1 && (len(h.styles) == 0 || h.blocks[0].line > h.styles[len(h.styles)-1].line))) {
+	if len(h.hidden) == 0 && (len(h.blocks) == 0 || (len(h.blocks) == 1 && (len(h.styles) == 0 || h.blocks[0].line > int(h.styles[len(h.styles)-1].line)))) {
 		hasTailBlock := len(h.blocks) == 1 && h.blocks[0].line < h.n
 		capNeed := len(h.styles)
 		if hasTailBlock {
 			capNeed++
 		}
-		h.prefix = slices.Grow(h.prefix[:0], capNeed+1)
+		if cap(h.prefix) < capNeed+1 {
+			h.prefix = make([]float64, 0, capNeed+1)
+		} else {
+			h.prefix = h.prefix[:0]
+		}
 		h.prefix = append(h.prefix, 0)
 		acc := 0.0
 		lh := h.lh
-		wrapsOn := h.wraps.on
+		hasWraps := h.wraps.on && h.wraps.wrapped > 0
 		extraWraps := h.wraps.extra
 		for i := range h.styles {
 			s := h.styles[i]
-			if s.line >= h.n {
+			ln := int(s.line)
+			if ln >= h.n {
 				break
 			}
 			rows := 1
-			if wrapsOn && s.line >= 0 && s.line < len(extraWraps) {
-				if e := extraWraps[s.line]; e != wrapUnknown {
+			if hasWraps && ln >= 0 && ln < len(extraWraps) {
+				if e := extraWraps[ln]; e != wrapUnknown {
 					rows = int(e) + 1
 				}
 			}
@@ -363,7 +397,7 @@ func (h *heights) update() {
 		}
 		if hasTailBlock {
 			b := h.blocks[0]
-			h.entries = append(h.entries, heightEntry{b.line, b.height})
+			h.entries = append(h.entries, heightEntry{int32(b.line), b.height})
 			acc += float64(b.height)
 			h.prefix = append(h.prefix, acc)
 		}
@@ -378,7 +412,7 @@ func (h *heights) update() {
 		for bi < len(h.blocks) && (h.blocks[bi].line >= h.n || hasHidden && !h.blocks[bi].sticky && h.isHidden(h.blocks[bi].line)) {
 			bi++
 		}
-		for si < len(h.styles) && (h.styles[si].line >= h.n || hasHidden && h.isHidden(h.styles[si].line)) {
+		for si < len(h.styles) && (int(h.styles[si].line) >= h.n || hasHidden && h.isHidden(int(h.styles[si].line))) {
 			si++
 		}
 		hasB := bi < len(h.blocks)
@@ -386,19 +420,20 @@ func (h *heights) update() {
 		if !hasB && !hasS {
 			break
 		}
-		if hasB && (!hasS || h.blocks[bi].line <= h.styles[si].line) {
+		if hasB && (!hasS || h.blocks[bi].line <= int(h.styles[si].line)) {
 			b := h.blocks[bi]
 			bi++
-			if n := len(h.entries); n > 0 && h.entries[n-1].line == b.line {
+			bl := int32(b.line)
+			if n := len(h.entries); n > 0 && h.entries[n-1].line == bl {
 				h.entries[n-1].extra += b.height
 			} else {
-				h.entries = append(h.entries, heightEntry{b.line, b.height})
+				h.entries = append(h.entries, heightEntry{bl, b.height})
 			}
 			continue
 		}
 		s := h.styles[si]
 		si++
-		extra := (s.rowHeight-h.lh)*float32(h.wraps.rows(s.line)) + s.padTop + s.padBottom
+		extra := (s.rowHeight-h.lh)*float32(h.wraps.rows(int(s.line))) + s.padTop + s.padBottom
 		if extra != 0 {
 			if n := len(h.entries); n > 0 && h.entries[n-1].line == s.line {
 				h.entries[n-1].extra += extra
@@ -407,7 +442,11 @@ func (h *heights) update() {
 			}
 		}
 	}
-	h.prefix = slices.Grow(h.prefix[:0], len(h.entries)+1)[:len(h.entries)+1]
+	if cap(h.prefix) < len(h.entries)+1 {
+		h.prefix = make([]float64, len(h.entries)+1)
+	} else {
+		h.prefix = h.prefix[:len(h.entries)+1]
+	}
 	h.prefix[0] = 0
 	for i, e := range h.entries {
 		h.prefix[i+1] = h.prefix[i] + float64(e.extra)
@@ -429,7 +468,8 @@ func (h *heights) rowsOf(from, to int) int {
 
 // extraBefore returns the height of the blocks of the lines before line.
 func (h *heights) extraBefore(line int) float64 {
-	i := sort.Search(len(h.entries), func(i int) bool { return h.entries[i].line >= line })
+	target := int32(line)
+	i := sort.Search(len(h.entries), func(i int) bool { return h.entries[i].line >= target })
 	return h.prefix[i]
 }
 
@@ -552,8 +592,9 @@ func (h *heights) styleAt(line int) (styleHeight, bool) {
 	if len(h.styles) == 0 {
 		return styleHeight{}, false
 	}
-	i := sort.Search(len(h.styles), func(i int) bool { return h.styles[i].line >= line })
-	if i < len(h.styles) && h.styles[i].line == line {
+	target := int32(line)
+	i := sort.Search(len(h.styles), func(i int) bool { return h.styles[i].line >= target })
+	if i < len(h.styles) && h.styles[i].line == target {
 		return h.styles[i], true
 	}
 	return styleHeight{}, false

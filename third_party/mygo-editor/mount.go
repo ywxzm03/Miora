@@ -1065,6 +1065,11 @@ func (ed *editor) now() time.Time {
 // blinkInterval is how long the caret shows and hides, as Zed's.
 const blinkInterval = 500 * time.Millisecond
 
+// blinkIdleTicks caps idle caret blinking to a brief confirmation cycle before
+// resting on a steady visible caret, avoiding endless repaint wakeups that keep
+// GPU swapchain drawables pinned while reading.
+const blinkIdleTicks = 2
+
 // startBlink shows the carets, and blinks them from now on while the
 // editor has the keyboard.
 func (ed *editor) startBlink() {
@@ -1074,6 +1079,7 @@ func (ed *editor) startBlink() {
 	}
 	ed.blinkGen++
 	gen := ed.blinkGen
+	ticks := 0
 	var tick func()
 	tick = func() {
 		if gen != ed.blinkGen || ed.c == nil {
@@ -1081,7 +1087,18 @@ func (ed *editor) startBlink() {
 		}
 		if ed.gesture.active {
 			ed.caretsOn = true
+			ticks = 0
 		} else {
+			ticks++
+			if ticks >= blinkIdleTicks {
+				ed.caretsOn = true
+				ed.overlayPainted = 0
+				if ed.overlay.Valid() {
+					ed.overlay.Repaint()
+				}
+				ed.blinkCancel = nil
+				return
+			}
 			ed.caretsOn = !ed.caretsOn
 		}
 		ed.overlayPainted = 0

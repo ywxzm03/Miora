@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	defaultMaxMemoryBytes = 24 << 20
+	defaultMaxMemoryBytes = 16 << 20
 	defaultMaxRemoteBytes = 25 << 20
 	defaultMaxConcurrency = 6
 	defaultHTTPTimeout    = 15 * time.Second
@@ -60,11 +60,12 @@ type Loader struct {
 	maxRemote int64
 	maxSide   int
 	sem       chan struct{}
-	mu        sync.Mutex
-	mem       map[string]*memEntry
-	memBytes  int64
-	useSeq    uint64
-	inflight  map[string]*inflightCall
+	mu       sync.Mutex
+	mem      map[string]*memEntry
+	memBytes int64
+	useSeq   uint64
+	clearGen uint64 // Clear 后递增，阻止已取消或过期的在途解码结果回填内存缓存
+	inflight map[string]*inflightCall
 }
 
 func NewLoader(opts Options) *Loader {
@@ -184,11 +185,15 @@ func (l *Loader) loadLocal(ctx context.Context, baseDir, raw string) (ui.ImageSo
 	if src, ok := l.getMem(key, true, modNS, size); ok {
 		return src, nil
 	}
+	gen := l.currentClearGen()
 
 	select {
 	case l.sem <- struct{}{}:
 		defer func() { <-l.sem }()
 	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if src, ok := l.getMem(key, true, modNS, size); ok {
@@ -199,11 +204,17 @@ func (l *Loader) loadLocal(ctx context.Context, baseDir, raw string) (ui.ImageSo
 	if err != nil {
 		return nil, err
 	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	src, memSize, err := Decode(data, "", filepath.Ext(chosen), l.maxSide)
 	if err != nil {
 		return nil, err
 	}
-	l.putMem(key, &memEntry{
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	l.putMemIfCurrent(key, gen, &memEntry{
 		src:        src,
 		bytes:      memSize,
 		modTimeNS:  modNS,
@@ -218,10 +229,14 @@ func (l *Loader) loadData(ctx context.Context, raw string) (ui.ImageSource, erro
 	if src, ok := l.getMem(key, false, 0, 0); ok {
 		return src, nil
 	}
+	gen := l.currentClearGen()
 	select {
 	case l.sem <- struct{}{}:
 		defer func() { <-l.sem }()
 	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if src, ok := l.getMem(key, false, 0, 0); ok {
@@ -231,7 +246,10 @@ func (l *Loader) loadData(ctx context.Context, raw string) (ui.ImageSource, erro
 	if err != nil {
 		return nil, err
 	}
-	l.putMem(key, &memEntry{src: src, bytes: memSize})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	l.putMemIfCurrent(key, gen, &memEntry{src: src, bytes: memSize})
 	return src, nil
 }
 
@@ -268,6 +286,7 @@ func (l *Loader) loadRemote(ctx context.Context, rawURL string) (ui.ImageSource,
 
 func (l *Loader) fetchRemote(ctx context.Context, rawURL, memKey string) (ui.ImageSource, error) {
 	hintExt := urlPathExt(rawURL)
+	gen := l.currentClearGen()
 
 	select {
 	case l.sem <- struct{}{}:
@@ -279,7 +298,7 @@ func (l *Loader) fetchRemote(ctx context.Context, rawURL, memKey string) (ui.Ima
 	// Try persistent disk cache first for instant offline/restart display.
 	if data, meta, ok := l.disk.get(rawURL); ok {
 		if src, memSize, err := Decode(data, meta.ContentType, hintExt, l.maxSide); err == nil {
-			l.putMem(memKey, &memEntry{src: src, bytes: memSize})
+			l.putMemIfCurrent(memKey, gen, &memEntry{src: src, bytes: memSize})
 			return src, nil
 		}
 		l.disk.remove(rawURL)
@@ -317,7 +336,7 @@ func (l *Loader) fetchRemote(ctx context.Context, rawURL, memKey string) (ui.Ima
 	}
 
 	l.disk.put(rawURL, data, diskMeta{ContentType: contentType, CachedAt: time.Now()})
-	l.putMem(memKey, &memEntry{src: src, bytes: memSize})
+	l.putMemIfCurrent(memKey, gen, &memEntry{src: src, bytes: memSize})
 	return src, nil
 }
 
@@ -325,8 +344,25 @@ func (l *Loader) fetchRemote(ctx context.Context, rawURL, memKey string) (ui.Ima
 func (l *Loader) Clear() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.clearGen++
 	clear(l.mem)
 	l.memBytes = 0
+}
+
+func (l *Loader) currentClearGen() uint64 {
+	l.mu.Lock()
+	gen := l.clearGen
+	l.mu.Unlock()
+	return gen
+}
+
+func (l *Loader) putMemIfCurrent(key string, gen uint64, e *memEntry) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.clearGen != gen {
+		return
+	}
+	l.putMemLocked(key, e)
 }
 
 func (l *Loader) getMem(key string, checkFile bool, modNS, size int64) (ui.ImageSource, bool) {
@@ -346,9 +382,7 @@ func (l *Loader) getMem(key string, checkFile bool, modNS, size int64) (ui.Image
 	return e.src, true
 }
 
-func (l *Loader) putMem(key string, e *memEntry) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *Loader) putMemLocked(key string, e *memEntry) {
 	if old, ok := l.mem[key]; ok {
 		l.memBytes -= old.bytes
 	}

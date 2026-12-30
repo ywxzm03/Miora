@@ -16,18 +16,22 @@ type EditorURLSpan struct {
 // byte spans on a single non-fenced Markdown line, skipping inline code spans
 // and HTML comments.
 func FindMarkdownLineURLs(line string) []EditorURLSpan {
+	return AppendMarkdownLineURLs(line, nil)
+}
+
+// AppendMarkdownLineURLs 将单行中的超链接与远程图片 URL 范围追加到 dst，供热路径复用切片缓冲
+func AppendMarkdownLineURLs(line string, dst []EditorURLSpan) []EditorURLSpan {
 	if !strings.Contains(line, "://") && !strings.Contains(line, "mailto:") {
-		return nil
+		return dst
 	}
 
-	var spans []EditorURLSpan
 	// Check reference link definition at line start: [id]: https://...
 	if span, ok := scanRefDefURL(line); ok {
-		return append(spans, span)
+		return append(dst, span)
 	}
 
-	scanMarkdownInlineURLs(line, 0, len(line), &spans)
-	return spans
+	scanMarkdownInlineURLs(line, 0, len(line), &dst)
+	return dst
 }
 
 func scanRefDefURL(line string) (EditorURLSpan, bool) {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -135,7 +136,7 @@ func (vb *viewBridge) trackEditorDetach(ed *editor.State, fn func()) func() {
 	return detach
 }
 
-func (vb *viewBridge) releaseIdleCaches() {
+func (vb *viewBridge) clearCaches() {
 	if vb.images != nil {
 		vb.images.Clear()
 	}
@@ -145,7 +146,14 @@ func (vb *viewBridge) releaseIdleCaches() {
 	if vb.mermaid != nil {
 		vb.mermaid.Clear()
 	}
-	go debug.FreeOSMemory()
+}
+
+func (vb *viewBridge) releaseIdleCaches() {
+	vb.clearCaches()
+	go func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}()
 }
 
 func (vb *viewBridge) jumpOutline(a *app.App, ord int) {
@@ -171,9 +179,32 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 		bindWindowTheme(c, a, rootTransparent)
 
 		vb := newViewBridge(loader)
+		var cancelIdleFree func()
+		cancelDelayedFree := func() {
+			if cancelIdleFree != nil {
+				cancelIdleFree()
+				cancelIdleFree = nil
+			}
+		}
+		ui.OnCleanup(func() {
+			cancelDelayedFree()
+			vb.clearCaches()
+		})
 		ui.Watch(func() int { return len(a.Tabs.Get()) }, func(count, prev int) {
-			if count == 0 && prev > 0 {
+			if count > 0 {
+				cancelDelayedFree()
+				return
+			}
+			if prev > 0 {
 				vb.releaseIdleCaches()
+				cancelDelayedFree()
+				// 等待 DynamicOn 卸载末标签视图与帧缓冲后再归还空闲页给操作系统
+				cancelIdleFree = c.After(450*time.Millisecond, func() {
+					cancelIdleFree = nil
+					if len(a.Tabs.Peek()) == 0 {
+						vb.releaseIdleCaches()
+					}
+				})
 			}
 		})
 

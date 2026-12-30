@@ -118,6 +118,9 @@ type view struct {
 	styleGen                 int
 	stylesDirty              bool
 	lineStylesSettled        bool
+	lineStylesPartial        bool
+	lineStylesDirtyLo        int
+	lineStylesDirtyHi        int
 	textBgs, textBgScratch   []TextBackground
 	textBgsOverlap           bool
 }
@@ -1007,7 +1010,7 @@ func (v *view) spansIn(s string, faces []faceRun, a, b int) string {
 func (v *view) display(l *lineLayout) {
 	s := l.text
 	inl := v.inlaysIn(l.start, l.start+len(s))
-	l.reps = v.replsIn(l.start, l.start+len(s))
+	l.reps = v.replsInBuf(l.start, l.start+len(s), l.reps[:0])
 	l.segs = l.segs[:0]
 	if strings.IndexByte(s, '\t') < 0 && len(inl) == 0 && len(l.reps) == 0 {
 		l.disp, l.segs = s, nil
@@ -1385,12 +1388,74 @@ func (v *view) wrapBreaks(s string, faces []faceRun, fit bool) []int {
 	}
 }
 
+// countWrapRows 返回不经整形拟合的折行行数，避免 measureWraps 为每行分配 breaks 切片
+func (v *view) countWrapRows(s string, faces []faceRun) int {
+	if !v.wrap || v.wrapWidth <= 0 || len(s) == 0 {
+		return 1
+	}
+	if len(faces) == 0 {
+		if v.widths.mono > 0 && float32(len(s))*v.widths.mono <= v.wrapWidth {
+			return 1
+		}
+		// 单行快路径：不计算 canBreak，直接累加字符宽度判断是否能单行放下
+		if v.fitsSingleRow(s) {
+			return 1
+		}
+	}
+	rows := 1
+	indent := float32(0)
+	for start := 0; ; {
+		end := v.rowEnd(s, faces, start, indent)
+		if end >= len(s) {
+			return rows
+		}
+		if rows == 1 {
+			indent = v.wrapIndent(s)
+		}
+		rows++
+		start = end
+	}
+}
+
+// fitsSingleRow 快速判断无额外 face 覆盖的文本行在 wrapWidth 内是否不会折行
+func (v *view) fitsSingleRow(s string) bool {
+	limit := v.wrapWidth
+	cw := &v.widths
+	ascii := &cw.ascii
+	var x float32
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if w := ascii[b]; w >= 0 {
+				x += w
+			} else if b >= ' ' {
+				x += cw.of(rune(b))
+			}
+			if x > limit && i > 0 {
+				return false
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		x += cw.of(r)
+		if x > limit && i > 0 {
+			return false
+		}
+		i += size
+	}
+	return true
+}
+
 // rowEnd returns where the row of s from start ends, x into it after
 // its indent, by the advances of its characters: at the last place to
 // break before the first character past the wrap width, else before that
 // character, or at the end of s.
 func (v *view) rowEnd(s string, faces []faceRun, start int, x float32) int {
-	fi := sort.Search(len(faces), func(k int) bool { return faces[k].end > start })
+	fi := 0
+	if len(faces) > 0 {
+		fi = sort.Search(len(faces), func(k int) bool { return faces[k].end > start })
+	}
 	cw := &v.widths
 	var obj float32
 	last := -1 // the last place to break
@@ -1567,22 +1632,40 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 		return true
 	}
 	start := time.Now()
+	styleIdx := 0
+	styles := v.lineStyles
+	hasLineStyle := func(i int) bool {
+		if len(styles) == 0 {
+			return false
+		}
+		target := int32(i)
+		if styleIdx >= len(styles) || styles[styleIdx].line > target {
+			styleIdx = sort.Search(len(styles), func(k int) bool { return styles[k].line >= target })
+		} else {
+			for styleIdx < len(styles) && styles[styleIdx].line < target {
+				styleIdx++
+			}
+		}
+		return styleIdx < len(styles) && styles[styleIdx].line == target
+	}
+	hasInlays := len(v.inlays) > 0
+	hasRepls := len(v.repls) > 0
 	measure := func(i, at int, s string) {
 		if w.extra[i] != wrapUnknown {
 			return
 		}
 		// 空行无 inlay 与替换项时必然只有 1 行，避免为数万空样式行触发完整 v.line 布局与高亮
-		if len(s) == 0 && len(v.inlaysIn(at, at)) == 0 && !v.hasReplsIn(at, at) {
+		if len(s) == 0 && (!hasInlays || len(v.inlaysIn(at, at)) == 0) && (!hasRepls || !v.hasReplsIn(at, at)) {
 			w.set(i, 1)
 			return
 		}
-		if _, ok := v.lineStyle(i); ok {
+		if hasLineStyle(i) {
 			v.line(i)
 			return
 		}
 		disp := s
 		var faces []faceRun
-		if strings.IndexByte(s, '\t') >= 0 || len(v.inlaysIn(at, at+len(s))) > 0 || v.hasReplsIn(at, at+len(s)) {
+		if strings.IndexByte(s, '\t') >= 0 || (hasInlays && len(v.inlaysIn(at, at+len(s))) > 0) || (hasRepls && v.hasReplsIn(at, at+len(s))) {
 			l := &lineLayout{n: i, start: at, text: s}
 			v.display(l)
 			disp = l.disp
@@ -1591,14 +1674,53 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 				faces = v.facesOf(l, nil)
 			}
 		}
-		w.set(i, len(v.wrapBreaks(disp, faces, false))+1)
+		w.set(i, v.countWrapRows(disp, faces))
+	}
+	// 按块流式切行遍历 [from, to)，避免 rope.EachLine 为每行拷贝新 string
+	var pending strings.Builder
+	streamLines := func(from, to int, fn func(i, at int, s string) bool) {
+		if from >= to {
+			return
+		}
+		startOff := v.text.LineStart(from)
+		endOff := v.text.LineEnd(to - 1)
+		lineIdx := from
+		lineAt := startOff
+		pending.Reset()
+		stopped := false
+		v.text.Chunks(startOff, endOff, func(chunk string) bool {
+			for len(chunk) > 0 {
+				nl := strings.IndexByte(chunk, '\n')
+				if nl < 0 {
+					pending.WriteString(chunk)
+					return true
+				}
+				var line string
+				if pending.Len() > 0 {
+					pending.WriteString(chunk[:nl])
+					line = pending.String()
+					pending.Reset()
+				} else {
+					line = chunk[:nl]
+				}
+				if !fn(lineIdx, lineAt, line) {
+					stopped = true
+					return false
+				}
+				lineAt += len(line) + 1
+				lineIdx++
+				chunk = chunk[nl+1:]
+			}
+			return true
+		})
+		if !stopped && lineIdx < to {
+			fn(lineIdx, lineAt, pending.String())
+		}
 	}
 	// Those around near first, so what shows is right at once.
 	a := v.text.LineStart(near)
 	lo := max(near-200, v.text.LineOf(a-64<<10))
 	hi := min(near+200, v.text.LineOf(a+64<<10)+1)
-	// Read only unknown runs: EachLine allocates each line's string, so
-	// walking cached lines would repeat that work after every edit.
 	for i := lo; i < hi; {
 		for i < hi && (w.extra[i] != wrapUnknown || v.heights.isHidden(i)) {
 			i++
@@ -1608,7 +1730,7 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 			i++
 		}
 		if from < i {
-			v.text.EachLine(from, i, func(i, at int, s string) bool {
+			streamLines(from, i, func(i, at int, s string) bool {
 				measure(i, at, s)
 				return true
 			})
@@ -1629,12 +1751,12 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 			to++
 		}
 		stopped := false
-		v.text.EachLine(from, to, func(i, at int, s string) bool {
+		streamLines(from, to, func(i, at int, s string) bool {
 			measure(i, at, s)
 			v.wrapAt = i + 1
 			count++
 			bytes += len(s)
-			if count&255 != 0 && bytes < 64<<10 {
+			if count&63 != 0 && bytes < 16<<10 {
 				return true
 			}
 			bytes = 0

@@ -993,6 +993,13 @@ func (st *State) SetLineStylesIter(hint int, emit func(yield func(LineStyle))) {
 	st.ed.setLineStylesIter(hint, emit)
 }
 
+// SetLineStylesWithOffsetsIter streams line styles along with precomputed line start offsets,
+// skipping full-document offset indexing when callers already scanned the text.
+func (st *State) SetLineStylesWithOffsetsIter(hint int, emit func(yield func(LineStyle, int))) {
+	st.ensure()
+	st.ed.setLineStylesWithOffsetsIter(hint, emit)
+}
+
 // PatchLineStyles updates line styles only within [firstLine, lastLine],
 // preserving styles on lines outside that range.
 func (st *State) PatchLineStyles(firstLine, lastLine int, styles []LineStyle) {
@@ -1011,7 +1018,7 @@ func (st *State) AppendLineStyles(dst []LineStyle) []LineStyle {
 	v := &st.ed.view
 	dst = slices.Grow(dst, len(v.lineStyles))
 	for _, ref := range v.lineStyles {
-		dst = append(dst, v.stylePalette[ref.style].forLine(ref.line))
+		dst = append(dst, v.stylePalette[ref.style].forLine(int(ref.line)))
 	}
 	return dst
 }

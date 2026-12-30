@@ -1,10 +1,13 @@
 package media
 
 import (
+	"bytes"
+	"compress/gzip"
 	"container/list"
 	"context"
 	_ "embed"
 	"errors"
+	"io"
 	"math"
 	"runtime/debug"
 	"strings"
@@ -17,13 +20,22 @@ import (
 	untiesvg "github.com/caelyreth/untie/encode/svg"
 )
 
-//go:embed assets/STIXTwoMath.otf
-var stixTwoMathOTF []byte
+//go:embed assets/STIXTwoMath.otf.gz
+var stixTwoMathOTFGz []byte
 
 const (
 	mathBoxCacheLimit  = 256
-	mathCJKIdleRelease = 300 * time.Millisecond
+	mathCJKIdleRelease = 60 * time.Millisecond
 )
+
+func stixTwoMathBytes() ([]byte, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(stixTwoMathOTFGz))
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	return io.ReadAll(zr)
+}
 
 type mathBoxKey struct {
 	tex         string
@@ -37,18 +49,20 @@ type mathBoxEntry struct {
 	el  *list.Element
 }
 
-// MathRenderer 用内嵌 STIX 字体渲染 TeX 公式，仅在遇到非 STIX 字符时按需加载 CJK 回退字体并在空闲后自动释放
+// MathRenderer 用内嵌 STIX 字体渲染 TeX 公式，仅在遇到非 STIX 字符时按需加载轻量 CJK 回退字体并在空闲后自动释放
 type MathRenderer struct {
-	mu           sync.Mutex
-	cjkLoadMu    sync.Mutex
-	mathRenderer *untie.Renderer // 仅含内嵌 STIX 的轻量渲染器
-	mathErr      error
-	cjkRenderer  *untie.Renderer // 按需加载的 CJK 回退渲染器
-	cjkFailed    bool
-	cjkTimer     *time.Timer
-	cjkGen       uint64
-	boxOrder     list.List
-	boxCache     map[mathBoxKey]*mathBoxEntry
+	mu             sync.Mutex
+	cjkLoadMu      sync.Mutex
+	mathRenderer   *untie.Renderer // 仅含内嵌 STIX 的轻量渲染器
+	mathErr        error
+	cjkRenderer    *untie.Renderer // 一级轻量 TrueType CJK 回退渲染器
+	cjkFailed      bool
+	extCJKRenderer *untie.Renderer // 二级全字符集 CJK 回退渲染器（仅一级缺字时按需加载）
+	extCJKFailed   bool
+	cjkTimer       *time.Timer
+	cjkGen         uint64
+	boxOrder       list.List
+	boxCache       map[mathBoxKey]*mathBoxEntry
 }
 
 func NewMathRenderer() *MathRenderer {
@@ -61,10 +75,15 @@ func (m *MathRenderer) ensureMathLocked() (*untie.Renderer, error) {
 	if m.mathRenderer != nil || m.mathErr != nil {
 		return m.mathRenderer, m.mathErr
 	}
+	stix, err := stixTwoMathBytes()
+	if err != nil {
+		m.mathErr = err
+		return nil, err
+	}
 	fonts, err := untie.LoadFontSet(untie.FontSetConfig{
 		Math: untie.FontFace{
 			ID:    "mdx-stix-two-math",
-			Bytes: stixTwoMathOTF,
+			Bytes: stix,
 		},
 	})
 	if err != nil {
@@ -73,20 +92,28 @@ func (m *MathRenderer) ensureMathLocked() (*untie.Renderer, error) {
 	}
 	m.mathRenderer, m.mathErr = untie.NewRenderer(fonts, untie.RendererOptions{
 		DefaultStyle: untie.Style{Size: 16},
-		CacheEntries: 128,
+		CacheEntries: 0,
 	})
 	return m.mathRenderer, m.mathErr
 }
 
-func (m *MathRenderer) acquireCJKRenderer() *untie.Renderer {
+func (m *MathRenderer) cjkSlotLocked(extended bool) (**untie.Renderer, *bool) {
+	if extended {
+		return &m.extCJKRenderer, &m.extCJKFailed
+	}
+	return &m.cjkRenderer, &m.cjkFailed
+}
+
+func (m *MathRenderer) acquireCJKRenderer(extended bool) *untie.Renderer {
 	m.mu.Lock()
-	if m.cjkRenderer != nil {
-		r := m.cjkRenderer
+	slot, failed := m.cjkSlotLocked(extended)
+	if *slot != nil {
+		r := *slot
 		m.bumpCJKIdleLocked()
 		m.mu.Unlock()
 		return r
 	}
-	if m.cjkFailed {
+	if *failed {
 		m.mu.Unlock()
 		return nil
 	}
@@ -97,29 +124,35 @@ func (m *MathRenderer) acquireCJKRenderer() *untie.Renderer {
 	defer m.cjkLoadMu.Unlock()
 
 	m.mu.Lock()
-	if m.cjkRenderer != nil {
-		r := m.cjkRenderer
+	slot, failed = m.cjkSlotLocked(extended)
+	if *slot != nil {
+		r := *slot
 		m.bumpCJKIdleLocked()
 		m.mu.Unlock()
 		return r
 	}
-	if m.cjkFailed {
+	if *failed {
 		m.mu.Unlock()
 		return nil
 	}
 	m.mu.Unlock()
 
-	r := loadCJKMathRenderer()
+	cands := systemCJKFontCandidates()
+	if extended {
+		cands = systemCJKExtendedCandidates()
+	}
+	r := loadCJKMathRenderer(cands)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	slot, failed = m.cjkSlotLocked(extended)
 	if r == nil {
-		m.cjkFailed = true
+		*failed = true
 		return nil
 	}
-	m.cjkRenderer = r
+	*slot = r
 	m.bumpCJKIdleLocked()
-	return m.cjkRenderer
+	return r
 }
 
 func (m *MathRenderer) bumpCJKIdleLocked() {
@@ -131,8 +164,9 @@ func (m *MathRenderer) bumpCJKIdleLocked() {
 	m.cjkTimer = time.AfterFunc(mathCJKIdleRelease, func() {
 		m.mu.Lock()
 		released := false
-		if m.cjkGen == gen && m.cjkRenderer != nil {
+		if m.cjkGen == gen && (m.cjkRenderer != nil || m.extCJKRenderer != nil) {
 			m.cjkRenderer = nil
+			m.extCJKRenderer = nil
 			m.cjkTimer = nil
 			released = true
 		}
@@ -143,12 +177,19 @@ func (m *MathRenderer) bumpCJKIdleLocked() {
 	})
 }
 
-func loadCJKMathRenderer() *untie.Renderer {
+func loadCJKMathRenderer(candidates []systemFontCandidate) *untie.Renderer {
+	if len(candidates) == 0 {
+		return nil
+	}
+	stix, err := stixTwoMathBytes()
+	if err != nil {
+		return nil
+	}
 	mathFace := untie.FontFace{
 		ID:    "mdx-stix-two-math",
-		Bytes: stixTwoMathOTF,
+		Bytes: stix,
 	}
-	for _, cand := range systemCJKFontCandidates() {
+	for _, cand := range candidates {
 		data, err := readStandaloneFontFace(cand.path, cand.index)
 		if err != nil || len(data) == 0 {
 			continue
@@ -165,7 +206,7 @@ func loadCJKMathRenderer() *untie.Renderer {
 		}
 		r, err := untie.NewRenderer(fonts, untie.RendererOptions{
 			DefaultStyle: untie.Style{Size: 16},
-			CacheEntries: 64,
+			CacheEntries: 0,
 		})
 		if err == nil {
 			return r
@@ -225,10 +266,40 @@ func (m *MathRenderer) Release() {
 		m.cjkTimer = nil
 	}
 	m.cjkRenderer = nil
+	m.extCJKRenderer = nil
 	m.mathRenderer = nil
 	m.mathErr = nil
 	clear(m.boxCache)
 	m.boxOrder.Init()
+}
+
+func (m *MathRenderer) renderWithCJK(normalized string, req untie.RenderRequest) (*display.Box, error) {
+	if cjk := m.acquireCJKRenderer(false); cjk != nil {
+		res, err := cjk.Render(context.Background(), normalized, req)
+		if res != nil && res.Box != nil {
+			if len(res.Box.FontUsage.Missing) > 0 {
+				if ext := m.acquireCJKRenderer(true); ext != nil {
+					if eres, _ := ext.Render(context.Background(), normalized, req); eres != nil && eres.Box != nil {
+						return eres.Box, nil
+					}
+				}
+			}
+			return res.Box, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if ext := m.acquireCJKRenderer(true); ext != nil {
+		res, err := ext.Render(context.Background(), normalized, req)
+		if res != nil && res.Box != nil {
+			return res.Box, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
 }
 
 // Render parses and lays out a TeX expression in inline or display mode at fontSize DIP.
@@ -256,17 +327,15 @@ func (m *MathRenderer) Render(tex string, displayMode bool, fontSize float32) (*
 		Style: untie.Style{Size: fontSize},
 	}
 
-	// 1. 含 CJK 等非 STIX 字符时优先走按需 CJK 回退渲染器
+	// 1. 含 CJK 等非 STIX 字符时优先走一级轻量 TrueType CJK 回退，缺字再按需升级到全字符集字体
 	if needsCJKFallback(normalized) {
-		if cjk := m.acquireCJKRenderer(); cjk != nil {
-			res, err := cjk.Render(context.Background(), normalized, req)
-			if res != nil && res.Box != nil {
-				m.putCachedBox(key, res.Box)
-				return res.Box, nil
-			}
-			if err != nil {
-				return nil, err
-			}
+		box, err := m.renderWithCJK(normalized, req)
+		if box != nil {
+			m.putCachedBox(key, box)
+			return box, nil
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -280,11 +349,9 @@ func (m *MathRenderer) Render(tex string, displayMode bool, fontSize float32) (*
 	res, err := base.Render(context.Background(), normalized, req)
 	if res != nil && res.Box != nil {
 		if len(res.Box.FontUsage.Missing) > 0 {
-			if cjk := m.acquireCJKRenderer(); cjk != nil {
-				if cres, _ := cjk.Render(context.Background(), normalized, req); cres != nil && cres.Box != nil {
-					m.putCachedBox(key, cres.Box)
-					return cres.Box, nil
-				}
+			if box, _ := m.renderWithCJK(normalized, req); box != nil {
+				m.putCachedBox(key, box)
+				return box, nil
 			}
 		}
 		m.putCachedBox(key, res.Box)
