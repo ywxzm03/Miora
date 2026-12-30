@@ -68,11 +68,16 @@ func (ed *editor) editableCaret(l *lineLayout, line, off int) (ui.Rect, bool) {
 	if !v.editableRepls {
 		return ui.Rect{}, false
 	}
-	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End >= off })
-	for _, r := range v.repls[i:] {
-		if r.Start > off {
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end >= off })
+	for k := i; k < len(v.repls); k++ {
+		sr := v.repls[k]
+		if sr.start > off {
 			break
 		}
+		if sr.extra == 0 {
+			continue
+		}
+		r := v.replAt(k)
 		editable := r.Editable
 		if editable == nil || r.Start < l.start {
 			continue
@@ -99,37 +104,42 @@ func (ed *editor) editableOffset(l *lineLayout, line int, x float32, y float64) 
 	if !v.editableRepls && !v.matchLayoutRepls {
 		return 0, false
 	}
-	if ls := v.lineStyle(line); ls != nil && ls.ClipWidth > 0 && (x < ls.ClipLeft || x >= ls.ClipLeft+ls.ClipWidth) {
+	if ls, ok := v.lineStyle(line); ok && ls.ClipWidth > 0 && (x < ls.ClipLeft || x >= ls.ClipLeft+ls.ClipWidth) {
 		return 0, false
 	}
-	for _, r := range v.replsIn(l.start, l.start+len(l.text)) {
+	var foundOff int
+	var found bool
+	v.forEachExtraReplIn(l.start, l.start+len(l.text), func(r *Replacement) bool {
 		textBox := r.Editable
 		if textBox == nil {
 			textBox = r.MatchLayout
 		}
 		if textBox == nil || r.Start < l.start || r.End > l.start+len(l.text) {
-			continue
+			return true
 		}
 		d := l.toDisp(r.Start-l.start, false)
 		ri := l.rowOf(d, false)
 		left := v.xOf(l, &l.rows[ri], d)
 		top := ed.rowTop(line) + float64(ri)*float64(l.rowHeight)
 		if x < left || x >= left+r.Width || y < top || y >= top+float64(l.rowHeight) {
-			continue
+			return true
 		}
 		pos := textBox.Layout.PositionAt(x-left-textBox.InsetX, float32(y-top)-textBox.InsetY)
 		if len(textBox.SourceOffsets) > 0 {
-			return r.Start + textBox.sourceOffset(pos.Index), true
+			foundOff, found = r.Start+textBox.sourceOffset(pos.Index), true
+			return false
 		}
 		for i := range l.text[r.Start-l.start : r.End-l.start] {
 			if pos.Index == 0 {
-				return r.Start + i, true
+				foundOff, found = r.Start+i, true
+				return false
 			}
 			pos.Index--
 		}
-		return r.End, true
-	}
-	return 0, false
+		foundOff, found = r.End, true
+		return false
+	})
+	return foundOff, found
 }
 
 func (ed *editor) paintEditableReplacements(p *ui.Painter, f *frame, l *lineLayout, ri int, ox, y float32, selection style.Color) {
@@ -138,20 +148,20 @@ func (ed *editor) paintEditableReplacements(p *ui.Painter, f *frame, l *lineLayo
 		return
 	}
 	ct := ed.theme
-	for _, r := range v.replsIn(l.start, l.start+len(l.text)) {
+	v.forEachExtraReplIn(l.start, l.start+len(l.text), func(r *Replacement) bool {
 		box := r.Editable
 		if box == nil {
 			if len(f.matches) == 0 {
-				continue
+				return true
 			}
 			box = r.MatchLayout
 		}
 		if box == nil || r.Start < l.start || r.End > l.start+len(l.text) {
-			continue
+			return true
 		}
 		d := l.toDisp(r.Start-l.start, false)
 		if l.rowOf(d, false) != ri {
-			continue
+			return true
 		}
 		left := ox + v.xOf(l, &l.rows[ri], d)
 		x, top := left+box.InsetX, y+box.InsetY
@@ -226,5 +236,6 @@ func (ed *editor) paintEditableReplacements(p *ui.Painter, f *frame, l *lineLayo
 				}
 			}
 		})
-	}
+		return true
+	})
 }

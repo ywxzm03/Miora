@@ -69,13 +69,104 @@ type Replacement struct {
 	Label string
 }
 
+type replFlags uint16
+
+const (
+	replFlagSpace replFlags = 1 << iota
+	replFlagCaretAfter
+	replFlagClickAfter
+	replFlagCross
+)
+
+// storedRepl 仅 24 字节无指针结构；纯隐藏定界符不占用 extra 槽以降低大文档常驻内存
+type storedRepl struct {
+	start, end int
+	flags      replFlags
+	extra      int32 // 0 表示纯隐藏标记；>0 对应 view.replExtras[extra-1]
+}
+
+func isPlainHidden(r Replacement) bool {
+	return r.Text == "" && r.Color == (style.Color{}) &&
+		r.Content == nil && r.Background == nil &&
+		r.Editable == nil && r.MatchLayout == nil &&
+		r.Width == 0 && r.AccessLeft == 0 && r.AccessWidth == 0 &&
+		!r.KeepContentOnMove && !r.Interactive && r.Label == "" && r.ContentKey == ""
+}
+
+func packRepl(r Replacement, extras *[]Replacement) storedRepl {
+	sr := storedRepl{
+		start: r.Start,
+		end:   r.End,
+		flags: replFlagCross,
+	}
+	if r.Space {
+		sr.flags |= replFlagSpace
+	}
+	if r.CaretAfter {
+		sr.flags |= replFlagCaretAfter
+	}
+	if r.ClickAfter {
+		sr.flags |= replFlagClickAfter
+	}
+	if !isPlainHidden(r) {
+		r.contentID = 0
+		*extras = append(*extras, r)
+		sr.extra = int32(len(*extras))
+	}
+	return sr
+}
+
+func unpackRepl(sr storedRepl, extras []Replacement) Replacement {
+	if sr.extra > 0 {
+		r := extras[sr.extra-1]
+		r.Start, r.End = sr.start, sr.end
+		return r
+	}
+	return Replacement{
+		Start:      sr.start,
+		End:        sr.end,
+		Space:      sr.flags&replFlagSpace != 0,
+		CaretAfter: sr.flags&replFlagCaretAfter != 0,
+		ClickAfter: sr.flags&replFlagClickAfter != 0,
+	}
+}
+
+func (v *view) replAt(i int) Replacement {
+	return unpackRepl(v.repls[i], v.replExtras)
+}
+
+func sameStoredPlain(a storedRepl, aExtras []Replacement, b storedRepl, bExtras []Replacement) bool {
+	if a.start != b.start || a.end != b.end || (a.flags&^replFlagCross) != (b.flags&^replFlagCross) {
+		return false
+	}
+	if a.extra == 0 && b.extra == 0 {
+		return true
+	}
+	if a.extra == 0 || b.extra == 0 {
+		return false
+	}
+	return samePlainReplacement(unpackRepl(a, aExtras), unpackRepl(b, bExtras))
+}
+
+func sameStoredLayout(a storedRepl, aExtras []Replacement, b storedRepl, bExtras []Replacement) bool {
+	if a.start != b.start || a.end != b.end {
+		return false
+	}
+	if a.extra == 0 && b.extra == 0 {
+		return (a.flags & replFlagSpace) == (b.flags & replFlagSpace)
+	}
+	return unpackRepl(a, aExtras).sameLayout(unpackRepl(b, bExtras))
+}
+
 // Current returns the live byte range of a mounted replacement after any
 // intervening edits.
 func (r Replacement) Current() (start, end int, ok bool) {
 	if r.owner != nil && r.contentID != 0 {
-		for i := range r.owner.view.repls {
-			if cur := &r.owner.view.repls[i]; cur.contentID == r.contentID {
-				return cur.Start, cur.End, true
+		v := &r.owner.view
+		for i := range v.repls {
+			sr := v.repls[i]
+			if sr.extra > 0 && v.replExtras[sr.extra-1].contentID == r.contentID {
+				return sr.start, sr.end, true
 			}
 		}
 	}
@@ -123,94 +214,127 @@ func samePlainReplacement(a, b Replacement) bool {
 // setReplacements shows rs in place of their ranges, kept sorted and
 // apart, and lays out again the lines whose replacements changed.
 func (ed *editor) setReplacements(rs []Replacement) {
+	ed.setReplacementsIter(len(rs), func(yield func(Replacement)) {
+		for _, r := range rs {
+			yield(r)
+		}
+	})
+}
+
+func (ed *editor) setReplacementsIter(hint int, emit func(yield func(Replacement))) {
 	v := &ed.view
-	if slices.EqualFunc(v.repls, rs, samePlainReplacement) {
-		return
-	}
 	const bulkRemoval = 512
-	if len(rs) == 0 && len(v.repls) >= bulkRemoval {
+	if hint == 0 && len(v.repls) >= bulkRemoval {
+		anyEmitted := false
+		emit(func(Replacement) { anyEmitted = true })
+		if !anyEmitted {
+			v.forgetLines(0, v.text.Len())
+			v.repls, v.replScratch, v.replExtras = nil, nil, nil
+			v.replsChanged()
+			return
+		}
+	}
+	n := v.text.Len()
+	in := slices.Grow(v.replScratch[:0], hint)
+	var extras []Replacement
+	sorted := true
+	emit(func(r Replacement) {
+		r.Start, r.End = max(0, min(r.Start, n)), max(0, min(r.End, n))
+		if r.End <= r.Start {
+			return
+		}
+		if k := len(in); k > 0 && r.Start < in[k-1].start {
+			sorted = false
+		}
+		in = append(in, packRepl(r, &extras))
+	})
+	if len(in) == 0 && len(v.repls) >= bulkRemoval {
 		v.forgetLines(0, v.text.Len())
-		v.repls, v.replScratch = nil, nil
-		v.replCross, v.crossScratch = nil, nil
+		v.repls, v.replScratch, v.replExtras = nil, nil, nil
 		v.replsChanged()
 		return
 	}
-	n := v.text.Len()
-	in := v.replScratch[:0]
-	for _, r := range rs {
-		r.Start, r.End = max(0, min(r.Start, n)), max(0, min(r.End, n))
-		if r.End > r.Start {
-			in = append(in, r)
-		}
+	if !sorted {
+		slices.SortStableFunc(in, func(a, b storedRepl) int { return a.start - b.start })
 	}
-	slices.SortStableFunc(in, func(a, b Replacement) int { return a.Start - b.Start })
 	out := in[:0]
-	for _, r := range in {
-		if k := len(out); k > 0 && r.Start < out[k-1].End {
+	for _, sr := range in {
+		if k := len(out); k > 0 && sr.start < out[k-1].end {
 			continue
 		}
-		r.contentID = 0
-		out = append(out, r)
+		out = append(out, sr)
 	}
-	clear(in[len(out):])
-	old, oldCross := v.repls, v.replCross
-	// A range the last ones held holds the same bytes, and crosses lines
-	// or not as it did.
-	cross := slices.Grow(v.crossScratch[:0], len(out))[:len(out)]
-	for k := range cross {
-		cross[k] = true
+	// 快路径：完全等价的纯隐藏替换直接跳过布局失效
+	if len(out) == len(v.repls) {
+		same := true
+		for i := range out {
+			if !sameStoredPlain(v.repls[i], v.replExtras, out[i], extras) {
+				same = false
+				break
+			}
+		}
+		if same {
+			v.replScratch = out[:0]
+			return
+		}
 	}
+	old, oldExtras := v.repls, v.replExtras
 	// The lines of the replacements that are not in both, or not alike.
 	v.indexOffsets(max(len(old), len(out)))
 	changed := false
-	allocContentID := func(r *Replacement) {
-		if r.Content != nil {
+	allocContentID := func(sr storedRepl) {
+		if sr.extra > 0 && extras[sr.extra-1].Content != nil {
 			v.nextReplacementContent++
-			r.contentID = v.nextReplacementContent
+			extras[sr.extra-1].contentID = v.nextReplacementContent
 		}
 	}
 	for i, j := 0, 0; i < len(old) || j < len(out); {
 		switch {
-		case j >= len(out) || i < len(old) && old[i].Start < out[j].Start:
+		case j >= len(out) || i < len(old) && old[i].start < out[j].start:
 			changed = true
-			v.forgetLines(old[i].Start, old[i].End)
+			v.forgetLines(old[i].start, old[i].end)
 			i++
-		case i >= len(old) || out[j].Start < old[i].Start:
+		case i >= len(old) || out[j].start < old[i].start:
 			changed = true
-			allocContentID(&out[j])
-			v.forgetLines(out[j].Start, out[j].End)
+			allocContentID(out[j])
+			v.forgetLines(out[j].start, out[j].end)
 			j++
 		default:
-			sameLayout := old[i].sameLayout(out[j])
+			sameLayout := sameStoredLayout(old[i], oldExtras, out[j], extras)
 			if !sameLayout {
 				changed = true
-				v.forgetLines(old[i].Start, old[i].End)
-				v.forgetLines(out[j].Start, out[j].End)
+				v.forgetLines(old[i].start, old[i].end)
+				v.forgetLines(out[j].start, out[j].end)
 			}
-			if out[j].Content != nil {
-				if sameLayout && old[i].contentID != 0 &&
-					out[j].ContentKey != "" && out[j].ContentKey == old[i].ContentKey &&
-					old[i].Interactive == out[j].Interactive && old[i].Label == out[j].Label {
-					out[j].contentID = old[i].contentID
+			if out[j].extra > 0 && extras[out[j].extra-1].Content != nil {
+				outEx := &extras[out[j].extra-1]
+				var oldEx *Replacement
+				if old[i].extra > 0 {
+					oldEx = &oldExtras[old[i].extra-1]
+				}
+				if sameLayout && oldEx != nil && oldEx.contentID != 0 &&
+					outEx.ContentKey != "" && outEx.ContentKey == oldEx.ContentKey &&
+					oldEx.Interactive == outEx.Interactive && oldEx.Label == outEx.Label {
+					outEx.contentID = oldEx.contentID
 				} else {
-					allocContentID(&out[j])
+					allocContentID(out[j])
 					changed = true
 				}
 			}
-			if old[i].End == out[j].End {
-				cross[j] = oldCross[i]
+			if old[i].end == out[j].end {
+				if old[i].flags&replFlagCross == 0 {
+					out[j].flags &^= replFlagCross
+				}
 			}
 			i++
 			j++
 		}
 	}
-	// The slice given last is the scratch of the next, its functions let go.
-	clear(old)
-	v.repls, v.replScratch = out, old[:0]
-	v.replCross, v.crossScratch = cross, oldCross[:0]
 	if len(out) == 0 {
-		v.repls, v.replScratch = nil, nil
-		v.replCross, v.crossScratch = nil, nil
+		v.repls, v.replScratch, v.replExtras = nil, nil, nil
+	} else {
+		v.repls, v.replExtras = out, extras
+		v.replScratch = old[:0]
 	}
 	if changed {
 		v.replsChanged()
@@ -255,11 +379,14 @@ func (v *view) replsChanged() {
 	v.editableRepls = false
 	v.matchLayoutRepls = false
 	for i := range v.repls {
-		if v.repls[i].Content != nil {
-			v.contents++
+		if ex := v.repls[i].extra; ex > 0 {
+			r := &v.replExtras[ex-1]
+			if r.Content != nil {
+				v.contents++
+			}
+			v.editableRepls = v.editableRepls || r.Editable != nil
+			v.matchLayoutRepls = v.matchLayoutRepls || r.MatchLayout != nil
 		}
-		v.editableRepls = v.editableRepls || v.repls[i].Editable != nil
-		v.matchLayoutRepls = v.matchLayoutRepls || v.repls[i].MatchLayout != nil
 	}
 }
 
@@ -272,36 +399,69 @@ func (v *view) moveRepls(cs []change) {
 	}
 	out := v.repls[:0]
 	c := 0
-	for i, r := range v.repls {
+	for _, sr := range v.repls {
 		// Only a change reaching inside it changes the bytes it holds.
-		for c < len(cs) && cs[c].oldEnd <= r.Start {
+		for c < len(cs) && cs[c].oldEnd <= sr.start {
 			c++
 		}
-		touched := c < len(cs) && cs[c].oldStart < r.End
-		if touched && r.ContentKey == "" {
-			r.contentID = 0
+		touched := c < len(cs) && cs[c].oldStart < sr.end
+		if touched && sr.extra > 0 && v.replExtras[sr.extra-1].ContentKey == "" {
+			v.replExtras[sr.extra-1].contentID = 0
 		}
-		r.Start, r.End = mapOffset(r.Start, cs, biasRight), mapOffset(r.End, cs, biasLeft)
-		if r.End > r.Start {
-			v.replCross[len(out)] = v.replCross[i] || touched
-			out = append(out, r)
+		sr.start, sr.end = mapOffset(sr.start, cs, biasRight), mapOffset(sr.end, cs, biasLeft)
+		if sr.end > sr.start {
+			if touched {
+				sr.flags |= replFlagCross
+			}
+			out = append(out, sr)
 		}
 	}
-	clear(v.repls[len(out):])
-	v.repls, v.replCross = out, v.replCross[:len(out)]
+	v.repls = out
+	if len(out) == 0 {
+		v.replExtras = nil
+	}
 	v.replsChanged()
+}
+
+func (v *view) hasReplsIn(a, b int) bool {
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > a })
+	return i < len(v.repls) && v.repls[i].start <= b
+}
+
+// forEachExtraReplIn 零分配遍历范围内带扩展属性（Content/Background/Editable 等）的替换项
+func (v *view) forEachExtraReplIn(a, b int, fn func(r *Replacement) bool) {
+	if len(v.replExtras) == 0 {
+		return
+	}
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > a })
+	for j := i; j < len(v.repls) && v.repls[j].start <= b; j++ {
+		if v.repls[j].extra == 0 {
+			continue
+		}
+		r := v.replAt(j)
+		if !fn(&r) {
+			return
+		}
+	}
 }
 
 // replsIn returns the replacements meeting the line from byte a to its
 // end, b: those holding some of its bytes, its newline among them, or
 // starting at its end.
 func (v *view) replsIn(a, b int) []Replacement {
-	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End > a })
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > a })
 	j := i
-	for j < len(v.repls) && v.repls[j].Start <= b {
+	for j < len(v.repls) && v.repls[j].start <= b {
 		j++
 	}
-	return v.repls[i:j]
+	if i == j {
+		return nil
+	}
+	out := make([]Replacement, j-i)
+	for k := i; k < j; k++ {
+		out[k-i] = v.replAt(k)
+	}
+	return out
 }
 
 // replacedLines returns the lines replacements hide: those one covers
@@ -316,15 +476,16 @@ func (v *view) replacedLines() []lineSpan {
 	v.indexOffsets(len(v.repls))
 	for i := range v.repls {
 		// Most stay within a line, known without looking in the text.
-		if !v.replCross[i] {
+		if v.repls[i].flags&replFlagCross == 0 {
 			continue
 		}
-		r := &v.repls[i]
-		a, b := v.offsetLine(r.Start), v.offsetLine(r.End)
+		sr := &v.repls[i]
+		a, b := v.offsetLine(sr.start), v.offsetLine(sr.end)
 		if b == a {
-			v.replCross[i] = false
+			sr.flags &^= replFlagCross
 			continue
 		}
+		r := v.replAt(i)
 		first := a
 		if r.Start > v.lineOffset(a) || r.shown() != "" {
 			first++
@@ -344,20 +505,20 @@ func (v *view) replacedLines() []lineSpan {
 
 // replaced returns the replacement holding off inside it, past its start.
 func (v *view) replaced(off int) (Replacement, bool) {
-	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End > off })
-	if i < len(v.repls) && v.repls[i].Start < off {
-		return v.repls[i], true
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > off })
+	if i < len(v.repls) && v.repls[i].start < off {
+		return v.replAt(i), true
 	}
 	return Replacement{}, false
 }
 
 func (v *view) afterCaretReplacement(off int) int {
 	for {
-		i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End > off })
-		if i == len(v.repls) || v.repls[i].Start > off || !v.repls[i].CaretAfter {
+		i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > off })
+		if i == len(v.repls) || v.repls[i].start > off || v.repls[i].flags&replFlagCaretAfter == 0 {
 			return off
 		}
-		off = v.repls[i].End
+		off = v.repls[i].end
 	}
 }
 
@@ -365,11 +526,11 @@ func (v *view) afterCaretReplacement(off int) int {
 // presses on it to land after it.
 func (v *view) afterClickReplacement(off int) int {
 	for {
-		i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End > off })
-		if i == len(v.repls) || v.repls[i].Start != off || !v.repls[i].ClickAfter {
+		i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > off })
+		if i == len(v.repls) || v.repls[i].start != off || v.repls[i].flags&replFlagClickAfter == 0 {
 			return off
 		}
-		off = v.repls[i].End
+		off = v.repls[i].end
 	}
 }
 
@@ -452,25 +613,33 @@ func (v *view) passHidden(off int, fwd, stopAtCaretAfter bool) (int, bool) {
 	for range len(v.repls) {
 		var i int
 		if fwd {
-			i = sort.Search(len(v.repls), func(i int) bool { return v.repls[i].Start >= off })
+			i = sort.Search(len(v.repls), func(i int) bool { return v.repls[i].start >= off })
 		} else {
-			i = sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End >= off })
+			i = sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end >= off })
 		}
 		if i >= len(v.repls) {
 			break
 		}
-		r := &v.repls[i]
-		if fwd && r.Start != off || !fwd && (r.End != off || stopAtCaretAfter && r.CaretAfter) || !v.hides(r) {
+		sr := v.repls[i]
+		if fwd && sr.start != off || !fwd && (sr.end != off || stopAtCaretAfter && sr.flags&replFlagCaretAfter != 0) || !v.hidesStored(sr) {
 			break
 		}
 		if fwd {
-			off = r.End
+			off = sr.end
 		} else {
-			off = r.Start
+			off = sr.start
 		}
 		moved = true
 	}
 	return off, moved
+}
+
+func (v *view) hidesStored(sr storedRepl) bool {
+	if sr.extra > 0 {
+		r := unpackRepl(sr, v.replExtras)
+		return v.hides(&r)
+	}
+	return v.text.LineOf(sr.start) == v.text.LineOf(sr.end)
 }
 
 // hides reports whether navigation should skip r as a hidden delimiter.
@@ -520,15 +689,13 @@ func (ed *editor) placeReplacements(y0, y1 float64, dst []placed) []placed {
 		return dst
 	}
 	first, last := h.lineAt(y0), min(h.lineAt(y1), h.n-1)
-	reps := v.replsIn(v.text.LineStart(first), v.text.LineEnd(last))
-	for i := range reps {
-		r := &reps[i]
+	v.forEachExtraReplIn(v.text.LineStart(first), v.text.LineEnd(last), func(r *Replacement) bool {
 		if r.Content == nil {
-			continue
+			return true
 		}
 		line := v.text.LineOf(r.Start)
 		if line < first || h.isHidden(line) {
-			continue
+			return true
 		}
 		l := v.line(line)
 		d := l.toDisp(r.Start-l.start, false)
@@ -536,15 +703,16 @@ func (ed *editor) placeReplacements(y0, y1 float64, dst []placed) []placed {
 		x := v.xOf(l, &l.rows[ri], d)
 		y := ed.rowTop(line) + float64(ri)*float64(l.rowHeight)
 		dst = append(dst, placed{start: r.Start, rect: ui.Rect{X: x, Y: float32(y), W: l.owner.objectWidth(r), H: l.rowHeight}})
-	}
+		return true
+	})
 	return dst
 }
 
 // replacementAt returns the replacement starting at off.
 func (v *view) replacementAt(off int) (Replacement, bool) {
-	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].Start >= off })
-	if i < len(v.repls) && v.repls[i].Start == off {
-		return v.repls[i], true
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].start >= off })
+	if i < len(v.repls) && v.repls[i].start == off {
+		return v.replAt(i), true
 	}
 	return Replacement{}, false
 }

@@ -162,21 +162,19 @@ func (ed *editor) paintRow(p *ui.Painter, box ui.Rect, line int) {
 // lines' text, where each lays out.
 func (ed *editor) paintReplacementBackgrounds(p *ui.Painter, box ui.Rect, line int, g lineGeometry) {
 	v := &ed.view
-	l := v.line(line)
-	reps := v.replsIn(l.start, l.start+len(l.text))
-	if len(reps) == 0 {
+	if len(v.replExtras) == 0 {
 		return
 	}
+	l := v.line(line)
 	ox := box.X + ed.textX - ed.scrollX
-	for i := range reps {
-		r := &reps[i]
+	v.forEachExtraReplIn(l.start, l.start+len(l.text), func(r *Replacement) bool {
 		if r.Background == nil || r.Start < l.start {
-			continue
+			return true
 		}
 		d := l.toDisp(r.Start-l.start, false)
 		ri := l.rowOf(d, false)
 		if ri < 0 || ri >= len(l.rows) {
-			continue
+			return true
 		}
 		rc := ui.Rect{
 			X: ox + v.xOf(l, &l.rows[ri], d),
@@ -185,7 +183,8 @@ func (ed *editor) paintReplacementBackgrounds(p *ui.Painter, box ui.Rect, line i
 			H: l.rowHeight,
 		}
 		r.Background(p, rc, *r)
-	}
+		return true
+	})
 }
 
 // paintEdges paints a line's lines across (lineLook's edges) in the part
@@ -305,7 +304,7 @@ func (ed *editor) paintLineCaret(p *ui.Painter, bounds ui.Rect, line int, caret 
 }
 
 func (ed *editor) caretColor(line int) style.Color {
-	if lineStyle := ed.view.lineStyle(line); lineStyle != nil && lineStyle.Color.A > 0 {
+	if lineStyle, ok := ed.view.lineStyle(line); ok && lineStyle.Color.A > 0 {
 		return lineStyle.Color
 	}
 	return ed.theme.Cursor
@@ -462,7 +461,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 		st = ed.o.decor.lineStyle(line)
 	}
 	active := f.activeLines[line] && ed.o.activeLine && ed.o.decor == nil
-	appStyle := v.lineStyle(line)
+	appStyle, hasAppStyle := v.lineStyle(line)
 	lineSelected := false
 	for _, s := range ed.sels {
 		if !s.empty() && s.start() <= l.start+len(l.text) && s.end() >= l.start {
@@ -485,7 +484,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 			continue
 		}
 		// Backgrounds: the line's, the app's, then the caret's line.
-		if appStyle != nil && appStyle.Background.A > 0 {
+		if hasAppStyle && appStyle.Background.A > 0 {
 			x := r.X + ed.textX + appStyle.BackgroundInset
 			p.Fill(ui.Rect{X: x, Y: y, W: max(0, ed.textWidth()-appStyle.BackgroundInset), H: lh}, appStyle.Background, 0)
 		}
@@ -924,7 +923,7 @@ func (ed *editor) paintMarked(p *ui.Painter, f *frame, l *lineLayout, row *rowLa
 	if !ed.markedActive {
 		return
 	}
-	if lineStyle := ed.view.lineStyle(l.n); lineStyle != nil && lineStyle.NoCompositionUnderline {
+	if lineStyle, ok := ed.view.lineStyle(l.n); ok && lineStyle.NoCompositionUnderline {
 		return
 	}
 	for _, m := range ed.marked {

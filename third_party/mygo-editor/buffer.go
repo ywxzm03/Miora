@@ -157,7 +157,7 @@ const (
 )
 
 const (
-	logMax       = 256
+	logMax       = 64
 	undoMax      = 10000
 	groupTimeout = 300 * time.Millisecond
 )

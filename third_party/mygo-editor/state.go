@@ -918,9 +918,28 @@ func (st *State) SetReplacements(rs []Replacement) {
 	st.ed.update()
 }
 
+// SetReplacementsIter streams replacements into the editor without requiring
+// the caller to materialize a full []Replacement slice.
+func (st *State) SetReplacementsIter(hint int, emit func(yield func(Replacement))) {
+	st.syncState()
+	st.ed.setReplacementsIter(hint, emit)
+	st.ed.update()
+}
+
 // Replacements returns the replacements shown, where the edits since
 // moved them.
-func (st *State) Replacements() []Replacement { return slices.Clone(st.ed.view.repls) }
+func (st *State) Replacements() []Replacement {
+	st.ensure()
+	v := &st.ed.view
+	if len(v.repls) == 0 {
+		return nil
+	}
+	out := make([]Replacement, len(v.repls))
+	for i := range v.repls {
+		out[i] = v.replAt(i)
+	}
+	return out
+}
 
 // SetBlocks shows elements between the lines of the text, as an image
 // under the line naming it: each as high as its element is laid out, and
@@ -976,12 +995,51 @@ func (st *State) LineStyles() []LineStyle {
 // AppendLineStyles appends the current line styles to dst.
 func (st *State) AppendLineStyles(dst []LineStyle) []LineStyle {
 	st.ensure()
-	styles := st.ed.view.lineStyles
-	dst = slices.Grow(dst, len(styles))
-	for _, style := range styles {
-		dst = append(dst, style.LineStyle)
+	v := &st.ed.view
+	dst = slices.Grow(dst, len(v.lineStyles))
+	for _, ref := range v.lineStyles {
+		dst = append(dst, v.stylePalette[ref.style].forLine(ref.line))
 	}
 	return dst
+}
+
+// LineStyleAt returns the current style of line without copying all styles.
+func (st *State) LineStyleAt(line int) (LineStyle, bool) {
+	st.ensure()
+	return st.ed.view.lineStyle(line)
+}
+
+// ReleaseScratch drops temporary diff scratch slices while keeping current
+// displayed styles, replacements, and layout caches intact.
+func (st *State) ReleaseScratch() {
+	if st.ed.view.buf == nil {
+		return
+	}
+	v := &st.ed.view
+	v.replScratch = nil
+	v.styleScratch = nil
+	v.textBgScratch = nil
+}
+
+// ReleaseRenderCache drops rebuildable line layout, glyph shaping, and scratch
+// caches while preserving buffer text, selection, and scroll state.
+func (st *State) ReleaseRenderCache() {
+	if st.ed.view.buf == nil {
+		return
+	}
+	v := &st.ed.view
+	v.lines.m = nil
+	v.shaped = shapeCache{}
+	v.styleViews = nil
+	v.lineStarts = nil
+	v.replScratch = nil
+	v.styleScratch = nil
+	v.textBgScratch = nil
+	v.tokScratch = nil
+	v.faceScratch = nil
+	v.spanScratch = nil
+	v.replHidden = nil
+	v.replHiddenOK = false
 }
 
 // SetTextBackgrounds fills ranges of the text with colors, moving with edits

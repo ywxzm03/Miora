@@ -59,20 +59,16 @@ type view struct {
 	// inlayScratch keeps the inlays before they are set (keepInlays).
 	inlayScratch []inlay
 	// repls are the ranges of the text shown as something else, sorted
-	// and apart (State.SetReplacements), and replScratch the slice the
-	// next are kept in. replHidden are the lines they hide, while
-	// replHiddenOK, and contents counts those that build elements.
-	repls, replScratch     []Replacement
+	// and apart (State.SetReplacements), stored compactly without pointers
+	// for plain hidden delimiters.
+	repls, replScratch     []storedRepl
+	replExtras             []Replacement
 	nextReplacementContent int
-	// replCross tells, by replacement, whether it may cross lines: true
-	// until replacedLines looks, and again once a change reaches inside
-	// it, so that an edit looks up the lines of those alone.
-	replCross, crossScratch []bool
-	replHidden              []lineSpan
-	replHiddenOK            bool
-	contents                int
-	editableRepls           bool
-	matchLayoutRepls        bool
+	replHidden             []lineSpan
+	replHiddenOK           bool
+	contents               int
+	editableRepls          bool
+	matchLayoutRepls       bool
 	// replVersion changes only when replacement layout or source changes.
 	replVersion uint64
 	// blocks are the app's elements between lines, sorted by where they
@@ -111,10 +107,9 @@ type view struct {
 	// does the regular one (faceWidths[0] is unused).
 	faceWidths [4]charWidths
 	// lineStyles are the app's styles of lines, sorted by line
-	// (State.SetLineStyles), laid out by the views of styleViews, one per
-	// font and line height, which styleGen marks in use; stylesDirty asks
-	// for the heights of their rows again (refreshLineHeights).
-	lineStyles, styleScratch []appLineStyle
+	// (State.SetLineStyles), deduplicated into stylePalette.
+	lineStyles, styleScratch []styledLineRef
+	stylePalette             []lineStyleTemplate
 	styleViews               map[lineStyleKey]*view
 	styleGen                 int
 	stylesDirty              bool
@@ -708,8 +703,8 @@ func (v *view) followHighlighter() Highlighter {
 // line returns line n laid out.
 func (v *view) line(n int) *lineLayout {
 	// A styled line, as its style's view lays it out.
-	if s := v.lineStyle(n); s != nil {
-		child := v.styledView(s.LineStyle)
+	if s, ok := v.lineStyle(n); ok {
+		child := v.styledView(s)
 		l := child.line(n)
 		if child.approx {
 			// Its tokens are a guess: frames go on until they are known.
@@ -1559,13 +1554,13 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 		if w.extra[i] != wrapUnknown {
 			return
 		}
-		if v.lineStyle(i) != nil {
+		if _, ok := v.lineStyle(i); ok {
 			v.line(i)
 			return
 		}
 		disp := s
 		var faces []faceRun
-		if strings.IndexByte(s, '\t') >= 0 || len(v.inlaysIn(at, at+len(s))) > 0 || len(v.replsIn(at, at+len(s))) > 0 {
+		if strings.IndexByte(s, '\t') >= 0 || len(v.inlaysIn(at, at+len(s))) > 0 || v.hasReplsIn(at, at+len(s)) {
 			l := &lineLayout{n: i, start: at, text: s}
 			v.display(l)
 			disp = l.disp

@@ -50,11 +50,63 @@ type LineNavigation struct {
 	Skip bool
 }
 
-// appLineStyle is a style the app gave, with where its line starts, which
-// edits move.
-type appLineStyle struct {
-	LineStyle
-	at int
+// lineStyleTemplate 是去除 Line 字段后的样式模板，用于去重共享
+type lineStyleTemplate struct {
+	Font                   Font
+	LineHeight             float32
+	PadTop, PadBottom      float32
+	Inset                  float32
+	ClipLeft, ClipWidth    float32
+	NoWrap                 bool
+	NoCompositionUnderline bool
+	Color                  style.Color
+	Background             style.Color
+	BackgroundInset        float32
+	Navigation             LineNavigation
+}
+
+func makeLineStyleTemplate(s LineStyle) lineStyleTemplate {
+	return lineStyleTemplate{
+		Font:                   s.Font,
+		LineHeight:             s.LineHeight,
+		PadTop:                 s.PadTop,
+		PadBottom:              s.PadBottom,
+		Inset:                  s.Inset,
+		ClipLeft:               s.ClipLeft,
+		ClipWidth:              s.ClipWidth,
+		NoWrap:                 s.NoWrap,
+		NoCompositionUnderline: s.NoCompositionUnderline,
+		Color:                  s.Color,
+		Background:             s.Background,
+		BackgroundInset:        s.BackgroundInset,
+		Navigation:             s.Navigation,
+	}
+}
+
+func (t lineStyleTemplate) forLine(line int) LineStyle {
+	return LineStyle{
+		Line:                   line,
+		Font:                   t.Font,
+		LineHeight:             t.LineHeight,
+		PadTop:                 t.PadTop,
+		PadBottom:              t.PadBottom,
+		Inset:                  t.Inset,
+		ClipLeft:               t.ClipLeft,
+		ClipWidth:              t.ClipWidth,
+		NoWrap:                 t.NoWrap,
+		NoCompositionUnderline: t.NoCompositionUnderline,
+		Color:                  t.Color,
+		Background:             t.Background,
+		BackgroundInset:        t.BackgroundInset,
+		Navigation:             t.Navigation,
+	}
+}
+
+// styledLineRef 仅 24 字节无指针结构，用于压缩大量重复空行样式存储
+type styledLineRef struct {
+	line  int
+	at    int
+	style uint32
 }
 
 // lineStyleKey tells apart the views that lay out styled lines: one for
@@ -73,64 +125,93 @@ func (ed *editor) setLineStyles(styles []LineStyle) {
 	v := &ed.view
 	n := v.text.LineCount()
 	v.indexOffsets(len(styles))
+	palette := make([]lineStyleTemplate, 0, 16)
+	paletteIndex := make(map[lineStyleTemplate]uint32, 16)
+	intern := func(s LineStyle) uint32 {
+		tpl := makeLineStyleTemplate(s)
+		if idx, ok := paletteIndex[tpl]; ok {
+			return idx
+		}
+		idx := uint32(len(palette))
+		palette = append(palette, tpl)
+		paletteIndex[tpl] = idx
+		return idx
+	}
 	next := slices.Grow(v.styleScratch[:0], len(styles))
 	for _, s := range styles {
 		if s.Line >= 0 && s.Line < n {
-			next = append(next, appLineStyle{s, v.lineOffset(s.Line)})
+			next = append(next, styledLineRef{
+				line:  s.Line,
+				at:    v.lineOffset(s.Line),
+				style: intern(s),
+			})
 		}
 	}
-	slices.SortStableFunc(next, func(a, b appLineStyle) int { return a.Line - b.Line })
+	slices.SortStableFunc(next, func(a, b styledLineRef) int { return a.line - b.line })
 	out := next[:0]
 	for _, s := range next {
-		if k := len(out); k > 0 && out[k-1].Line == s.Line {
+		if k := len(out); k > 0 && out[k-1].line == s.line {
 			out[k-1] = s
 			continue
 		}
 		out = append(out, s)
 	}
-	if slices.Equal(v.lineStyles, out) {
+	sameAll := len(v.lineStyles) == len(out)
+	if sameAll {
+		for i := range out {
+			if v.lineStyles[i].line != out[i].line || v.lineStyles[i].at != out[i].at ||
+				v.stylePalette[v.lineStyles[i].style] != palette[out[i].style] {
+				sameAll = false
+				break
+			}
+		}
+	}
+	if sameAll {
 		v.styleScratch = out[:0]
 		return
 	}
-	old := v.lineStyles
+	old, oldPalette := v.lineStyles, v.stylePalette
 	for i, j := 0, 0; i < len(old) || j < len(out); {
 		switch {
-		case j >= len(out) || i < len(old) && old[i].Line < out[j].Line:
+		case j >= len(out) || i < len(old) && old[i].line < out[j].line:
 			v.forgetLines(old[i].at, old[i].at)
 			i++
-		case i >= len(old) || out[j].Line < old[i].Line:
+		case i >= len(old) || out[j].line < old[i].line:
 			v.forgetLines(out[j].at, out[j].at)
 			j++
 		default:
-			if old[i].LineStyle != out[j].LineStyle {
+			if oldPalette[old[i].style] != palette[out[j].style] {
 				v.forgetLines(out[j].at, out[j].at)
 			}
 			i++
 			j++
 		}
 	}
-	v.lineStyles, v.styleScratch = out, old[:0]
 	if len(out) == 0 {
-		v.lineStyles, v.styleScratch = nil, nil
+		v.lineStyles, v.styleScratch, v.stylePalette = nil, nil, nil
+	} else {
+		v.lineStyles, v.stylePalette = out, palette
+		v.styleScratch = old[:0]
 	}
 	v.stylesDirty = true
 }
 
-// lineStyle returns the style of line, or nil.
-func (v *view) lineStyle(line int) *appLineStyle {
+// lineStyle returns the style of line, or zero and false.
+func (v *view) lineStyle(line int) (LineStyle, bool) {
 	if len(v.lineStyles) == 0 {
-		return nil
+		return LineStyle{}, false
 	}
-	i := sort.Search(len(v.lineStyles), func(i int) bool { return v.lineStyles[i].Line >= line })
-	if i < len(v.lineStyles) && v.lineStyles[i].Line == line {
-		return &v.lineStyles[i]
+	i := sort.Search(len(v.lineStyles), func(i int) bool { return v.lineStyles[i].line >= line })
+	if i < len(v.lineStyles) && v.lineStyles[i].line == line {
+		ref := v.lineStyles[i]
+		return v.stylePalette[ref.style].forLine(ref.line), true
 	}
-	return nil
+	return LineStyle{}, false
 }
 
 func (v *view) lineNavigation(line int, enabled bool) LineNavigation {
 	if enabled {
-		if s := v.lineStyle(line); s != nil {
+		if s, ok := v.lineStyle(line); ok {
 			return s.Navigation
 		}
 	}
@@ -138,7 +219,7 @@ func (v *view) lineNavigation(line int, enabled bool) LineNavigation {
 }
 
 func (ed *editor) lineClip(line int, box ui.Rect) ui.Rect {
-	if s := ed.view.lineStyle(line); s != nil && s.ClipWidth > 0 {
+	if s, ok := ed.view.lineStyle(line); ok && s.ClipWidth > 0 {
 		box.X += ed.textX + s.ClipLeft
 		box.W = s.ClipWidth
 	}
@@ -183,7 +264,7 @@ func (v *view) styledView(s LineStyle) *view {
 		child.lines.m = nil
 	}
 	child.buf, child.text, child.version, child.hl = v.buf, v.text, v.version, v.hl
-	child.repls, child.inlays = v.repls, v.inlays
+	child.repls, child.replExtras, child.inlays = v.repls, v.replExtras, v.inlays
 	child.lineInset = s.Inset
 	child.setStyle(f, height, v.scale, v.tabSize)
 	child.setTheme(v.theme.withLineColor(s.Color))
@@ -208,10 +289,11 @@ func (v *view) refreshLineHeights() {
 	}
 	v.styleGen++
 	hs := v.heights.styles[:0]
-	for _, s := range v.lineStyles {
-		child := v.styledView(s.LineStyle)
+	for _, ref := range v.lineStyles {
+		s := v.stylePalette[ref.style].forLine(ref.line)
+		child := v.styledView(s)
 		hs = append(hs, styleHeight{
-			line:      s.Line,
+			line:      ref.line,
 			rowHeight: child.lineHeight,
 			padTop:    max(0, s.PadTop),
 			padBottom: max(0, s.PadBottom),
@@ -244,10 +326,10 @@ func (v *view) settleLineStyles() {
 	v.indexOffsets(len(v.lineStyles))
 	for i := range v.lineStyles {
 		s := &v.lineStyles[i]
-		s.Line = v.offsetLine(s.at)
-		s.at = v.lineOffset(s.Line)
+		s.line = v.offsetLine(s.at)
+		s.at = v.lineOffset(s.line)
 	}
-	v.lineStyles = slices.CompactFunc(v.lineStyles, func(a, b appLineStyle) bool { return a.Line == b.Line })
+	v.lineStyles = slices.CompactFunc(v.lineStyles, func(a, b styledLineRef) bool { return a.line == b.line })
 }
 
 // rowHeight returns the height of line's rows.

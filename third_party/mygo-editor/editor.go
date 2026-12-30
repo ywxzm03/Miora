@@ -655,8 +655,8 @@ func (ed *editor) resetForBuffer() {
 	ed.selUndo, ed.selRedo = nil, nil
 	ed.folds, ed.autoclosed, ed.marked, ed.diags = nil, nil, nil, nil
 	ed.view.inlays, ed.suggestion = nil, ""
-	ed.view.repls, ed.view.replCross = nil, nil
-	ed.view.lineStyles, ed.view.stylesDirty = nil, true
+	ed.view.repls, ed.view.replScratch, ed.view.replExtras = nil, nil, nil
+	ed.view.lineStyles, ed.view.styleScratch, ed.view.stylePalette, ed.view.stylesDirty = nil, nil, nil, true
 	ed.view.textBgs, ed.view.textBgScratch, ed.view.textBgsOverlap = nil, nil, false
 	ed.view.replsChanged()
 	ed.view.blocks, ed.view.blocksStale = nil, true
@@ -813,23 +813,23 @@ func (ed *editor) caretEdgeStyle(off int) (dx float32, upstream bool) {
 		}
 		return 0, false
 	}
-	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End >= off })
-	for ; i < len(v.repls) && v.repls[i].Start <= off; i++ {
-		r := &v.repls[i]
-		if !v.hides(r) {
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end >= off })
+	for ; i < len(v.repls) && v.repls[i].start <= off; i++ {
+		sr := v.repls[i]
+		if !v.hidesStored(sr) {
 			continue
 		}
-		if r.End == off {
-			if padX, ok := hasBoxAt(r.Start, true); ok {
-				if !r.Space {
+		if sr.end == off {
+			if padX, ok := hasBoxAt(sr.start, true); ok {
+				if sr.flags&replFlagSpace == 0 {
 					dx = padX + 1.5
 				}
 				return dx, true
 			}
 		}
-		if r.Start == off {
-			if padX, ok := hasBoxAt(r.End, false); ok {
-				if !r.Space {
+		if sr.start == off {
+			if padX, ok := hasBoxAt(sr.end, false); ok {
+				if sr.flags&replFlagSpace == 0 {
 					dx = -(padX + 1.5)
 				}
 				return dx, false

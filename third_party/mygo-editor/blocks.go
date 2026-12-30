@@ -250,11 +250,11 @@ func (v *view) standInReplacement(line int) (Replacement, bool) {
 	}
 	t := &v.text
 	off := t.LineStart(line)
-	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].End > off })
-	if i >= len(v.repls) || v.repls[i].Start > off {
+	i := sort.Search(len(v.repls), func(i int) bool { return v.repls[i].end > off })
+	if i >= len(v.repls) || v.repls[i].start > off {
 		return Replacement{}, false
 	}
-	r := v.repls[i]
+	r := v.replAt(i)
 	first, end := t.LineOf(r.Start), t.LineOf(r.End)
 	if r.shown() != "" || r.Start != t.LineStart(first) || end <= line {
 		return Replacement{}, false
