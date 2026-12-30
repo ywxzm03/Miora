@@ -1,6 +1,6 @@
 {
   "name": "Miora",
-  "identifier": "com.example.miora",
+  "identifier": "io.github.ywxzm03.miora",
   "version": "0.1.0",
   "out": "build"
 }
