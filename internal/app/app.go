@@ -489,7 +489,7 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 		Outline:       ui.NewSignalFunc(markdown.OutlineIndex{}, nil),
 		ActiveHeading: ui.NewSignal(-1),
 		readOnly:      res.ReadOnly,
-		saved:         savedDocument{bytes: res.Content, textLen: buf.Len(), stamp: res.Stamp},
+		saved:         newSavedDocument(res.Content, buf.Len(), res.Stamp),
 		lastTextVer:   buf.Version(),
 	}
 
@@ -655,7 +655,7 @@ func (a *App) SyncTabText(tab *Tab) {
 	tab.lastTextVer = ver
 
 	snap := buf.Snapshot()
-	dirty := !tab.saved.matches(snap)
+	dirty := buf.Modified() && !tab.saved.matches(snap)
 	if !dirty && tab.Conflict.Peek() != ConflictDeleted {
 		buf.MarkSaved()
 	}

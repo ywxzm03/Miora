@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/fileio"
@@ -151,7 +152,7 @@ func (a *App) saveTab(tab *Tab, force, silent bool, onDone func(ok bool)) {
 			}
 
 			wasDeleted := tab.Conflict.Peek() == ConflictDeleted
-			tab.saved = savedDocument{bytes: written, textLen: snap.Len(), stamp: newStamp}
+			tab.saved = newSavedDocument(written, snap.Len(), newStamp)
 			tab.Conflict.Set(ConflictNone)
 
 			buf := tab.Editor.Buffer
@@ -225,7 +226,7 @@ func (a *App) applyDiskReload(tab *Tab, res fileio.ReadResult, toast string) {
 	buf := tab.Editor.Buffer
 	buf.Reset(text)
 	tab.lastTextVer = buf.Version()
-	tab.saved = savedDocument{bytes: res.Content, textLen: buf.Len(), stamp: res.Stamp}
+	tab.saved = newSavedDocument(res.Content, buf.Len(), res.Stamp)
 	tab.readOnly = res.ReadOnly
 	tab.Dirty.Set(false)
 	tab.Conflict.Set(ConflictNone)
@@ -391,6 +392,8 @@ func (a *App) removeTab(id string) {
 	}
 	a.cancelAutoSave(removed)
 	a.unwatchTabDir(removed.Path)
+	removed.outlineSource = editor.Snapshot{}
+	removed.afterSave = nil
 
 	next := make([]*Tab, 0, len(tabs)-1)
 	next = append(next, tabs[:idx]...)

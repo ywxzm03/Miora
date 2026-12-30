@@ -163,7 +163,8 @@ type Tab struct {
 }
 
 type savedDocument struct {
-	bytes   []byte // 当前磁盘版本的原始字节，保存和监听只读共享
-	textLen int    // 编辑器内部统一行尾后的字节数
+	hash    [32]byte // 当前磁盘版本的 SHA-256 摘要，避免为每个标签常驻整份原始字节
+	diskLen int      // 磁盘原始字节数（含原始行尾）
+	textLen int      // 编辑器内部统一行尾后的字节数
 	stamp   fileio.FileStamp
 }

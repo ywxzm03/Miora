@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"errors"
 	"log/slog"
 	"os"
@@ -51,10 +50,10 @@ func (a *App) handleDirWatchEvent(dir string) {
 		a.RebuildFileRows()
 	}
 	type checkItem struct {
-		tab        *Tab
-		path       string
-		savedBytes []byte
-		textVer    uint64
+		tab     *Tab
+		path    string
+		saved   savedDocument
+		textVer uint64
 	}
 	var targets []checkItem
 	for _, tab := range a.Tabs.Peek() {
@@ -62,10 +61,10 @@ func (a *App) handleDirWatchEvent(dir string) {
 			continue
 		}
 		targets = append(targets, checkItem{
-			tab:        tab,
-			path:       tab.Path,
-			savedBytes: tab.saved.bytes,
-			textVer:    tab.Editor.Buffer.Version(),
+			tab:     tab,
+			path:    tab.Path,
+			saved:   tab.saved,
+			textVer: tab.Editor.Buffer.Version(),
 		})
 	}
 	if len(targets) == 0 {
@@ -89,7 +88,7 @@ func (a *App) handleDirWatchEvent(dir string) {
 				continue
 			}
 			// Ignore events whose on-disk content matches our own baseline (e.g. our own save).
-			if bytes.Equal(res.Content, item.savedBytes) {
+			if item.saved.matchesBytes(res.Content) {
 				continue
 			}
 			a.post(func() {
@@ -97,7 +96,7 @@ func (a *App) handleDirWatchEvent(dir string) {
 				if tab.Path != item.path || a.TabByID(tab.ID) != tab || tab.saving {
 					return
 				}
-				if bytes.Equal(res.Content, tab.saved.bytes) {
+				if tab.saved.matchesBytes(res.Content) {
 					return
 				}
 				if !tab.Dirty.Peek() && tab.Editor.Buffer.Version() == item.textVer {
