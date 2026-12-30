@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,6 +73,7 @@ type liveReader struct {
 	typingFormatExit     int // 光标处关闭格式的位置，按 1 起算
 	blockLine            int
 	lineLayout           liveLineLayout
+	codeBgScratch        []editor.TextBackground
 	blocks               []editor.Block
 	blankSeparators      []int
 	preserveBlank        bool
@@ -502,29 +504,74 @@ func (l *liveReader) moveAcrossInlineMarker(ev editor.InputEvent) bool {
 	if sel.Anchor != sel.Head {
 		return false
 	}
-	for _, mark := range l.projection.markers {
-		if !mark.has(markerInline) {
-			continue
-		}
-		if mark.has(markerImage) {
-			if ev.Key == ui.KeyDelete && mark.Start <= sel.Head && sel.Head < mark.End ||
-				ev.Key == ui.KeyBackspace && mark.Start < sel.Head && sel.Head <= mark.End {
+	markers := l.projection.markers
+	if len(markers) == 0 {
+		return false
+	}
+	if ev.Key == ui.KeyDelete {
+		// 仅扫描可能覆盖或起于 sel.Head 的标记区间
+		i := sort.Search(len(markers), func(i int) bool { return markers[i].Start > sel.Head })
+		for j := i - 1; j >= 0 && markers[j].Start == sel.Head; j-- {
+			mark := markers[j]
+			if !mark.has(markerInline) {
+				continue
+			}
+			if mark.has(markerImage) && sel.Head < mark.End {
 				l.st.Select(mark.Start, mark.End)
 				l.st.Run(editor.Delete)
 				return true
 			}
-			continue
+			if !mark.has(markerImage) {
+				l.st.Select(mark.End, mark.End)
+				l.st.Run(editor.Delete)
+				return true
+			}
 		}
-		switch {
-		case ev.Key == ui.KeyDelete && mark.Start == sel.Head:
-			l.st.Select(mark.End, mark.End)
-			l.st.Run(editor.Delete)
-			return true
-		case ev.Key == ui.KeyBackspace && mark.End == sel.Head:
-			l.st.Select(mark.Start, mark.Start)
-			l.st.Run(editor.Backspace)
-			return true
+		// 图片标记可能起点在 sel.Head 之前且覆盖 sel.Head
+		for j := i - 1; j >= 0; j-- {
+			mark := markers[j]
+			if mark.Start < sel.Head && mark.has(markerInline) && mark.has(markerImage) && sel.Head < mark.End {
+				l.st.Select(mark.Start, mark.End)
+				l.st.Run(editor.Delete)
+				return true
+			}
+			if sel.Head-mark.Start > 512 {
+				break
+			}
 		}
+		return false
+	}
+	if ev.Key == ui.KeyBackspace {
+		snap := l.st.Buffer.Snapshot()
+		minStart := snap.LineStart(max(0, snap.LineOf(sel.Head)-1))
+		i := sort.Search(len(markers), func(i int) bool { return markers[i].Start >= sel.Head })
+		for j := i - 1; j >= 0 && markers[j].Start >= minStart; j-- {
+			mark := markers[j]
+			if !mark.has(markerInline) {
+				continue
+			}
+			if mark.has(markerImage) {
+				if mark.Start < sel.Head && sel.Head <= mark.End {
+					l.st.Select(mark.Start, mark.End)
+					l.st.Run(editor.Delete)
+					return true
+				}
+				continue
+			}
+			if mark.End == sel.Head {
+				l.st.Select(mark.Start, mark.Start)
+				l.st.Run(editor.Backspace)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isInlineDelimiterByte(b byte) bool {
+	switch b {
+	case '*', '_', '`', '~', '[', ']', '$', '<', '>':
+		return true
 	}
 	return false
 }
@@ -545,6 +592,23 @@ func (l *liveReader) deleteInlineSyntax(ev editor.InputEvent) bool {
 	start, end, ok := l.st.DeletionRange(ev)
 	if !ok || start >= end {
 		return false
+	}
+	// 单字符删除且两侧均非行内语法定界符时不可能删空格式化区间，避免打断延迟投影
+	if end-start <= utf8.UTFMax {
+		snap := l.st.Buffer.Snapshot()
+		beforePos := start - 1
+		if beforePos > 0 && snap.Slice(beforePos, beforePos+1)[0] == ' ' {
+			beforePos--
+		}
+		afterPos := end
+		if afterPos+1 < snap.Len() && snap.Slice(afterPos, afterPos+1)[0] == ' ' {
+			afterPos++
+		}
+		beforeDelim := beforePos >= 0 && isInlineDelimiterByte(snap.Slice(beforePos, beforePos+1)[0])
+		afterDelim := afterPos < snap.Len() && isInlineDelimiterByte(snap.Slice(afterPos, afterPos+1)[0])
+		if !beforeDelim || !afterDelim {
+			return false
+		}
 	}
 	l.syncProjection()
 	fullStart, fullEnd := l.expandInlineDeletion(start, end)
@@ -638,6 +702,7 @@ func (l *liveReader) detach() {
 	l.docIndex = liveDocIndex{}
 	l.grid, l.blocks = nil, nil
 	l.lineLayout = liveLineLayout{}
+	l.codeBgScratch = nil
 	l.blankSeparators = nil
 	l.preserveBlank = false
 	l.quoteExitLine = 0
@@ -750,6 +815,9 @@ func (l *liveReader) releaseIdleScratch() {
 	if cap(l.lineLayout.styles) > maxRetainedScratch || cap(l.lineLayout.index) > maxRetainedScratch {
 		l.lineLayout = liveLineLayout{}
 	}
+	if cap(l.codeBgScratch) > maxRetainedScratch {
+		l.codeBgScratch = nil
+	}
 	l.st.ReleaseScratch()
 }
 
@@ -761,7 +829,7 @@ func (l *liveReader) codeBackgrounds() []editor.TextBackground {
 	if len(l.projection.codeSpans) == 0 {
 		return nil
 	}
-	out := make([]editor.TextBackground, 0, len(l.projection.codeSpans))
+	out := slices.Grow(l.codeBgScratch[:0], len(l.projection.codeSpans))
 	for _, span := range l.projection.codeSpans {
 		out = append(out, editor.TextBackground{
 			Start:  span.inner.start,
@@ -772,6 +840,7 @@ func (l *liveReader) codeBackgrounds() []editor.TextBackground {
 			PadY:   1.5,
 		})
 	}
+	l.codeBgScratch = out
 	return out
 }
 

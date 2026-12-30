@@ -157,7 +157,7 @@ const (
 )
 
 const (
-	logMax       = 64
+	logMax       = 72
 	undoMax      = 10000
 	groupTimeout = 300 * time.Millisecond
 )
@@ -863,9 +863,106 @@ func reloadChange(old rope.Text, s string) (change, bool) {
 // changesBetween returns the changes from old to new by their lines, for
 // an editor too far behind the log to follow the edits themselves.
 func changesBetween(old, new rope.Text) []change {
-	lines := func(t rope.Text) []string {
-		out := make([]string, 0, t.LineCount())
-		t.EachLine(0, t.LineCount(), func(_, _ int, s string) bool {
+	// 1. 零拷贝按块裁剪完全相同的首尾字节，定位到最小改动行区间，避免大文档整篇 diff
+	var oldChunks, newChunks []string
+	old.Chunks(0, old.Len(), func(c string) bool {
+		if len(c) > 0 {
+			oldChunks = append(oldChunks, c)
+		}
+		return true
+	})
+	new.Chunks(0, new.Len(), func(c string) bool {
+		if len(c) > 0 {
+			newChunks = append(newChunks, c)
+		}
+		return true
+	})
+
+	pre := 0
+	oi, oo, ni, no := 0, 0, 0, 0
+	for oi < len(oldChunks) && ni < len(newChunks) {
+		a, b := oldChunks[oi][oo:], newChunks[ni][no:]
+		n := min(len(a), len(b))
+		if a[:n] == b[:n] {
+			pre += n
+			oo += n
+			no += n
+			if oo == len(oldChunks[oi]) {
+				oi, oo = oi+1, 0
+			}
+			if no == len(newChunks[ni]) {
+				ni, no = ni+1, 0
+			}
+			continue
+		}
+		for k := range n {
+			if a[k] != b[k] {
+				break
+			}
+			pre++
+		}
+		break
+	}
+	if pre == old.Len() && pre == new.Len() {
+		return nil
+	}
+
+	maxSuf := min(old.Len(), new.Len()) - pre
+	suf := 0
+	oi, ni = len(oldChunks)-1, len(newChunks)-1
+	oe, ne := 0, 0
+	if oi >= 0 {
+		oe = len(oldChunks[oi])
+	}
+	if ni >= 0 {
+		ne = len(newChunks[ni])
+	}
+	for suf < maxSuf && oi >= 0 && ni >= 0 {
+		n := min(oe, ne, maxSuf-suf)
+		a, b := oldChunks[oi][oe-n:oe], newChunks[ni][ne-n:ne]
+		if a == b {
+			suf += n
+			oe -= n
+			ne -= n
+			if oe == 0 {
+				oi--
+				if oi >= 0 {
+					oe = len(oldChunks[oi])
+				}
+			}
+			if ne == 0 {
+				ni--
+				if ni >= 0 {
+					ne = len(newChunks[ni])
+				}
+			}
+			continue
+		}
+		for k := n - 1; k >= 0; k-- {
+			if a[k] != b[k] {
+				break
+			}
+			suf++
+		}
+		break
+	}
+
+	prefix := old.LineOf(pre)
+	oldEnd := min(old.LineCount(), old.LineOf(old.Len()-suf)+1)
+	newEnd := min(new.LineCount(), new.LineOf(new.Len()-suf)+1)
+	if oldEnd < prefix {
+		oldEnd = prefix
+	}
+	if newEnd < prefix {
+		newEnd = prefix
+	}
+
+	linesIn := func(t rope.Text, from, to int) []string {
+		if to <= from {
+			return nil
+		}
+		out := make([]string, 0, to-from)
+		t.EachLine(from, to, func(_, _ int, s string) bool {
 			out = append(out, s)
 			return true
 		})
@@ -878,8 +975,10 @@ func changesBetween(old, new rope.Text) []change {
 		return t.LineStart(line)
 	}
 	var out []change
-	for _, h := range diff.Lines(lines(old), lines(new)) {
-		c := change{oldStart: at(old, h.A0), oldEnd: at(old, h.A1), newStart: at(new, h.B0), newEnd: at(new, h.B1)}
+	for _, h := range diff.Lines(linesIn(old, prefix, oldEnd), linesIn(new, prefix, newEnd)) {
+		a0, a1 := prefix+h.A0, prefix+h.A1
+		b0, b1 := prefix+h.B0, prefix+h.B1
+		c := change{oldStart: at(old, a0), oldEnd: at(old, a1), newStart: at(new, b0), newEnd: at(new, b1)}
 		c.oldLine, c.oldEndLine = old.LineOf(c.oldStart), old.LineOf(c.oldEnd)
 		c.newLine, c.newEndLine = new.LineOf(c.newStart), new.LineOf(c.newEnd)
 		out = append(out, c)

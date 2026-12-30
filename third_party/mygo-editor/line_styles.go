@@ -3,6 +3,7 @@ package editor
 import (
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -185,20 +186,23 @@ func (ed *editor) setLineStylesIter(hint int, emit func(yield func(LineStyle))) 
 		return
 	}
 	old, oldPalette := v.lineStyles, v.stylePalette
-	for i, j := 0, 0; i < len(old) || j < len(out); {
-		switch {
-		case j >= len(out) || i < len(old) && old[i].line < out[j].line:
-			v.forgetLines(old[i].at, old[i].at)
-			i++
-		case i >= len(old) || out[j].line < old[i].line:
-			v.forgetLines(out[j].at, out[j].at)
-			j++
-		default:
-			if oldPalette[old[i].style] != palette[out[j].style] {
-				v.forgetLines(out[j].at, out[j].at)
+	// 仅在已有缓存行或已测量换行时按行号失效，首次加载大文档直接跳过
+	if len(v.lines.m) > 0 || v.heights.wraps.known > 0 || len(v.styleViews) > 0 {
+		for i, j := 0, 0; i < len(old) || j < len(out); {
+			switch {
+			case j >= len(out) || i < len(old) && old[i].line < out[j].line:
+				v.forgetLineRange(old[i].line, old[i].line)
+				i++
+			case i >= len(old) || out[j].line < old[i].line:
+				v.forgetLineRange(out[j].line, out[j].line)
+				j++
+			default:
+				if oldPalette[old[i].style] != palette[out[j].style] {
+					v.forgetLineRange(out[j].line, out[j].line)
+				}
+				i++
+				j++
 			}
-			i++
-			j++
 		}
 	}
 	if len(out) == 0 {
@@ -222,30 +226,56 @@ func (ed *editor) patchLineStyles(firstLine, lastLine int, styles []LineStyle) {
 	firstLine = max(0, firstLine)
 	lastLine = min(lastLine, n-1)
 
-	// 1. 复用现有调色板映射，避免为未改动区间重编号
+	// 1. 复用现有调色板线性查找（样式模板通常仅个位数，零 map 分配）
 	palette := v.stylePalette
-	paletteIndex := make(map[lineStyleTemplate]uint32, len(palette)+8)
-	for idx, tpl := range palette {
-		paletteIndex[tpl] = uint32(idx)
-	}
 	intern := func(s LineStyle) uint32 {
 		tpl := makeLineStyleTemplate(s)
-		if idx, ok := paletteIndex[tpl]; ok {
-			return idx
+		for idx := range palette {
+			if palette[idx] == tpl {
+				return uint32(idx)
+			}
 		}
 		idx := uint32(len(palette))
 		palette = append(palette, tpl)
-		paletteIndex[tpl] = idx
 		return idx
 	}
 
-	// 2. 整理窗口内新样式并按行去重
-	patch := make([]styledLineRef, 0, len(styles))
+	// 2. 零拷贝扫描窗口行起点并整理窗口内新样式，避免 EachLine 逐行分配 string
+	var winStarts []int
+	if len(v.lineStarts) == 0 && len(styles) > 4 {
+		winLen := lastLine - firstLine + 1
+		winStarts = slices.Grow(v.winStartsScratch[:0], winLen)
+		baseOff := v.text.LineStart(firstLine)
+		endOff := v.text.LineEnd(lastLine)
+		winStarts = append(winStarts, baseOff)
+		off := baseOff
+		v.text.Chunks(baseOff, endOff, func(chunk string) bool {
+			for len(chunk) > 0 {
+				nl := strings.IndexByte(chunk, '\n')
+				if nl < 0 {
+					off += len(chunk)
+					return true
+				}
+				off += nl + 1
+				winStarts = append(winStarts, off)
+				chunk = chunk[nl+1:]
+			}
+			return true
+		})
+		v.winStartsScratch = winStarts
+	}
+	patch := slices.Grow(v.patchScratch[:0], len(styles))
 	for _, s := range styles {
 		if s.Line >= firstLine && s.Line <= lastLine {
+			at := 0
+			if idx := s.Line - firstLine; winStarts != nil && idx < len(winStarts) {
+				at = winStarts[idx]
+			} else {
+				at = v.lineOffset(s.Line)
+			}
 			patch = append(patch, styledLineRef{
 				line:  s.Line,
-				at:    v.lineOffset(s.Line),
+				at:    at,
 				style: intern(s),
 			})
 		}
@@ -260,6 +290,7 @@ func (ed *editor) patchLineStyles(firstLine, lastLine int, styles []LineStyle) {
 		dedup = append(dedup, s)
 	}
 	patch = dedup
+	v.patchScratch = patch[:0]
 
 	// 3. 定位旧切片中 [firstLine, lastLine] 对应的区间并做增量对比
 	old := v.lineStyles
@@ -281,34 +312,50 @@ func (ed *editor) patchLineStyles(firstLine, lastLine int, styles []LineStyle) {
 		return
 	}
 
-	for i, j := 0, 0; i < len(oldSlice) || j < len(patch); {
-		switch {
-		case j >= len(patch) || i < len(oldSlice) && oldSlice[i].line < patch[j].line:
-			v.forgetLines(oldSlice[i].at, oldSlice[i].at)
-			i++
-		case i >= len(oldSlice) || patch[j].line < oldSlice[i].line:
-			v.forgetLines(patch[j].at, patch[j].at)
-			j++
-		default:
-			if v.stylePalette[oldSlice[i].style] != palette[patch[j].style] {
-				v.forgetLines(patch[j].at, patch[j].at)
+	if len(v.lines.m) > 0 || v.heights.wraps.known > 0 || len(v.styleViews) > 0 {
+		for i, j := 0, 0; i < len(oldSlice) || j < len(patch); {
+			switch {
+			case j >= len(patch) || i < len(oldSlice) && oldSlice[i].line < patch[j].line:
+				v.forgetLineRange(oldSlice[i].line, oldSlice[i].line)
+				i++
+			case i >= len(oldSlice) || patch[j].line < oldSlice[i].line:
+				v.forgetLineRange(patch[j].line, patch[j].line)
+				j++
+			default:
+				if v.stylePalette[oldSlice[i].style] != palette[patch[j].style] {
+					v.forgetLineRange(patch[j].line, patch[j].line)
+				}
+				i++
+				j++
 			}
-			i++
-			j++
 		}
 	}
 
-	// 4. 拼接 [0:lo] + patch + [hi:]，复用 styleScratch 降低分配
+	// 4. 优先就地拼接 v.lineStyles，增删单行空行时不触发 1.2 MB 整表分配与双份拷贝
 	total := lo + len(patch) + (len(old) - hi)
-	if total == 0 {
+	switch {
+	case total == 0:
 		v.lineStyles, v.styleScratch, v.stylePalette = nil, nil, nil
-	} else {
-		next := slices.Grow(v.styleScratch[:0], total)
+	case len(patch) == hi-lo:
+		copy(old[lo:hi], patch)
+		v.stylePalette = palette
+	case len(patch) < hi-lo:
+		copy(old[lo:], patch)
+		copy(old[lo+len(patch):], old[hi:])
+		v.lineStyles, v.stylePalette = old[:total], palette
+	case cap(old) >= total:
+		prevLen := len(old)
+		old = old[:total]
+		copy(old[lo+len(patch):], old[hi:prevLen])
+		copy(old[lo:], patch)
+		v.lineStyles, v.stylePalette = old, palette
+	default:
+		next := slices.Grow(v.styleScratch[:0], total+64)
 		next = append(next, old[:lo]...)
 		next = append(next, patch...)
 		next = append(next, old[hi:]...)
 		v.lineStyles, v.stylePalette = next, palette
-		v.styleScratch = old[:0]
+		v.styleScratch = nil
 	}
 	v.stylesDirty = true
 	v.lineStylesSettled = true
@@ -476,10 +523,19 @@ func (v *view) moveLineStyles(cs []change) {
 			s.at = mapOffset(s.at, cs, biasRight)
 			dirtyEnd = i + 1
 		}
-		v.stylesDirty = true
 		if dirtyEnd == start {
+			// 未触及任何样式行时同步平移 heights.styles，避免后续整表重建行高
+			if !v.stylesDirty && len(v.heights.styles) == len(v.lineStyles) {
+				for i := start; i < len(v.heights.styles); i++ {
+					v.heights.styles[i].line += deltaLines
+				}
+				v.heights.dirty = true
+			} else {
+				v.stylesDirty = true
+			}
 			return
 		}
+		v.stylesDirty = true
 		v.lineStylesSettled = false
 		return
 	}

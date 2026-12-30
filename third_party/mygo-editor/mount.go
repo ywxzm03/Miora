@@ -355,8 +355,7 @@ func (ed *editor) Place(w, h float32) {
 	}
 	ed.scrollX = max(0, min(ed.scrollX, ed.maxScrollX()))
 	ed.updateCursorMotion()
-	ed.frame = frame{}
-	ed.frame.first, ed.frame.last = first, last
+	ed.frame.reset(first, last)
 	ed.prepare(&ed.frame)
 
 	// The rows of the lines in view. Those leaving it show the lines

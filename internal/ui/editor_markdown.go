@@ -278,6 +278,9 @@ func (c *markdownURLController) drawUnderlines(p *ui.Painter, bounds ui.Rect) {
 			if !c.allowsLineURL(snap, line) {
 				continue
 			}
+			if snap.LineEnd(line) <= snap.LineStart(line) {
+				continue
+			}
 			text := snap.Line(line)
 			urls := mdxmd.FindMarkdownLineURLs(text)
 			if len(urls) == 0 {
@@ -347,7 +350,8 @@ type markdownEditorHighlighter struct {
 	ctrl        *markdownURLController
 	base        editor.Tokenizer
 	text        editor.Snapshot
-	states      []markdownHighlightState // 已确认的行首状态和可能复用的后缀
+	states      []markdownHighlightState // 已确认的行首状态和可能复用的后缀（无指针结构）
+	langs       []*syntax.Language       // 围栏代码语言查表，避免在 states 中存指针
 	ready       int                      // 已确认的前缀长度
 	dirtyUntil  int                      // 最后一个需要重新扫描的行
 	scratch     []editor.Token
@@ -356,9 +360,22 @@ type markdownEditorHighlighter struct {
 }
 
 type markdownHighlightState struct {
-	base     uint64
-	language *syntax.Language
-	code     uint64
+	base uint64
+	code uint64
+	lang uint16 // 0 表示无外置语言，>0 对应 langs[lang-1]
+}
+
+func (h *markdownEditorHighlighter) internLang(lang *syntax.Language) uint16 {
+	if lang == nil {
+		return 0
+	}
+	for i, existing := range h.langs {
+		if existing == lang {
+			return uint16(i + 1)
+		}
+	}
+	h.langs = append(h.langs, lang)
+	return uint16(len(h.langs))
 }
 
 // EnclosingBrackets disables bracket-match outlines in Markdown prose.
@@ -405,32 +422,84 @@ func (h *markdownEditorHighlighter) Edit(old, next editor.Snapshot, changes []ed
 
 func (h *markdownEditorHighlighter) Highlight(last int, budget time.Duration) bool {
 	last = min(last, h.text.LineCount()-1)
+	if h.ready > last {
+		return true
+	}
+	if need := last + 1 - len(h.states); need > 0 {
+		h.states = slices.Grow(h.states, need)
+	}
 	start := time.Now()
 	count, bytes := 0, 0
+	var pending strings.Builder
+
 	for h.ready <= last {
-		line := h.text.Line(h.ready - 1)
-		next := h.states[h.ready-1]
-		// 围栏和 HTML 注释才会让初始状态延续到下一行
-		if next.base != 0 || strings.ContainsAny(line, "`~<") {
-			h.scratch, next = h.tokenize(line, next, h.scratch[:0])
-		}
-		if h.ready < len(h.states) {
-			if h.ready > h.dirtyUntil && h.states[h.ready] == next {
-				h.ready = len(h.states)
-				continue
+		startLine := h.ready - 1
+		endLine := last - 1
+		startOff := h.text.LineStart(startLine)
+		endOff := h.text.LineEnd(endLine)
+		pending.Reset()
+		timedOut := false
+		jumped := false
+
+		// 逐行流式推进状态机，常规文本行直接引用块切片避免逐行拷贝字符串
+		advanceLine := func(line string) bool {
+			next := h.states[h.ready-1]
+			// 围栏和 HTML 注释才会让初始状态延续到下一行
+			if next.base != 0 || strings.ContainsAny(line, "`~<") {
+				h.scratch, next = h.tokenize(line, next, h.scratch[:0])
 			}
-			h.states[h.ready] = next
-		} else {
-			h.states = append(h.states, next)
+			if h.ready < len(h.states) {
+				if h.ready > h.dirtyUntil && h.states[h.ready] == next {
+					h.ready = len(h.states)
+					jumped = true
+					return false
+				}
+				h.states[h.ready] = next
+			} else {
+				h.states = append(h.states, next)
+			}
+			h.ready++
+			count++
+			bytes += len(line)
+			if h.ready <= last && (count == 64 || bytes >= 16<<10) {
+				if time.Since(start) >= budget {
+					timedOut = true
+					return false
+				}
+				count, bytes = 0, 0
+			}
+			return h.ready <= last
 		}
-		h.ready++
-		count++
-		bytes += len(line)
-		if h.ready <= last && (count == 64 || bytes >= 16<<10) {
-			if time.Since(start) >= budget {
+
+		h.text.Chunks(startOff, endOff, func(chunk string) bool {
+			for len(chunk) > 0 {
+				nl := strings.IndexByte(chunk, '\n')
+				if nl < 0 {
+					pending.WriteString(chunk)
+					return true
+				}
+				var line string
+				if pending.Len() > 0 {
+					pending.WriteString(chunk[:nl])
+					line = pending.String()
+					pending.Reset()
+				} else {
+					line = chunk[:nl]
+				}
+				chunk = chunk[nl+1:]
+				if !advanceLine(line) {
+					return false
+				}
+			}
+			return true
+		})
+		if timedOut {
+			return false
+		}
+		if !jumped && h.ready <= endLine+1 {
+			if !advanceLine(pending.String()) && timedOut {
 				return false
 			}
-			count, bytes = 0, 0
 		}
 	}
 	return true
@@ -444,14 +513,15 @@ func (h *markdownEditorHighlighter) stateOf(line int) (uint64, bool) {
 }
 
 func (h *markdownEditorHighlighter) tokenize(text string, state markdownHighlightState, dst []editor.Token) ([]editor.Token, markdownHighlightState) {
-	if state.language != nil {
+	if state.lang != 0 {
+		lang := h.langs[state.lang-1]
 		// 围栏边界仍由 Markdown lexer 判断，块内沿用语言自己的跨行状态
 		if _, _, fence := openingCodeFence(text); fence {
 			if tokens, next := h.base.Tokenize(text, state.base, dst); !syntax.MarkdownFenced(next) {
 				return tokens, markdownHighlightState{base: next}
 			}
 		}
-		dst, state.code = state.language.Tokenizer.Tokenize(text, state.code, dst)
+		dst, state.code = lang.Tokenizer.Tokenize(text, state.code, dst)
 		return dst, state
 	}
 	var next markdownHighlightState
@@ -463,7 +533,7 @@ func (h *markdownEditorHighlighter) tokenize(text string, state markdownHighligh
 			info = info[:end]
 		}
 		if lang := mdxmd.ResolveCodeLanguage(info); lang != nil && lang.Tokenizer != nil && lang != syntax.LanguageNamed(info) {
-			next.language = lang
+			next.lang = h.internLang(lang)
 		}
 	}
 	return dst, next

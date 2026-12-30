@@ -98,10 +98,12 @@ type view struct {
 	wrapHidden []lineSpan
 	// approx tells that a frame showed tokens from states the
 	// highlighter has not confirmed yet.
-	approx      bool
-	tokScratch  []Token
-	faceScratch []faceRun
-	spanScratch []text.Span
+	approx           bool
+	tokScratch       []Token
+	faceScratch      []faceRun
+	faceScratch2     []faceRun
+	spanScratch      []text.Span
+	runeBytesScratch []int
 
 	// faceWidths measure the bold and italic faces, by face, as widths
 	// does the regular one (faceWidths[0] is unused).
@@ -109,6 +111,8 @@ type view struct {
 	// lineStyles are the app's styles of lines, sorted by line
 	// (State.SetLineStyles), deduplicated into stylePalette.
 	lineStyles, styleScratch []styledLineRef
+	patchScratch             []styledLineRef
+	winStartsScratch         []int
 	stylePalette             []lineStyleTemplate
 	styleViews               map[lineStyleKey]*view
 	styleGen                 int
@@ -610,7 +614,6 @@ func (v *view) sync(moved func(cs []change)) {
 	v.settleLineStyles()
 	v.measured.trim(text.LineCount())
 	v.heights.setLines(text.LineCount())
-	v.heights.dirty = true
 }
 
 // moveLines follows the changes of a version with the lines laid out:
@@ -760,10 +763,6 @@ func (v *view) line(n int) *lineLayout {
 	l.toks, l.exact = v.tokens(n, l.text, nil)
 	v.display(l)
 	v.ellipsizeTrailing(l)
-	if len(l.reps) > 0 {
-		// The view's own, which the next replacements are kept in.
-		l.reps = slices.Clone(l.reps)
-	}
 	if v.styled || len(l.reps) > 0 {
 		v.faceScratch = v.facesOf(l, v.faceScratch[:0])
 		if len(v.faceScratch) > 0 {
@@ -908,12 +907,12 @@ func (v *view) facesOf(l *lineLayout, dst []faceRun) []faceRun {
 		switch {
 		case n == 0:
 		case sg.kind == segInlay && styled:
-			dst = setRun(dst, sg.disp, sg.disp+n, faceRun{})
+			dst, v.faceScratch2 = setRunInto(dst, v.faceScratch2[:0], sg.disp, sg.disp+n, faceRun{}), dst
 		case sg.kind == segReplace && l.reps[sg.rep].object():
-			dst = setRun(dst, sg.disp, sg.disp+n, faceRun{obj: v.objectWidth(&l.reps[sg.rep])})
+			dst, v.faceScratch2 = setRunInto(dst, v.faceScratch2[:0], sg.disp, sg.disp+n, faceRun{obj: v.objectWidth(&l.reps[sg.rep])}), dst
 			objects = true
 		case sg.kind == segReplace && styled:
-			dst = setRun(dst, sg.disp, sg.disp+n, faceRun{face: v.faces[kindAt(l.toks, sg.from)]})
+			dst, v.faceScratch2 = setRunInto(dst, v.faceScratch2[:0], sg.disp, sg.disp+n, faceRun{face: v.faces[kindAt(l.toks, sg.from)]}), dst
 		}
 	}
 	if !styled && !objects {
@@ -922,13 +921,12 @@ func (v *view) facesOf(l *lineLayout, dst []faceRun) []faceRun {
 	return dst
 }
 
-// setRun makes displayed bytes a to b of runs f, bytes past the last run
-// being regular.
-func setRun(runs []faceRun, a, b int, f faceRun) []faceRun {
+// setRunInto writes displayed bytes a to b of runs with f into out, reusing capacity.
+func setRunInto(runs, out []faceRun, a, b int, f faceRun) []faceRun {
 	if a >= b {
-		return runs
+		return append(out, runs...)
 	}
-	out := make([]faceRun, 0, len(runs)+3)
+	out = slices.Grow(out, len(runs)+3)
 	add := func(e int, r faceRun) {
 		r.end = e
 		n := len(out)
@@ -1729,8 +1727,10 @@ func byteOfRune(s string, i int) int {
 // runColors colors a row's glyphs: the color of each run of the
 // displayed text.
 type runColors struct {
-	ends   []int // displayed bytes each run ends at
-	colors []style.Color
+	ends      []int // displayed bytes each run ends at
+	colors    []style.Color
+	tmpEnds   []int
+	tmpColors []style.Color
 }
 
 // colorsOf makes the colors of l's tokens, by displayed bytes, with
@@ -1766,8 +1766,8 @@ func (cc *runColors) overlay(a, b int, c style.Color) {
 	if a >= b {
 		return
 	}
-	var ends []int
-	var colors []style.Color
+	ends := slices.Grow(cc.tmpEnds[:0], len(cc.ends)+2)
+	colors := slices.Grow(cc.tmpColors[:0], len(cc.colors)+2)
 	add := func(e int, c style.Color) {
 		if n := len(ends); n > 0 && ends[n-1] >= e {
 			return
@@ -1796,6 +1796,7 @@ func (cc *runColors) overlay(a, b int, c style.Color) {
 		}
 		add(b, c)
 	}
+	cc.tmpEnds, cc.tmpColors = cc.ends[:0], cc.colors[:0]
 	cc.ends, cc.colors = ends, colors
 }
 
@@ -1831,7 +1832,8 @@ func (v *view) paintRow(p *ui.Painter, l *lineLayout, r *rowLayout, x, y, minX, 
 		lay := v.piece(l, pc)
 		var bytesOf []int
 		if !pc.ascii {
-			bytesOf = runeBytes(l.disp[pc.from:pc.to])
+			v.runeBytesScratch = appendRuneBytes(v.runeBytesScratch[:0], l.disp[pc.from:pc.to])
+			bytesOf = v.runeBytesScratch
 		}
 		if len(lay.Lines) == 0 {
 			continue
@@ -1908,13 +1910,13 @@ func (v *view) paintCenteredHyphens(p *ui.Painter, l *lineLayout, lay *text.Layo
 	}
 }
 
-// runeBytes returns the byte each rune of s starts at.
-func runeBytes(s string) []int {
-	out := make([]int, 0, len(s))
+// appendRuneBytes appends the byte offset each rune of s starts at into dst.
+func appendRuneBytes(dst []int, s string) []int {
+	dst = slices.Grow(dst, len(s))
 	for i := range s {
-		out = append(out, i)
+		dst = append(dst, i)
 	}
-	return out
+	return dst
 }
 
 // rangeRects returns the rectangles, relative to row r's start, covering

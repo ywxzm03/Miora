@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -25,6 +26,7 @@ func (idx *SourceIndex) indexLines() {
 	if len(idx.lineStarts) != 0 {
 		return
 	}
+	idx.lineStarts = slices.Grow(idx.lineStarts[:0], strings.Count(idx.src, "\n")+1)
 	idx.lineStarts = append(idx.lineStarts, 0)
 	for off, rest := 0, idx.src; ; {
 		n := strings.IndexByte(rest, '\n')

@@ -98,4 +98,16 @@ func TestParseOutlineFastParity(t *testing.T) {
 	if got.Version != want.Version || !slices.Equal(got.Items, want.Items) {
 		t.Fatalf("parseOutlineFast mismatch:\ngot:  %+v\nwant: %+v", got.Items, want.Items)
 	}
+
+	// 验证任意分块边界下的流式扫描与整串解析完全一致
+	chunked := ParseOutlineChunks(64*1024, func(yield func(string) bool) {
+		for i := 0; i < len(src); i += 13 {
+			if !yield(src[i:min(i+13, len(src))]) {
+				return
+			}
+		}
+	}, 7)
+	if chunked.Version != want.Version || !slices.Equal(chunked.Items, want.Items) {
+		t.Fatalf("ParseOutlineChunks mismatch:\ngot:  %+v\nwant: %+v", chunked.Items, want.Items)
+	}
 }

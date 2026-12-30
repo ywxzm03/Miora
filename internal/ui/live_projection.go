@@ -200,6 +200,7 @@ type liveProjection struct {
 	hidden         []liveRange
 	hiddenPrefix   []int
 	hiddenReady    bool
+	linkIntern     map[string]string
 }
 
 type liveHeadingLine struct {
@@ -265,6 +266,7 @@ func (p *liveProjection) marker(start, end int, text string) *liveMarker {
 func (p *liveProjection) releaseDoc() {
 	p.doc = nil
 	p.source = mdxmd.SourceIndex{}
+	p.linkIntern = nil
 }
 
 // windowCovers 判断当前视窗是否完整覆盖光标且距离视口边界尚有安全余量
@@ -365,7 +367,7 @@ func (p *liveProjection) readRange(snap editor.Snapshot, winFirst, winLast int, 
 		}
 		return winFirst + p.source.LineOf(localOff)
 	}
-	syntheticLists, syntheticShifts := p.findSyntheticLists(snap, winFirst, winLast, baseOff, winSrcLen)
+	hasListCandidate := false
 	p.markers = p.markers[:0]
 	clear(p.markerExtras)
 	p.markerExtras = p.markerExtras[:0]
@@ -400,6 +402,18 @@ func (p *liveProjection) readRange(snap editor.Snapshot, winFirst, winLast int, 
 		for rel, text := range p.source.Lines {
 			if strings.TrimSpace(text) == "" {
 				p.blankLines = append(p.blankLines, winFirst+rel)
+				continue
+			}
+			if !hasListCandidate {
+				content := text
+				if text[0] == '>' || text[0] == ' ' || text[0] == '\t' {
+					if _, c, quoted := nestedQuoteLineContent(text); quoted {
+						content = c
+					}
+				}
+				if mayStartList(content) {
+					hasListCandidate = true
+				}
 			}
 		}
 	} else {
@@ -411,15 +425,36 @@ func (p *liveProjection) readRange(snap editor.Snapshot, winFirst, winLast int, 
 			} else {
 				p.contentLines.first = min(p.contentLines.first, line)
 				p.contentLines.last = line
+				if !hasListCandidate {
+					content := text
+					if text[0] == '>' || text[0] == ' ' || text[0] == '\t' {
+						if _, c, quoted := nestedQuoteLineContent(text); quoted {
+							content = c
+						}
+					}
+					if mayStartList(content) {
+						hasListCandidate = true
+					}
+				}
 			}
 		}
+	}
+	var syntheticLists map[int]liveSyntheticList
+	var syntheticShifts map[int]liveSyntheticListShift
+	if hasListCandidate {
+		syntheticLists, syntheticShifts = p.findSyntheticLists(snap, winFirst, winLast, baseOff, winSrcLen)
 	}
 	var noteNumbers map[string]int
 	if strings.Contains(src[:winSrcLen], "[^") {
 		noteNumbers = indexFootnoteNumbers(d)
 	}
-	linkIntern := map[string]string{}
-	ordinals := map[int]int{}
+	if p.linkIntern == nil {
+		p.linkIntern = map[string]string{}
+	} else {
+		clear(p.linkIntern)
+	}
+	linkIntern := p.linkIntern
+	var ordinals map[int]int
 	coveredUntil := 0
 	spans := mdxmd.PreviewBoldCodeMarkers(src[:winSrcLen], d)
 	for i := 0; i < len(spans); i += 2 {
@@ -436,7 +471,7 @@ func (p *liveProjection) readRange(snap editor.Snapshot, winFirst, winLast int, 
 			mark.set(markerInline)
 		}
 	}
-	quoteLines := map[int]liveQuoteLine{}
+	var quoteLines map[int]liveQuoteLine
 	var coveredLines []bool
 	spanLines := winLast - winFirst + 1
 	if strings.Contains(src[:winSrcLen], "]:") {
@@ -529,6 +564,9 @@ func (p *liveProjection) readRange(snap editor.Snapshot, winFirst, winLast int, 
 				if shift, ok := syntheticShifts[b.Parent]; ok {
 					startNum = shift.startNum
 				}
+				if ordinals == nil {
+					ordinals = map[int]int{}
+				}
 				mark = orderedListLabel(startNum+ordinals[b.Parent], mdxmd.ListDepth(d, b.Parent), list.Marker)
 				ordinals[b.Parent]++
 			}
@@ -581,6 +619,9 @@ func (p *liveProjection) readRange(snap editor.Snapshot, winFirst, winLast int, 
 				}
 			}
 		case parser.Quote:
+			if quoteLines == nil {
+				quoteLines = map[int]liveQuoteLine{}
+			}
 			p.collectQuote(snap, d, i, bStart, bEnd, quoteLines, syntheticLists)
 		case parser.Table:
 			p.table(snap, i, baseOff)

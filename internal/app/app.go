@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo/mdxeditor"
 	"github.com/egoist/mygo/ui"
@@ -459,6 +460,10 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 			return
 		}
 		res, err := fileio.ReadFile(path)
+		var prepared *preparedTab
+		if err == nil {
+			prepared = prepareLoadedTab(res)
+		}
 		a.post(func() {
 			if _, ok := a.opening[request]; !ok {
 				return
@@ -474,7 +479,7 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 				return
 			}
 			a.ensureFileMounted(res.CanonicalPath, request.recordRecent)
-			a.mountLoadedTab(res)
+			a.mountPreparedTab(res, prepared)
 			if request.focusTree {
 				a.focusFileTree(res.CanonicalPath)
 			}
@@ -482,15 +487,70 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 	}()
 }
 
+type preparedTab struct {
+	buf     *editor.Buffer
+	saved   savedDocument
+	outline markdown.OutlineIndex
+}
+
+// prepareLoadedTab 在后台线程并行构建绳索缓冲、磁盘摘要与初始大纲，消除大文件打开对 UI 线程的阻塞
+func prepareLoadedTab(res fileio.ReadResult) *preparedTab {
+	text := unsafe.String(unsafe.SliceData(res.Content), len(res.Content))
+	var (
+		buf     *editor.Buffer
+		outline markdown.OutlineIndex
+		saved   savedDocument
+	)
+	if len(res.Content) >= 32*1024 {
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			outline = markdown.ParseOutline(text, 0)
+			saved = newSavedDocument(res.Content, 0, res.Stamp)
+		}()
+		buf = editor.NewBuffer(text)
+		buf.SetLanguage(editor.LanguageFor(res.CanonicalPath))
+		wg.Wait()
+		saved.textLen = buf.Len()
+		outline.Version = buf.Version()
+	} else {
+		buf = editor.NewBuffer(text)
+		buf.SetLanguage(editor.LanguageFor(res.CanonicalPath))
+		saved = newSavedDocument(res.Content, buf.Len(), res.Stamp)
+		outline = markdown.ParseOutline(text, buf.Version())
+	}
+	return &preparedTab{buf: buf, saved: saved, outline: outline}
+}
+
 func (a *App) mountLoadedTab(res fileio.ReadResult) {
+	a.mountPreparedTab(res, nil)
+}
+
+func (a *App) mountPreparedTab(res fileio.ReadResult, prepared *preparedTab) {
 	if existing := a.TabByID(res.CanonicalPath); existing != nil {
 		a.SelectTab(existing.ID)
 		return
 	}
 
-	text := string(res.Content)
-	buf := editor.NewBuffer(text)
-	buf.SetLanguage(editor.LanguageFor(res.CanonicalPath))
+	var (
+		buf        *editor.Buffer
+		saved      savedDocument
+		outline    markdown.OutlineIndex
+		hasOutline bool
+	)
+	if prepared != nil {
+		buf = prepared.buf
+		saved = prepared.saved
+		outline = prepared.outline
+		hasOutline = true
+	} else {
+		// ReadFile 每次返回独立缓冲且后续不修改，直接零拷贝传给 NewBuffer（内部会按块复制进 rope）
+		text := unsafe.String(unsafe.SliceData(res.Content), len(res.Content))
+		buf = editor.NewBuffer(text)
+		buf.SetLanguage(editor.LanguageFor(res.CanonicalPath))
+		saved = newSavedDocument(res.Content, buf.Len(), res.Stamp)
+	}
 
 	tab := &Tab{
 		ID:            res.CanonicalPath,
@@ -499,18 +559,25 @@ func (a *App) mountLoadedTab(res fileio.ReadResult) {
 		Editor:        &editor.State{Buffer: buf},
 		Dirty:         ui.NewSignal(false),
 		Conflict:      ui.NewSignal(ConflictNone),
-		Outline:       ui.NewSignalFunc(markdown.OutlineIndex{}, nil),
+		Outline:       ui.NewSignalFunc(outline, nil),
 		ActiveHeading: ui.NewSignal(-1),
 		readOnly:      res.ReadOnly,
-		saved:         newSavedDocument(res.Content, buf.Len(), res.Stamp),
+		saved:         saved,
 		lastTextVer:   buf.Version(),
+	}
+	if hasOutline {
+		tab.outlineSource = buf.Snapshot()
 	}
 
 	tabs := append(append([]*Tab(nil), a.Tabs.Peek()...), tab)
 	a.Tabs.Set(tabs)
 	a.ActiveTabID.Set(tab.ID)
 	a.watchTabDir(tab.Path)
-	a.parseOutlineNow(tab)
+	if hasOutline {
+		a.syncCursorHeading(tab)
+	} else {
+		a.parseOutlineNow(tab)
+	}
 }
 
 // SelectTab activates an already open tab.
@@ -734,7 +801,9 @@ func (a *App) parseOutlineNow(tab *Tab) {
 	snap := tab.Editor.Buffer.Snapshot()
 	ver := snap.Version()
 	go func() {
-		idx := markdown.ParseOutline(snap.String(), ver)
+		idx := markdown.ParseOutlineChunks(snap.Len(), func(fn func(string) bool) {
+			snap.Chunks(0, snap.Len(), fn)
+		}, ver)
 		a.post(func() {
 			if a.TabByID(tab.ID) != tab || tab.outlineGen != gen {
 				return

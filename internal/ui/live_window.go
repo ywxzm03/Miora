@@ -11,9 +11,9 @@ import (
 
 const (
 	liveWindowThreshold = 1500 // 超过该行数的文档启用视窗投影，保持常数级编辑延迟与内存占用
-	liveWindowOverscan  = 240  // 视口与光标上下预留行数
-	liveWindowMargin    = 80   // 视口距视窗边界小于该值时触发重定位
-	liveWindowMaxExpand = 160  // 对齐顶层块边界的最大额外扩展行数
+	liveWindowOverscan  = 96   // 视口与光标上下预留行数
+	liveWindowMargin    = 36   // 视口距视窗边界小于该值时触发重定位
+	liveWindowMaxExpand = 96   // 对齐顶层块边界的最大额外扩展行数
 )
 
 // liveDocIndex 为大文档提供单遍扫描得到的全篇轻量结构索引（围栏范围、正文首末行与链接引用定义）
@@ -55,9 +55,9 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 	var refBuilder strings.Builder
 
 	type compactBaseStyle struct {
-		line      int
+		line      int32
+		textStart uint16
 		level     uint8 // 0 表示空行，1..6 表示标题级别
-		textStart int
 	}
 	items := make([]compactBaseStyle, 0, n/2+256)
 
@@ -94,7 +94,7 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 
 		if strings.TrimSpace(line) == "" {
 			if fenceLen == 0 && !inMath {
-				items = append(items, compactBaseStyle{line: cur})
+				items = append(items, compactBaseStyle{line: int32(cur)})
 			}
 			return
 		}
@@ -145,7 +145,7 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 					level++
 				}
 				if level > 0 {
-					items = append(items, compactBaseStyle{line: cur, level: uint8(level), textStart: prefix})
+					items = append(items, compactBaseStyle{line: int32(cur), level: uint8(level), textStart: uint16(min(prefix, 0xffff))})
 					return
 				}
 			}
@@ -193,18 +193,19 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 	if idx.contentLines.last >= idx.contentLines.first {
 		st.SetLineStylesIter(len(items), func(yield func(editor.LineStyle)) {
 			for _, it := range items {
+				ln := int(it.line)
 				if it.level == 0 {
-					if !idx.contentLines.contains(it.line) {
+					if !idx.contentLines.contains(ln) {
 						continue
 					}
 					yield(editor.LineStyle{
-						Line:       it.line,
+						Line:       ln,
 						LineHeight: liveBlankLineHeight,
 						Navigation: editor.LineNavigation{Skip: true},
 					})
 				} else {
-					ls := liveHeading(th, it.line, int(it.level))
-					ls.Navigation.TextStart = it.textStart
+					ls := liveHeading(th, ln, int(it.level))
+					ls.Navigation.TextStart = int(it.textStart)
 					yield(ls)
 				}
 			}

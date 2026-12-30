@@ -91,7 +91,7 @@ func BenchmarkEditorStress(b *testing.B) {
 	source := make100kLineDoc()
 	const midLine = 50000
 
-	for _, operation := range []string{"scroll", "backspace", "delete", "undo", "redo"} {
+	for _, operation := range []string{"scroll", "typing", "backspace", "delete", "undo", "redo"} {
 		b.Run("100000_lines/"+operation, func(b *testing.B) {
 			a, tt, tab := openTextOperationDocument(b, source, midLine)
 			for deadline := time.Now().Add(15 * time.Second); len(tab.Outline.Peek().Items) == 0; {
@@ -167,6 +167,35 @@ func BenchmarkEditorStress(b *testing.B) {
 						measure(func() { tt.Scroll(ui.Point{X: 620, Y: 390}, 0, -160) })
 						measure(tt.Frame)
 					}
+
+				case "typing":
+					b.StopTimer()
+					ed.Buffer.Reset(source)
+					a.SyncTabText(tab)
+					// 定位到第 50002 行中部，连续 60 次按键输入中英混排、行内 Markdown 语法与回车换行
+					snap := ed.Buffer.Snapshot()
+					startPos := snap.LineStart(midLine+2) + len("多语言正文 ")
+					ed.Select(startPos, startPos)
+					tt.Frame()
+					origLen := ed.Buffer.Len()
+					const sampleInput = "连续输入测试 **bold** `code` and text\n第二行性能验证 Markdown typing 123456"
+					inputRunes := []rune(sampleInput)[:continuousSteps]
+					b.StartTimer()
+
+					for _, r := range inputRunes {
+						if r == '\n' {
+							measure(func() { tt.Key(0, ui.KeyEnter) })
+						} else {
+							s := string(r)
+							measure(func() { tt.Type(s) })
+						}
+					}
+
+					b.StopTimer()
+					if ed.Buffer.Len() < origLen+len(string(inputRunes)) {
+						b.Fatalf("continuous typing did not insert expected text: before=%d after=%d", origLen, ed.Buffer.Len())
+					}
+					b.StartTimer()
 
 				case "backspace":
 					b.StopTimer()

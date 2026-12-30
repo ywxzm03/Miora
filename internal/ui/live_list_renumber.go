@@ -517,6 +517,13 @@ func (l *liveReader) orderedListInput(ev editor.InputEvent, cmd editor.Command) 
 			return false
 		}
 		lineStart := snap.LineStart(line)
+		// 编辑点远离行首时先仅检查行首前缀，避免长行输入每次拷贝整行字符串
+		if start-lineStart >= 64 {
+			prefixEnd := min(snap.LineEnd(line), lineStart+64)
+			if _, ok := parseOrderedMarkerColumns(snap.Slice(lineStart, prefixEnd)); !ok {
+				return false
+			}
+		}
 		lineText := snap.Line(line)
 		candidate := lineText[:start-lineStart] + ev.Text + lineText[end-lineStart:]
 		markerEnd, ok := parseOrderedMarkerColumns(candidate)

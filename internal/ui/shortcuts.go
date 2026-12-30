@@ -250,12 +250,47 @@ func reservedAppShortcutLabel(accel string) (string, bool) {
 	return l10n.T(label), true
 }
 
+type parsedShortcutSpec struct {
+	id   settings.ActionID
+	mods ui.Modifiers
+	key  ui.Key
+	ok   bool
+}
+
+var defaultParsedShortcuts = func() []parsedShortcutSpec {
+	specs := settings.ShortcutSpecs()
+	out := make([]parsedShortcutSpec, len(specs))
+	for i, sp := range specs {
+		mods, key, ok := parseShortcut(sp.Default)
+		out[i] = parsedShortcutSpec{id: sp.ID, mods: mods, key: key, ok: ok}
+	}
+	return out
+}()
+
 func matchShortcutAction(st settings.Settings, mods ui.Modifiers, key ui.Key) (settings.ActionID, bool) {
 	mods &= ui.Super | ui.Ctrl | ui.Alt | ui.Shift
-	for _, sp := range settings.ShortcutSpecs() {
-		wantMods, wantKey, ok := parseShortcut(st.Shortcut(sp.ID))
-		if ok && wantMods == mods && wantKey == key {
-			return sp.ID, true
+	// 无修饰键的非功能键不可能匹配任何可配置快捷键，直接短路避免逐条解析
+	if mods&^ui.Shift == 0 && (key < ui.KeyF1 || key > ui.KeyF12) {
+		return "", false
+	}
+	if len(st.Shortcuts) == 0 {
+		for _, sp := range defaultParsedShortcuts {
+			if sp.ok && sp.mods == mods && sp.key == key {
+				return sp.id, true
+			}
+		}
+		return "", false
+	}
+	for _, sp := range defaultParsedShortcuts {
+		if raw, custom := st.Shortcuts[sp.id]; custom {
+			wantMods, wantKey, ok := parseShortcut(raw)
+			if ok && wantMods == mods && wantKey == key {
+				return sp.id, true
+			}
+			continue
+		}
+		if sp.ok && sp.mods == mods && sp.key == key {
+			return sp.id, true
 		}
 	}
 	return "", false

@@ -82,20 +82,25 @@ type heights struct {
 
 // wrapRows keeps how many rows beyond the first each line wraps into.
 type wrapRows struct {
-	on      bool
-	version uint64   // changes with any line's rows
-	extra   []uint16 // per line; wrapUnknown when not measured
-	tree    []int32  // Fenwick tree of the extra rows
-	stale   bool     // the tree needs building
-	known   int      // lines measured
+	on          bool
+	version     uint64   // changes with any line's measurement or rows
+	rowsVersion uint64   // changes only when effective row count changes
+	extra       []uint16 // per line; wrapUnknown when not measured
+	tree        []int32  // Fenwick tree of the extra rows
+	stale       bool     // the tree needs building
+	known       int      // lines measured
 }
 
 const wrapUnknown = 0xffff
 
 func (w *wrapRows) reset(n int, on bool) {
+	hadWrapped := w.known > 0 || (w.on != on && len(w.extra) > 0)
 	w.on = on
 	if !on {
 		w.extra, w.tree = nil, nil
+		if hadWrapped {
+			w.rowsVersion++
+		}
 		return
 	}
 	w.extra = slices.Grow(w.extra[:0], n)[:n]
@@ -104,6 +109,9 @@ func (w *wrapRows) reset(n int, on bool) {
 	}
 	w.stale, w.known = true, 0
 	w.version++
+	if hadWrapped {
+		w.rowsVersion++
+	}
 }
 
 func (w *wrapRows) rows(line int) int {
@@ -124,13 +132,17 @@ func (w *wrapRows) set(line, rows int) {
 	}
 	w.extra[line] = v
 	w.version++
+	oldExtra := old
 	if old == wrapUnknown {
 		w.known++
-		old = 0
+		oldExtra = 0
 	}
-	if !w.stale {
+	if oldExtra != v {
+		w.rowsVersion++
+	}
+	if !w.stale && oldExtra != v {
 		for i := line + 1; i <= len(w.extra); i += i & -i {
-			w.tree[i] += int32(v) - int32(old)
+			w.tree[i] += int32(v) - int32(oldExtra)
 		}
 	}
 }
@@ -174,17 +186,23 @@ func (w *wrapRows) forget(from, to int) {
 		return
 	}
 	from, to = max(from, 0), min(to, len(w.extra)-1)
-	changed := false
+	changed, rowsChanged := false, false
 	for i := from; i <= to; i++ {
-		if w.extra[i] != wrapUnknown {
+		if old := w.extra[i]; old != wrapUnknown {
 			w.extra[i] = wrapUnknown
 			w.known--
 			changed = true
+			if old != 0 {
+				rowsChanged = true
+			}
 		}
 	}
 	if changed {
-		w.stale = true
 		w.version++
+	}
+	if rowsChanged {
+		w.stale = true
+		w.rowsVersion++
 	}
 }
 
@@ -198,18 +216,25 @@ func (w *wrapRows) splice(at, removed, added int) {
 	end := min(at+removed, len(w.extra))
 	// 行数未变化（行内编辑）时就地更新并 O(log N) 修正 Fenwick 树，避免搬移整表与全量重建
 	if end-at == added {
+		rowsChanged := false
 		for i := at; i < end; i++ {
 			if old := w.extra[i]; old != wrapUnknown {
 				w.extra[i] = wrapUnknown
 				w.known--
-				if !w.stale && old != 0 {
-					for j := i + 1; j <= len(w.extra); j += j & -j {
-						w.tree[j] -= int32(old)
+				if old != 0 {
+					rowsChanged = true
+					if !w.stale {
+						for j := i + 1; j <= len(w.extra); j += j & -j {
+							w.tree[j] -= int32(old)
+						}
 					}
 				}
 			}
 		}
 		w.version++
+		if rowsChanged {
+			w.rowsVersion++
+		}
 		return
 	}
 	for _, e := range w.extra[at:end] {
@@ -217,14 +242,19 @@ func (w *wrapRows) splice(at, removed, added int) {
 			w.known--
 		}
 	}
-	w.extra = slices.Delete(w.extra, at, end)
-	ins := make([]uint16, added)
-	for i := range ins {
-		ins[i] = wrapUnknown
+	oldLen := len(w.extra)
+	newLen := oldLen - (end - at) + added
+	if newLen > cap(w.extra) {
+		w.extra = slices.Grow(w.extra, newLen-oldLen)
 	}
-	w.extra = slices.Insert(w.extra, at, ins...)
+	w.extra = w.extra[:newLen]
+	copy(w.extra[at+added:], w.extra[end:oldLen])
+	for i := at; i < at+added; i++ {
+		w.extra[i] = wrapUnknown
+	}
 	w.stale = true
 	w.version++
+	w.rowsVersion++
 }
 
 func (h *heights) setLines(n int) {
@@ -272,6 +302,9 @@ func (h *heights) setBlocks(blocks []block) {
 
 // isHidden reports whether line is hidden.
 func (h *heights) isHidden(line int) bool {
+	if len(h.hidden) == 0 {
+		return false
+	}
 	i := sort.Search(len(h.hidden), func(i int) bool { return h.hidden[i].to >= line })
 	return i < len(h.hidden) && h.hidden[i].from <= line
 }
@@ -288,22 +321,64 @@ func (h *heights) hiddenSpan(line int) lineSpan {
 // update makes the entries again after the hidden lines or the blocks
 // changed, and the first time, as the zero heights has made none.
 func (h *heights) update() {
-	if h.wraps.on && (len(h.hidden) > 0 || len(h.styles) > 0) && h.wrapsSeen != h.wraps.version {
+	if h.wraps.on && (len(h.hidden) > 0 || len(h.styles) > 0) && h.wrapsSeen != h.wraps.rowsVersion {
 		h.dirty = true
 	}
 	if !h.dirty && h.prefix != nil {
 		return
 	}
 	h.dirty = false
-	h.wrapsSeen = h.wraps.version
-	h.entries = h.entries[:0]
+	h.wrapsSeen = h.wraps.rowsVersion
+	h.entries = slices.Grow(h.entries[:0], len(h.blocks)+len(h.styles))
+	// 快路径：无隐藏行且无行间块（或仅有文末垫底块），单遍直算 entries 与 prefix
+	if len(h.hidden) == 0 && (len(h.blocks) == 0 || (len(h.blocks) == 1 && (len(h.styles) == 0 || h.blocks[0].line > h.styles[len(h.styles)-1].line))) {
+		hasTailBlock := len(h.blocks) == 1 && h.blocks[0].line < h.n
+		capNeed := len(h.styles)
+		if hasTailBlock {
+			capNeed++
+		}
+		h.prefix = slices.Grow(h.prefix[:0], capNeed+1)
+		h.prefix = append(h.prefix, 0)
+		acc := 0.0
+		lh := h.lh
+		wrapsOn := h.wraps.on
+		extraWraps := h.wraps.extra
+		for i := range h.styles {
+			s := h.styles[i]
+			if s.line >= h.n {
+				break
+			}
+			rows := 1
+			if wrapsOn && s.line >= 0 && s.line < len(extraWraps) {
+				if e := extraWraps[s.line]; e != wrapUnknown {
+					rows = int(e) + 1
+				}
+			}
+			extra := (s.rowHeight-lh)*float32(rows) + s.padTop + s.padBottom
+			if extra != 0 {
+				h.entries = append(h.entries, heightEntry{s.line, extra})
+				acc += float64(extra)
+				h.prefix = append(h.prefix, acc)
+			}
+		}
+		if hasTailBlock {
+			b := h.blocks[0]
+			h.entries = append(h.entries, heightEntry{b.line, b.height})
+			acc += float64(b.height)
+			h.prefix = append(h.prefix, acc)
+		}
+		h.hiddenRows = slices.Grow(h.hiddenRows[:0], 1)[:1]
+		h.hiddenRows[0] = 0
+		return
+	}
+	hasHidden := len(h.hidden) > 0
 	// blocks 与 styles 均已按行升序，直接线性归并避免对数万样式行反复排序
 	bi, si := 0, 0
 	for bi < len(h.blocks) || si < len(h.styles) {
-		for bi < len(h.blocks) && (h.blocks[bi].line >= h.n || !h.blocks[bi].sticky && h.isHidden(h.blocks[bi].line)) {
+		for bi < len(h.blocks) && (h.blocks[bi].line >= h.n || hasHidden && !h.blocks[bi].sticky && h.isHidden(h.blocks[bi].line)) {
 			bi++
 		}
-		for si < len(h.styles) && (h.styles[si].line >= h.n || h.isHidden(h.styles[si].line)) {
+		for si < len(h.styles) && (h.styles[si].line >= h.n || hasHidden && h.isHidden(h.styles[si].line)) {
 			si++
 		}
 		hasB := bi < len(h.blocks)

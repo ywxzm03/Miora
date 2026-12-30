@@ -1032,7 +1032,12 @@ func (st *State) ReleaseScratch() {
 	v.lineStarts = nil
 	v.replScratch = nil
 	v.styleScratch = nil
+	v.patchScratch = nil
+	v.winStartsScratch = nil
 	v.textBgScratch = nil
+	v.faceScratch2 = nil
+	v.runeBytesScratch = nil
+	st.ed.frame = frame{}
 }
 
 // ReleaseRenderCache drops rebuildable line layout, glyph shaping, and scratch
@@ -1048,7 +1053,11 @@ func (st *State) ReleaseRenderCache() {
 	v.lineStarts = nil
 	v.replScratch = nil
 	v.styleScratch = nil
+	v.patchScratch = nil
+	v.winStartsScratch = nil
 	v.textBgScratch = nil
+	v.faceScratch2 = nil
+	v.runeBytesScratch = nil
 	v.tokScratch = nil
 	v.faceScratch = nil
 	v.spanScratch = nil

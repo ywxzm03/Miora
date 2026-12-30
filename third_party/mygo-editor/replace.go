@@ -290,23 +290,39 @@ func (ed *editor) setReplacementsIter(hint int, emit func(yield func(Replacement
 			extras[sr.extra-1].contentID = v.nextReplacementContent
 		}
 	}
+	curLine, curStart, curEnd := -1, 0, -1
+	forgetRange := func(a, b int) {
+		if curLine >= 0 && a >= curStart && b <= curEnd {
+			v.forgetLineRange(curLine, curLine)
+			return
+		}
+		from := v.offsetLine(a)
+		curLine = from
+		curStart = v.lineOffset(from)
+		curEnd = v.text.LineEnd(from)
+		to := from
+		if b > curEnd {
+			to = v.offsetLine(b)
+		}
+		v.forgetLineRange(from, to)
+	}
 	for i, j := 0, 0; i < len(old) || j < len(out); {
 		switch {
 		case j >= len(out) || i < len(old) && old[i].start < out[j].start:
 			changed = true
-			v.forgetLines(old[i].start, old[i].end)
+			forgetRange(old[i].start, old[i].end)
 			i++
 		case i >= len(old) || out[j].start < old[i].start:
 			changed = true
 			allocContentID(out[j])
-			v.forgetLines(out[j].start, out[j].end)
+			forgetRange(out[j].start, out[j].end)
 			j++
 		default:
 			sameLayout := sameStoredLayout(old[i], oldExtras, out[j], extras)
 			if !sameLayout {
 				changed = true
-				v.forgetLines(old[i].start, old[i].end)
-				v.forgetLines(out[j].start, out[j].end)
+				forgetRange(old[i].start, old[i].end)
+				forgetRange(out[j].start, out[j].end)
 			}
 			if out[j].extra > 0 && extras[out[j].extra-1].Content != nil {
 				outEx := &extras[out[j].extra-1]
@@ -346,13 +362,18 @@ func (ed *editor) setReplacementsIter(hint int, emit func(yield func(Replacement
 // forgetLines lays out again the lines holding bytes a to b, and measures
 // their wraps anew.
 func (v *view) forgetLines(a, b int) {
-	for _, child := range v.styleViews {
-		child.forgetLines(a, b)
-	}
 	from := v.offsetLine(a)
 	to := from
 	if b != a {
 		to = v.offsetLine(b)
+	}
+	v.forgetLineRange(from, to)
+}
+
+// forgetLineRange 按行号直接失效布局与换行缓存，避免重复做字节到行号反查
+func (v *view) forgetLineRange(from, to int) {
+	for _, child := range v.styleViews {
+		child.forgetLineRange(from, to)
 	}
 	if v.lines.m != nil {
 		if to-from > len(v.lines.m) {

@@ -30,6 +30,27 @@ type frame struct {
 	selRects    []ui.Rect
 }
 
+// reset 重置每帧数据并保留切片与映射容量，避免逐帧重复分配
+func (f *frame) reset(first, last int) {
+	f.first, f.last = first, last
+	f.matches = nil
+	f.current = diffRange{}
+	f.texts = f.texts[:0]
+	f.occurrence = ""
+	f.brackets = [2]Range{}
+	f.bracketsOK = false
+	if f.activeLines != nil {
+		clear(f.activeLines)
+	}
+	f.activeGuide = struct{ level, from, to int }{}
+	f.colors.ends = f.colors.ends[:0]
+	f.colors.colors = f.colors.colors[:0]
+	f.colors.tmpEnds = f.colors.tmpEnds[:0]
+	f.colors.tmpColors = f.colors.tmpColors[:0]
+	f.rects = f.rects[:0]
+	f.selRects = f.selRects[:0]
+}
+
 // layout sets the view's geometry for a frame of size w by h, before
 // painting, from the last frame's scale.
 func (ed *editor) layout(w, h, scale float32) {
@@ -346,7 +367,9 @@ func (ed *editor) prepare(f *frame) {
 			f.brackets, f.bracketsOK = [2]Range{o, c}, true
 		}
 	}
-	f.activeLines = map[int]bool{}
+	if f.activeLines == nil {
+		f.activeLines = map[int]bool{}
+	}
 	for _, s := range ed.sels {
 		f.activeLines[t.LineOf(s.head)] = true
 	}

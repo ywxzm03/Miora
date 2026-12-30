@@ -36,6 +36,50 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 	if len(src) >= 32*1024 {
 		return parseOutlineFast(src, version)
 	}
+	return parseOutlineAST(src, version)
+}
+
+// ParseOutlineChunks 流式解析分块快照的大纲；大文档直接流式扫描，避免整篇拷贝 string
+func ParseOutlineChunks(totalBytes int, chunks func(func(string) bool), version uint64) OutlineIndex {
+	if totalBytes >= 32*1024 {
+		return parseOutlineFastIter(func(yield func(string) bool) {
+			var pending strings.Builder
+			chunks(func(chunk string) bool {
+				for len(chunk) > 0 {
+					nl := strings.IndexByte(chunk, '\n')
+					if nl < 0 {
+						pending.WriteString(chunk)
+						return true
+					}
+					if pending.Len() > 0 {
+						pending.WriteString(chunk[:nl])
+						line := pending.String()
+						pending.Reset()
+						if !yield(line) {
+							return false
+						}
+					} else if !yield(chunk[:nl]) {
+						return false
+					}
+					chunk = chunk[nl+1:]
+				}
+				return true
+			})
+			if pending.Len() > 0 {
+				yield(pending.String())
+			}
+		}, version)
+	}
+	var b strings.Builder
+	b.Grow(totalBytes)
+	chunks(func(chunk string) bool {
+		b.WriteString(chunk)
+		return true
+	})
+	return parseOutlineAST(b.String(), version)
+}
+
+func parseOutlineAST(src string, version uint64) OutlineIndex {
 	// 大纲只需结构标题，无需为非标题正文做 bold+code 重写
 	norm := src
 	if hasCaseInsensitiveSubstr(norm, "<details") || hasCaseInsensitiveSubstr(norm, "<table") || hasCaseInsensitiveSubstr(norm, "<svg") {
@@ -74,6 +118,22 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 }
 
 func parseOutlineFast(src string, version uint64) OutlineIndex {
+	return parseOutlineFastIter(func(yield func(string) bool) {
+		for pos := 0; pos < len(src); {
+			nl := strings.IndexByte(src[pos:], '\n')
+			if nl < 0 {
+				yield(src[pos:])
+				return
+			}
+			if !yield(src[pos : pos+nl]) {
+				return
+			}
+			pos += nl + 1
+		}
+	}, version)
+}
+
+func parseOutlineFastIter(forEachLine func(func(string) bool), version uint64) OutlineIndex {
 	idx := OutlineIndex{Version: version}
 	var (
 		inlineDoc    *parser.Document
@@ -96,32 +156,20 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 			return ""
 		}
 		if !strings.ContainsAny(raw, "*_`[\\<&~$") {
-			return raw
+			// 拷贝标题短串，避免大纲长期引用整份大文件底层字节数组
+			return strings.Clone(raw)
 		}
 		if inlineDoc == nil {
 			inlineDoc = parser.New(PreviewExtensions)
 		}
 		inlineDoc.Set("# " + raw + "\n")
 		if inlineDoc.Len() > 1 {
-			return strings.TrimSpace(parser.PlainText(inlineDoc.Inlines(1)))
+			return strings.Clone(strings.TrimSpace(parser.PlainText(inlineDoc.Inlines(1))))
 		}
-		return raw
+		return strings.Clone(raw)
 	}
 
-	pos := 0
-	for pos <= len(src) {
-		var rawLine string
-		if pos == len(src) {
-			break
-		}
-		nl := strings.IndexByte(src[pos:], '\n')
-		if nl < 0 {
-			rawLine = src[pos:]
-			pos = len(src)
-		} else {
-			rawLine = src[pos : pos+nl]
-			pos += nl + 1
-		}
+	forEachLine(func(rawLine string) bool {
 		lineNum++
 		line := strings.TrimSuffix(rawLine, "\r")
 
@@ -130,7 +178,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 			inFront = true
 			prevParaOpen = false
 			prevBlank = false
-			continue
+			return true
 		}
 		if inFront {
 			if t := strings.TrimSpace(line); t == "---" || t == "..." {
@@ -138,7 +186,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 			}
 			prevParaOpen = false
 			prevBlank = false
-			continue
+			return true
 		}
 
 		// 2. HTML 注释多行跳过
@@ -148,7 +196,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 			}
 			prevParaOpen = false
 			prevBlank = false
-			continue
+			return true
 		}
 
 		// 3. <details>/<table>/<svg> 容器跳过
@@ -166,7 +214,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 			}
 			prevParaOpen = false
 			prevBlank = false
-			continue
+			return true
 		}
 
 		// 剥离引用前缀（> ）以处理引用内围栏与标题
@@ -181,7 +229,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 			}
 			prevParaOpen = false
 			prevBlank = false
-			continue
+			return true
 		}
 
 		// 5. 数学块 $$ 跳过
@@ -191,20 +239,20 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 			}
 			prevParaOpen = false
 			prevBlank = false
-			continue
+			return true
 		}
 
 		if trimmed == "" {
 			prevParaOpen = false
 			prevBlank = true
-			continue
+			return true
 		}
 
 		// 缩进代码块（前一行空且缩进 >= 4 空格或 Tab）
 		if prevBlank && (leadSpaces >= 4 || (len(content) > 0 && content[0] == '\t')) {
 			prevParaOpen = false
 			prevBlank = false
-			continue
+			return true
 		}
 
 		// 开启围栏代码 / 数学块 / HTML 注释 / HTML 容器
@@ -213,7 +261,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 				fenceChar, fenceLen = ch, n
 				prevParaOpen = false
 				prevBlank = false
-				continue
+				return true
 			}
 			if strings.HasPrefix(trimmed, "$$") {
 				rest := strings.TrimSpace(trimmed[2:])
@@ -222,7 +270,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 				}
 				prevParaOpen = false
 				prevBlank = false
-				continue
+				return true
 			}
 			if strings.HasPrefix(trimmed, "<!--") {
 				if !strings.Contains(trimmed[4:], "-->") {
@@ -230,7 +278,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 				}
 				prevParaOpen = false
 				prevBlank = false
-				continue
+				return true
 			}
 			if tag := previewHTMLContainerTag(trimmed); tag != "" {
 				if !strings.Contains(strings.ToLower(trimmed), "</"+tag+">") {
@@ -239,7 +287,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 				}
 				prevParaOpen = false
 				prevBlank = false
-				continue
+				return true
 			}
 		}
 
@@ -259,7 +307,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 				})
 				prevParaOpen = false
 				prevBlank = false
-				continue
+				return true
 			}
 		}
 
@@ -274,7 +322,7 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 				})
 				prevParaOpen = false
 				prevBlank = false
-				continue
+				return true
 			}
 		}
 
@@ -287,7 +335,8 @@ func parseOutlineFast(src string, version uint64) OutlineIndex {
 			prevPara += " " + trimmed
 		}
 		prevBlank = false
-	}
+		return true
+	})
 	return idx
 }
 
