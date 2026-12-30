@@ -14,9 +14,9 @@ import (
 
 const (
 	// 左侧留白低于该宽度时自动隐藏刻度条，避免贴近正文
-	immersiveOutlineMinLeftGutter float32 = 58
+	immersiveOutlineMinLeftGutter float32 = 64
 
-	immersiveTickHotzoneWidth      float32 = 54
+	immersiveTickHotzoneWidth      float32 = 60
 	immersiveTickLeftInset         float32 = 14
 	immersiveTickStep              float32 = 12
 	immersiveTickHeight            float32 = 2
@@ -26,12 +26,13 @@ const (
 	immersiveTickMaxHeightRatio    float32 = 0.34
 	immersiveTickMaxHeight         float32 = 240
 
-	immersiveWaveSigma      float64 = 1.15
+	immersiveWaveSigma      float64 = 0.68 // 锐化波峰，拉开当前选中与相邻刻度的长度区分度
+	immersiveWaveMaxExtra   float32 = 22
 	immersiveWaveRiseRate   float64 = 34 // 指尖逼近时快速贴手
 	immersiveWaveFallRate   float64 = 10 // 指尖离开时柔顺阻尼回落
 	immersiveReelFollowRate float64 = 24 // 卷轴连续追随指针阻尼
 
-	immersiveLensLeftOffset float32 = 56
+	immersiveLensLeftOffset float32 = 62
 	immersiveReelRowHeight  float32 = 24
 	immersiveReelHeight     float32 = 76
 	immersiveLensMinWidth   float32 = 110
@@ -542,7 +543,7 @@ func immersiveOutlineView(
 								if slot < len(energies) {
 									energy = energies[slot]
 								}
-								extra := energy * 16
+								extra := energy * immersiveWaveMaxExtra
 								colorMix := energy
 								heightMix := energy
 								if active {
