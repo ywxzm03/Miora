@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: "0"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS 使用 ad-hoc 临时签名，DMG 打包依赖 macOS runner
+          - { name: macOS, os: macos-latest, platform: "darwin/arm64,darwin/amd64", args: "-sign -" }
+          - { name: Windows, os: ubuntu-latest, platform: "windows/amd64,windows/arm64", args: "" }
+          - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64", args: "" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            third_party/mygo-editor/go.sum
+      - name: Install NSIS
+        if: matrix.name == 'Windows'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis
+      - name: Build packages
+        run: go tool mygo build -platform "${{ matrix.platform }}" -version "$GITHUB_REF_NAME" ${{ matrix.args }}
+      - name: Collect release assets
+        shell: bash
+        run: |
+          mkdir -p dist
+          shopt -s nullglob
+          case "${{ matrix.name }}" in
+            macOS)
+              files=(build/darwin-arm64/*.dmg build/darwin-amd64/*.dmg)
+              expected=2
+              ;;
+            Windows)
+              files=(build/windows-amd64/*-setup-*.exe build/windows-arm64/*-setup-*.exe)
+              expected=2
+              ;;
+            Linux)
+              files=(
+                build/linux-amd64/*.deb build/linux-amd64/*.rpm build/linux-amd64/*.tar.gz
+                build/linux-arm64/*.deb build/linux-arm64/*.rpm build/linux-arm64/*.tar.gz
+              )
+              expected=6
+              ;;
+          esac
+          if [ "${#files[@]}" -ne "$expected" ]; then
+            echo "::error::expected $expected release files for ${{ matrix.name }}, got ${#files[@]}"
+            ls -la build/* || true
+            exit 1
+          fi
+          cp "${files[@]}" dist/
+          ls -lh dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Draft Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-assets
+          sha256sum -- * | LC_ALL=C sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create draft release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          extra_args=()
+          if [[ "$tag" == *-* ]]; then
+            extra_args+=(--prerelease)
+          fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --verify-tag \
+              --title "$tag" \
+              --generate-notes \
+              "${extra_args[@]}"
+          fi
+          gh release upload "$tag" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
