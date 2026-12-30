@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	defaultMaxMemoryBytes = 64 << 20
+	defaultMaxMemoryBytes = 24 << 20
 	defaultMaxRemoteBytes = 25 << 20
 	defaultMaxConcurrency = 6
 	defaultHTTPTimeout    = 15 * time.Second
@@ -319,6 +319,14 @@ func (l *Loader) fetchRemote(ctx context.Context, rawURL, memKey string) (ui.Ima
 	l.disk.put(rawURL, data, diskMeta{ContentType: contentType, CachedAt: time.Now()})
 	l.putMem(memKey, &memEntry{src: src, bytes: memSize})
 	return src, nil
+}
+
+// Clear 释放全部已解码图片的内存缓存，不影响持久化磁盘缓存
+func (l *Loader) Clear() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	clear(l.mem)
+	l.memBytes = 0
 }
 
 func (l *Loader) getMem(key string, checkFile bool, modNS, size int64) (ui.ImageSource, bool) {

@@ -98,4 +98,41 @@ func TestMermaidRendererDiagramsAndCache(t *testing.T) {
 			}
 		})
 	}
+
+	r.Clear()
+	if len(r.cache) != 0 || len(r.order) != 0 {
+		t.Fatalf("Clear did not empty mermaid cache: cache=%d order=%d", len(r.cache), len(r.order))
+	}
+}
+
+func TestMathRendererLazyCJKAndRelease(t *testing.T) {
+	r := NewMathRenderer()
+	box1, err := r.Render(`\int_0^1 x^2 dx`, true, 16)
+	if err != nil || box1 == nil {
+		t.Fatalf("pure math render failed: %v", err)
+	}
+	r.mu.Lock()
+	hasCJK := r.cjkRenderer != nil
+	r.mu.Unlock()
+	if hasCJK {
+		t.Fatal("pure ASCII math should not eagerly load system CJK font")
+	}
+	box2, err := r.Render(`\int_0^1 x^2 dx`, true, 16)
+	if err != nil || box2 != box1 {
+		t.Fatal("expected cached *display.Box pointer reuse")
+	}
+
+	if _, err := r.Render(`\text{速度} = v`, false, 16); err != nil {
+		t.Fatalf("CJK math render failed: %v", err)
+	}
+	r.Release()
+	r.mu.Lock()
+	cleared := r.cjkRenderer == nil && r.mathRenderer == nil && len(r.boxCache) == 0
+	r.mu.Unlock()
+	if !cleared {
+		t.Fatal("Release did not clear math renderers and box cache")
+	}
+	if box3, err := r.Render(`a^2 + b^2 = c^2`, false, 16); err != nil || box3 == nil {
+		t.Fatalf("render after Release failed: %v", err)
+	}
 }

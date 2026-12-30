@@ -1,12 +1,16 @@
 package media
 
 import (
+	"container/list"
 	"context"
 	_ "embed"
 	"errors"
-	"os"
+	"math"
+	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
 
 	"github.com/caelyreth/untie"
 	"github.com/caelyreth/untie/display"
@@ -16,56 +20,215 @@ import (
 //go:embed assets/STIXTwoMath.otf
 var stixTwoMathOTF []byte
 
-// MathRenderer 用内嵌 STIX 字体渲染 TeX 公式。
+const (
+	mathBoxCacheLimit  = 256
+	mathCJKIdleRelease = 300 * time.Millisecond
+)
+
+type mathBoxKey struct {
+	tex         string
+	displayMode bool
+	fontSize    uint32
+}
+
+type mathBoxEntry struct {
+	key mathBoxKey
+	box *display.Box
+	el  *list.Element
+}
+
+// MathRenderer 用内嵌 STIX 字体渲染 TeX 公式，仅在遇到非 STIX 字符时按需加载 CJK 回退字体并在空闲后自动释放
 type MathRenderer struct {
-	once     sync.Once
-	renderer *untie.Renderer
-	initErr  error
+	mu           sync.Mutex
+	cjkLoadMu    sync.Mutex
+	mathRenderer *untie.Renderer // 仅含内嵌 STIX 的轻量渲染器
+	mathErr      error
+	cjkRenderer  *untie.Renderer // 按需加载的 CJK 回退渲染器
+	cjkFailed    bool
+	cjkTimer     *time.Timer
+	cjkGen       uint64
+	boxOrder     list.List
+	boxCache     map[mathBoxKey]*mathBoxEntry
 }
 
 func NewMathRenderer() *MathRenderer {
-	return &MathRenderer{}
+	return &MathRenderer{
+		boxCache: make(map[mathBoxKey]*mathBoxEntry),
+	}
 }
 
-func (m *MathRenderer) init() {
-	m.once.Do(func() {
-		mathFace := untie.FontFace{
+func (m *MathRenderer) ensureMathLocked() (*untie.Renderer, error) {
+	if m.mathRenderer != nil || m.mathErr != nil {
+		return m.mathRenderer, m.mathErr
+	}
+	fonts, err := untie.LoadFontSet(untie.FontSetConfig{
+		Math: untie.FontFace{
 			ID:    "mdx-stix-two-math",
 			Bytes: stixTwoMathOTF,
-		}
-		var fonts *untie.FontSet
-		for _, cand := range systemCJKFontCandidates() {
-			data, err := os.ReadFile(cand.path)
-			if err != nil || len(data) == 0 {
-				continue
-			}
-			f, err := untie.LoadFontSet(untie.FontSetConfig{
-				Math: mathFace,
-				Fallbacks: []untie.FontFace{{
-					ID:    cand.id,
-					Bytes: data,
-					Index: cand.index,
-				}},
-			})
-			if err == nil {
-				fonts = f
-				break
-			}
-		}
-		if fonts == nil {
-			var err error
-			fonts, err = untie.LoadFontSet(untie.FontSetConfig{Math: mathFace})
-			if err != nil {
-				m.initErr = err
-				return
-			}
-		}
-
-		m.renderer, m.initErr = untie.NewRenderer(fonts, untie.RendererOptions{
-			DefaultStyle: untie.Style{Size: 16},
-			CacheEntries: 256,
-		})
+		},
 	})
+	if err != nil {
+		m.mathErr = err
+		return nil, err
+	}
+	m.mathRenderer, m.mathErr = untie.NewRenderer(fonts, untie.RendererOptions{
+		DefaultStyle: untie.Style{Size: 16},
+		CacheEntries: 128,
+	})
+	return m.mathRenderer, m.mathErr
+}
+
+func (m *MathRenderer) acquireCJKRenderer() *untie.Renderer {
+	m.mu.Lock()
+	if m.cjkRenderer != nil {
+		r := m.cjkRenderer
+		m.bumpCJKIdleLocked()
+		m.mu.Unlock()
+		return r
+	}
+	if m.cjkFailed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.mu.Unlock()
+
+	// 串行化单次 CJK 字体加载，避免多公式并发触发重复读取与解析
+	m.cjkLoadMu.Lock()
+	defer m.cjkLoadMu.Unlock()
+
+	m.mu.Lock()
+	if m.cjkRenderer != nil {
+		r := m.cjkRenderer
+		m.bumpCJKIdleLocked()
+		m.mu.Unlock()
+		return r
+	}
+	if m.cjkFailed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.mu.Unlock()
+
+	r := loadCJKMathRenderer()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r == nil {
+		m.cjkFailed = true
+		return nil
+	}
+	m.cjkRenderer = r
+	m.bumpCJKIdleLocked()
+	return m.cjkRenderer
+}
+
+func (m *MathRenderer) bumpCJKIdleLocked() {
+	m.cjkGen++
+	gen := m.cjkGen
+	if m.cjkTimer != nil {
+		m.cjkTimer.Stop()
+	}
+	m.cjkTimer = time.AfterFunc(mathCJKIdleRelease, func() {
+		m.mu.Lock()
+		released := false
+		if m.cjkGen == gen && m.cjkRenderer != nil {
+			m.cjkRenderer = nil
+			m.cjkTimer = nil
+			released = true
+		}
+		m.mu.Unlock()
+		if released {
+			debug.FreeOSMemory()
+		}
+	})
+}
+
+func loadCJKMathRenderer() *untie.Renderer {
+	mathFace := untie.FontFace{
+		ID:    "mdx-stix-two-math",
+		Bytes: stixTwoMathOTF,
+	}
+	for _, cand := range systemCJKFontCandidates() {
+		data, err := readStandaloneFontFace(cand.path, cand.index)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		fonts, err := untie.LoadFontSet(untie.FontSetConfig{
+			Math: mathFace,
+			Fallbacks: []untie.FontFace{{
+				ID:    cand.id,
+				Bytes: data,
+			}},
+		})
+		if err != nil {
+			continue
+		}
+		r, err := untie.NewRenderer(fonts, untie.RendererOptions{
+			DefaultStyle: untie.Style{Size: 16},
+			CacheEntries: 64,
+		})
+		if err == nil {
+			return r
+		}
+	}
+	return nil
+}
+
+func needsCJKFallback(tex string) bool {
+	for _, r := range tex {
+		if r > unicode.MaxASCII && !unicode.Is(unicode.Greek, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *MathRenderer) getCachedBox(key mathBoxKey) (*display.Box, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.boxCache[key]; e != nil {
+		m.boxOrder.MoveToFront(e.el)
+		return e.box, true
+	}
+	return nil, false
+}
+
+func (m *MathRenderer) putCachedBox(key mathBoxKey, box *display.Box) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.boxCache[key]; e != nil {
+		e.box = box
+		m.boxOrder.MoveToFront(e.el)
+		return
+	}
+	e := &mathBoxEntry{key: key, box: box}
+	e.el = m.boxOrder.PushFront(e)
+	m.boxCache[key] = e
+	for len(m.boxCache) > mathBoxCacheLimit {
+		oldest := m.boxOrder.Back()
+		if oldest == nil {
+			break
+		}
+		ev := oldest.Value.(*mathBoxEntry)
+		m.boxOrder.Remove(oldest)
+		delete(m.boxCache, ev.key)
+	}
+}
+
+// Release 释放全部公式缓存与字体渲染器，用于无打开文档时回收常驻内存
+func (m *MathRenderer) Release() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cjkGen++
+	if m.cjkTimer != nil {
+		m.cjkTimer.Stop()
+		m.cjkTimer = nil
+	}
+	m.cjkRenderer = nil
+	m.mathRenderer = nil
+	m.mathErr = nil
+	clear(m.boxCache)
+	m.boxOrder.Init()
 }
 
 // Render parses and lays out a TeX expression in inline or display mode at fontSize DIP.
@@ -74,21 +237,57 @@ func (m *MathRenderer) Render(tex string, displayMode bool, fontSize float32) (*
 	if trimmed == "" {
 		return nil, errors.New("empty math expression")
 	}
-	m.init()
-	if m.initErr != nil {
-		return nil, m.initErr
+	normalized := normalizeMathTeX(trimmed)
+	key := mathBoxKey{
+		tex:         normalized,
+		displayMode: displayMode,
+		fontSize:    math.Float32bits(fontSize),
+	}
+	if box, ok := m.getCachedBox(key); ok {
+		return box, nil
 	}
 
 	mode := untie.Inline
 	if displayMode {
 		mode = untie.Display
 	}
-	normalized := normalizeMathTeX(trimmed)
-	res, err := m.renderer.Render(context.Background(), normalized, untie.RenderRequest{
+	req := untie.RenderRequest{
 		Mode:  mode,
 		Style: untie.Style{Size: fontSize},
-	})
+	}
+
+	// 1. 含 CJK 等非 STIX 字符时优先走按需 CJK 回退渲染器
+	if needsCJKFallback(normalized) {
+		if cjk := m.acquireCJKRenderer(); cjk != nil {
+			res, err := cjk.Render(context.Background(), normalized, req)
+			if res != nil && res.Box != nil {
+				m.putCachedBox(key, res.Box)
+				return res.Box, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// 2. 纯数学公式走轻量 STIX 渲染器；若检测到缺字再补用 CJK 回退
+	m.mu.Lock()
+	base, err := m.ensureMathLocked()
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	res, err := base.Render(context.Background(), normalized, req)
 	if res != nil && res.Box != nil {
+		if len(res.Box.FontUsage.Missing) > 0 {
+			if cjk := m.acquireCJKRenderer(); cjk != nil {
+				if cres, _ := cjk.Render(context.Background(), normalized, req); cres != nil && cres.Box != nil {
+					m.putCachedBox(key, cres.Box)
+					return cres.Box, nil
+				}
+			}
+		}
+		m.putCachedBox(key, res.Box)
 		return res.Box, nil
 	}
 	if err != nil {

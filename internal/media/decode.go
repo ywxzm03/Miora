@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	defaultMaxSide = 2048
+	defaultMaxSide = 1600
 	maxImagePixels = 64 << 20
 )
 

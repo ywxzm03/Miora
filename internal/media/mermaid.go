@@ -9,19 +9,19 @@ import (
 	mermaid "github.com/zkrebbekx/go-mermaid"
 )
 
-const mermaidCacheLimit = 128
+const mermaidCacheLimit = 48
 
 const (
 	mermaidDarkThemeName = "mdx-dark"
-	mermaidDarkBg        = "#1B1C1F"
+	mermaidDarkBg        = "#1D1D1D"
 )
 
 var mermaidDarkPalette = mermaid.Palette{
 	Background: mermaidDarkBg,
-	NodeFill:   "#252730",
-	NodeStroke: "#6B7894",
-	Text:       "#ECEEF2",
-	Edge:       "#9EA6B8",
+	NodeFill:   "#262626",
+	NodeStroke: "#525252",
+	Text:       "#E5E5E5",
+	Edge:       "#A1A1A1",
 }
 
 // MermaidRenderer 用纯 Go 渲染 Mermaid SVG，并带内存缓存。
@@ -35,6 +35,14 @@ func NewMermaidRenderer() *MermaidRenderer {
 	return &MermaidRenderer{
 		cache: make(map[string]*ui.SVG),
 	}
+}
+
+// Clear 释放全部已缓存的 Mermaid SVG 对象
+func (m *MermaidRenderer) Clear() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clear(m.cache)
+	m.order = nil
 }
 
 // RenderRawSVG renders Mermaid syntax directly to standalone light-theme SVG bytes (for export).
