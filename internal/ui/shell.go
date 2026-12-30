@@ -58,6 +58,7 @@ type viewBridge struct {
 	editOutline    func(line int)
 	editOutlineGen uint64
 	openFileMenu   func()
+	fileTreeDialog func() bool
 	fileTree       ui.Element
 	fileTreeGen    uint64
 	editorDetaches map[*editor.State]func()
@@ -90,10 +91,11 @@ func (vb *viewBridge) clearEditOutline(gen uint64) {
 	}
 }
 
-func (vb *viewBridge) bindFileTree(el ui.Element, openMenu func()) uint64 {
+func (vb *viewBridge) bindFileTree(el ui.Element, openMenu func(), dialogOpen func() bool) uint64 {
 	vb.fileTreeGen++
 	vb.fileTree = el
 	vb.openFileMenu = openMenu
+	vb.fileTreeDialog = dialogOpen
 	return vb.fileTreeGen
 }
 
@@ -101,7 +103,12 @@ func (vb *viewBridge) clearFileTree(gen uint64) {
 	if vb.fileTreeGen == gen {
 		vb.fileTree = ui.Element{}
 		vb.openFileMenu = nil
+		vb.fileTreeDialog = nil
 	}
+}
+
+func (vb *viewBridge) modalDialogOpen() bool {
+	return vb.fileTreeDialog != nil && vb.fileTreeDialog()
 }
 
 // detachEditor detaches any active reader mount on ed before a DynamicOn remount attaches a new one.

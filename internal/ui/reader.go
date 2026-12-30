@@ -609,7 +609,7 @@ func readerTabView(
 				}
 			})
 			ui.OnCleanup(func() { vb.clearEditOutline(outlineGen) })
-			if a.RenamingPath.Peek() == "" && a.FileTreeFocus.Peek() == "" && !vb.fileTree.FocusWithin() {
+			if a.RenamingPath.Peek() == "" && a.FileTreeFocus.Peek() == "" && !vb.fileTree.FocusWithin() && a.UnsavedPrompt.Peek() == nil && !vb.modalDialogOpen() {
 				edEl.Focus()
 			}
 			if urlCtrl != nil {

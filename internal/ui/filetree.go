@@ -180,7 +180,9 @@ func fileTreeView(a *app.App, vb *viewBridge, footerHovered func() bool) {
 	}
 
 	treeCol := ui.Column()
-	treeGen := vb.bindFileTree(treeCol, openSelectedMenu)
+	treeGen := vb.bindFileTree(treeCol, openSelectedMenu, func() bool {
+		return dialogs.deleting.Peek().Path != ""
+	})
 	ui.OnCleanup(func() {
 		vb.clearFileTree(treeGen)
 		clear(menuOpeners)
