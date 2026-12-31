@@ -79,6 +79,10 @@ func TestGeneralSettingsFitWithoutScrolling(t *testing.T) {
 	if !ok || last.Offscreen || last.Bounds.H == 0 || last.Bounds.Y+last.Bounds.H >= SettingsWindowHeight {
 		t.Fatalf("last General control is clipped: %+v", last)
 	}
+	lastSub, ok := tt.AccessNamed(l10n.T("新建的文件和文件夹直接加入笔记区"))
+	if !ok || lastSub.Offscreen || lastSub.Bounds.H == 0 || lastSub.Bounds.Y+lastSub.Bounds.H >= SettingsWindowHeight {
+		t.Fatalf("last General subtitle is clipped: %+v", lastSub)
+	}
 	tt.Scroll(ui.Point{X: 400, Y: 380}, 0, 480)
 	tt.Advance(320 * time.Millisecond)
 	after, ok := tt.AccessNamed(l10n.T("新建项常驻"))

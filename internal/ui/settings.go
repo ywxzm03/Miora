@@ -13,7 +13,7 @@ import (
 )
 
 // SettingsWindowHeight is the fixed height that fits General settings without scrolling.
-const SettingsWindowHeight = 672
+const SettingsWindowHeight = 712
 
 const (
 	settingsNavRowHeight  = 34
