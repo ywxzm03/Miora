@@ -50,7 +50,6 @@ type App struct {
 	RecentItems       *ui.Signal[[]RecentItem]
 	ScanTruncated     *ui.Signal[bool]
 	StatusMessage     *ui.Signal[string]
-	StatusModeChange  *ui.Signal[bool]
 	StatusSeq         *ui.Signal[uint64]
 	SettingsOpen      *ui.Signal[bool]
 	SettingsSection   *ui.Signal[settings.Section]
@@ -172,7 +171,6 @@ func New(cfg Config) *App {
 		RecentItems:             ui.NewSignalFunc(initialRecent, nil),
 		ScanTruncated:           ui.NewSignal(false),
 		StatusMessage:           ui.NewSignal(""),
-		StatusModeChange:        ui.NewSignal(false),
 		StatusSeq:               ui.NewSignal[uint64](0),
 		SettingsOpen:            ui.NewSignal(false),
 		SettingsSection:         ui.NewSignal(settings.SectionGeneral),
@@ -303,7 +301,8 @@ func (a *App) TabByID(id string) *Tab {
 }
 
 func (a *App) NotifyStatus(msg string) {
-	a.notifyStatus(msg, false)
+	a.StatusMessage.Set(msg)
+	a.StatusSeq.Update(func(n uint64) uint64 { return n + 1 })
 }
 
 // FileManagerActionLabel 返回当前系统文件管理器的菜单文案
@@ -327,12 +326,6 @@ func (a *App) RevealInFileManager(path string, directory bool) error {
 		return nil
 	}
 	return a.fileManager.Open(path, directory)
-}
-
-func (a *App) notifyStatus(msg string, modeChange bool) {
-	a.StatusMessage.Set(msg)
-	a.StatusModeChange.Set(modeChange)
-	a.StatusSeq.Update(func(n uint64) uint64 { return n + 1 })
 }
 
 func (a *App) pickFiles(title string) ([]string, error) {
@@ -720,14 +713,14 @@ func (a *App) ToggleSidebarOpen() {
 func (a *App) ToggleImmersiveMode() {
 	if a.ImmersiveMode.Peek() {
 		a.setImmersiveMode(false)
-		a.notifyStatus(l10n.T("已退出沉浸模式"), true)
+		a.NotifyStatus(l10n.T("已退出沉浸模式"))
 		return
 	}
 	if a.ActiveTabID.Peek() == "" {
 		return
 	}
 	a.setImmersiveMode(true)
-	a.notifyStatus(l10n.T("已进入沉浸状态"), true)
+	a.NotifyStatus(l10n.T("已进入沉浸状态"))
 }
 
 func (a *App) setImmersiveMode(active bool) {
@@ -744,14 +737,14 @@ func (a *App) setImmersiveMode(active bool) {
 func (a *App) ToggleTypewriterMode() {
 	if a.TypewriterMode.Peek() {
 		a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.TypewriterMode = false })
-		a.notifyStatus(l10n.T("已关闭打字机模式"), true)
+		a.NotifyStatus(l10n.T("已关闭打字机模式"))
 		return
 	}
 	if a.ActiveTabID.Peek() == "" {
 		return
 	}
 	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.TypewriterMode = true })
-	a.notifyStatus(l10n.T("已开启打字机模式"), true)
+	a.NotifyStatus(l10n.T("已开启打字机模式"))
 }
 
 // ToggleSearchOpen shows or hides the sidebar search field, clearing the query when closed.

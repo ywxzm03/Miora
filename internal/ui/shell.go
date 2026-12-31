@@ -35,20 +35,11 @@ var (
 // DefaultWindowWidth is also the reference width for document layout.
 const DefaultWindowWidth = 1160
 
-const modeChangeToast = "mode-change"
-
 func renderWorkspaceToast(t ui.ToastParts) {
-	background, foreground := s.Palette.Inverse, s.Palette.InverseText
-	border := s.LightDark(s.RGBA(255, 255, 255, 0.10), s.RGBA(0, 0, 0, 0.14))
-	if t.Type == modeChangeToast || t.Title == l10n.T("已保存") {
-		background = ld("#FFFFFF", "#2E2E2E")
-		foreground = ld("#1D1D1F", "#FAFAFA")
-		border = appPalette.PopoverBorder
-	}
 	t.Root.Style(
 		s.Padding(7, 16), s.Radius(appPalette.PillRadius), s.MaxWidth(480),
-		s.Background(background), s.TextColor(foreground),
-		s.BorderWidth(1), s.BorderStyle(s.Solid), s.BorderColor(border),
+		s.Background(ld("#FFFFFF", "#2E2E2E")), s.TextColor(ld("#1D1D1F", "#FAFAFA")),
+		s.BorderWidth(1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.PopoverBorder),
 		popoverElevation(),
 	)
 	ui.Text(t.Title).Style(s.FontSize(13), s.FontWeight(s.Weight(500)))
@@ -220,15 +211,11 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 			if msg == "" {
 				return
 			}
-			toast := ui.Toast{
+			c.AddToast(ui.Toast{
 				ID:      "miora-status",
 				Title:   msg,
 				Timeout: 2200 * time.Millisecond,
-			}
-			if a.StatusModeChange.Peek() {
-				toast.Type = modeChangeToast
-			}
-			c.AddToast(toast)
+			})
 		})
 
 		// Cross-platform shortcuts (ui.Cmd maps to Command on macOS and Ctrl on Windows/Linux).

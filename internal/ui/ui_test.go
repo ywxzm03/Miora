@@ -625,7 +625,7 @@ func TestCloseAllTabsKeepsStandaloneTempFileInSidebar(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
-func TestModeSwitchToastsKeepLightBackground(t *testing.T) {
+func TestToastsFollowThemeBackground(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "doc.md")
 	if err := os.WriteFile(path, []byte("# 正文\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -642,14 +642,14 @@ func TestModeSwitchToastsKeepLightBackground(t *testing.T) {
 	for _, step := range []struct {
 		change func()
 		title  string
-		color  color.RGBA
 	}{
-		{a.ToggleImmersiveMode, "已进入沉浸状态", light},
-		{a.ToggleTypewriterMode, "已开启打字机模式", light},
-		{a.ToggleImmersiveMode, "已退出沉浸模式", light},
-		{a.ToggleTypewriterMode, "已关闭打字机模式", light},
-		{func() { a.NotifyStatus("已保存") }, "已保存", light},
-		{func() { a.NotifyStatus("保存失败") }, "保存失败", color.RGBA{R: 29, G: 29, B: 31, A: 255}},
+		{a.ToggleImmersiveMode, "已进入沉浸状态"},
+		{a.ToggleTypewriterMode, "已开启打字机模式"},
+		{a.ToggleImmersiveMode, "已退出沉浸模式"},
+		{a.ToggleTypewriterMode, "已关闭打字机模式"},
+		{func() { a.NotifyStatus("已保存") }, "已保存"},
+		{func() { a.NotifyStatus("当前已是最新版本") }, "当前已是最新版本"},
+		{func() { a.NotifyStatus("保存失败") }, "保存失败"},
 	} {
 		step.change()
 		tt.Frame()
@@ -657,9 +657,22 @@ func TestModeSwitchToastsKeepLightBackground(t *testing.T) {
 		if !ok {
 			t.Fatalf("toast %q is missing", step.title)
 		}
-		if got := tt.Image().RGBAAt(int(toast.Bounds.X)+6, int(toast.Bounds.Center().Y)); got != step.color {
-			t.Fatalf("toast %q background = %v, want %v", step.title, got, step.color)
+		if got := tt.Image().RGBAAt(int(toast.Bounds.X)+6, int(toast.Bounds.Center().Y)); got != light {
+			t.Fatalf("toast %q light background = %v, want %v", step.title, got, light)
 		}
+	}
+
+	a.UpdateGeneralConfig(func(c *settings.GeneralConfig) { c.Theme = settings.ThemeDark })
+	tt.SetDark(true)
+	a.NotifyStatus("当前已是最新版本")
+	tt.Frame()
+	toast, ok := tt.AccessByRole(ui.RoleStatus, "当前已是最新版本")
+	if !ok {
+		t.Fatal("dark toast is missing")
+	}
+	dark := color.RGBA{R: 46, G: 46, B: 46, A: 255}
+	if got := tt.Image().RGBAAt(int(toast.Bounds.X)+6, int(toast.Bounds.Center().Y)); got != dark {
+		t.Fatalf("dark toast background = %v, want %v", got, dark)
 	}
 }
 

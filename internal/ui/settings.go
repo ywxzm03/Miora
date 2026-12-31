@@ -93,15 +93,11 @@ func NewSettingsView(a *app.App) func() {
 			if msg == "" {
 				return
 			}
-			toast := ui.Toast{
+			c.AddToast(ui.Toast{
 				ID:      "mdx-settings-status",
 				Title:   msg,
 				Timeout: 2200 * time.Millisecond,
-			}
-			if a.StatusModeChange.Peek() {
-				toast.Type = modeChangeToast
-			}
-			c.AddToast(toast)
+			})
 		})
 
 		ui.Box().Style(
