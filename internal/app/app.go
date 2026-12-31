@@ -59,9 +59,14 @@ type App struct {
 	Exporting         *ui.Signal[bool]
 	RecordingShortcut *ui.Signal[bool]
 	UnsavedPrompt     *ui.Signal[*UnsavedPrompt]
+	UpdateState       *ui.Signal[UpdateState]
 
+	appVersion              string
 	workspace               *workspace.Index
 	initialScansStarted     bool
+	autoUpdateStarted       bool
+	autoUpdateTimer         *time.Timer
+	pendingRelease          *UpdateRelease
 	dialogs                 DialogService
 	watcher                 WatchService
 	fileManager             FileManager
@@ -72,6 +77,7 @@ type App struct {
 	settingsStore           settings.Store
 	settingsSaveDone        chan struct{}
 	exporter                export.Service
+	updater                 UpdateService
 	onShortcutsChanged      func(settings.Settings, bool)
 	onSettingsWindowChanged func(bool)
 	onLanguageChanged       func(string)
@@ -175,6 +181,8 @@ func New(cfg Config) *App {
 		Exporting:               ui.NewSignal(false),
 		RecordingShortcut:       ui.NewSignal(false),
 		UnsavedPrompt:           ui.NewSignal[*UnsavedPrompt](nil),
+		UpdateState:             ui.NewSignal(UpdateState{}),
+		appVersion:              cfg.AppVersion,
 		workspace:               ws,
 		dialogs:                 cfg.Dialogs,
 		watcher:                 cfg.Watcher,
@@ -183,6 +191,7 @@ func New(cfg Config) *App {
 		notesStore:              cfg.Notes,
 		settingsStore:           cfg.Settings,
 		exporter:                exp,
+		updater:                 cfg.Updater,
 		onShortcutsChanged:      cfg.OnShortcutsChanged,
 		onSettingsWindowChanged: cfg.OnSettingsWindowChanged,
 		onLanguageChanged:       cfg.OnLanguageChanged,
@@ -205,6 +214,9 @@ func New(cfg Config) *App {
 		a.initialScansStarted = true
 		a.startAllScans()
 	}
+	if cfg.Post != nil {
+		a.startAutoUpdateCheck()
+	}
 	return a
 }
 
@@ -216,6 +228,9 @@ func (a *App) SetPost(fn PostFunc) {
 	if fn != nil && !a.initialScansStarted && a.workspace.HasNotes() {
 		a.initialScansStarted = true
 		a.startAllScans()
+	}
+	if fn != nil {
+		a.startAutoUpdateCheck()
 	}
 }
 
@@ -249,6 +264,7 @@ func (a *App) post(fn func()) {
 // Shutdown cancels background work, stops timers, and closes active directory watchers.
 func (a *App) Shutdown() {
 	a.cancel()
+	a.stopAutoUpdateTimer()
 	a.SetPost(nil)
 	for _, tab := range a.Tabs.Peek() {
 		if tab.outlineTimer != nil {

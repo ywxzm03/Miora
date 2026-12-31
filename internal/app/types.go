@@ -105,6 +105,44 @@ type FileManager interface {
 	Open(path string, directory bool) error
 }
 
+// UpdatePhase 表示应用更新当前的检查与安装阶段
+type UpdatePhase uint8
+
+const (
+	UpdateIdle UpdatePhase = iota
+	UpdateChecking
+	UpdateAvailable
+	UpdateDownloading
+	UpdateReadyToRestart
+	UpdateUpToDate
+	UpdateError
+)
+
+// UpdateRelease 表示检查到的可用新版本信息
+type UpdateRelease struct {
+	Version      string
+	ReleaseURL   string
+	CanSelfApply bool // 是否支持通过签名更新器自动下载并就地安装
+}
+
+// UpdateState 表示当前更新状态，供关于页响应式展示
+type UpdateState struct {
+	Phase         UpdatePhase
+	LatestVersion string
+	ReleaseURL    string
+	CanSelfApply  bool
+	Downloaded    int64
+	Total         int64
+	ErrorMessage  string
+}
+
+// UpdateService 抽象版本检查、下载安装与重启生效能力
+type UpdateService interface {
+	Check(ctx context.Context, currentVersion string) (*UpdateRelease, error)
+	Install(ctx context.Context, release *UpdateRelease, onProgress func(downloaded, total int64)) error
+	Relaunch()
+}
+
 // RecentItem 表示最近打开列表中的单个文件或文件夹。
 type RecentItem struct {
 	Path  string
@@ -128,6 +166,7 @@ type PostFunc func(fn func())
 
 // Config configures a new App instance.
 type Config struct {
+	AppVersion              string
 	Dialogs                 DialogService
 	Watcher                 WatchService
 	FileManager             FileManager
@@ -135,6 +174,7 @@ type Config struct {
 	Notes                   NotesStore
 	Settings                settings.Store
 	Exporter                export.Service
+	Updater                 UpdateService
 	Post                    PostFunc
 	OutlineDebounce         time.Duration
 	AutoSaveDebounce        time.Duration

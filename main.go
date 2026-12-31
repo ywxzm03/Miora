@@ -257,13 +257,15 @@ func main() {
 		mygo.App.SetMenu(menu)
 	}
 	controller = app.New(app.Config{
+		AppVersion:  mygo.App.Version(),
 		Dialogs:     dialogs,
 		Watcher:     platform.Watcher{},
 		FileManager: platform.FileManager{},
 		Recent:      fileio.NewRecentFileStore(fileio.DefaultRecentStorePath()),
-		Notes:    fileio.NewNotesFileStore(fileio.DefaultNotesStorePath()),
-		Settings: settings.NewFileStore(settings.DefaultStorePath()),
-		Exporter: export.New(platform.NewPDFPrinter()),
+		Notes:       fileio.NewNotesFileStore(fileio.DefaultNotesStorePath()),
+		Settings:    settings.NewFileStore(settings.DefaultStorePath()),
+		Exporter:    export.New(platform.NewPDFPrinter()),
+		Updater:     platform.NewUpdater("ywxzm03/Miora"),
 		SetWindowButtonsHidden: func(hidden bool) {
 			if win == nil {
 				return

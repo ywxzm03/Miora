@@ -43,6 +43,20 @@ func (e *settingsTestExporter) Export(_ context.Context, req export.Request) err
 	return nil
 }
 
+type settingsTestUpdater struct {
+	release *app.UpdateRelease
+}
+
+func (u *settingsTestUpdater) Check(_ context.Context, _ string) (*app.UpdateRelease, error) {
+	return u.release, nil
+}
+
+func (u *settingsTestUpdater) Install(_ context.Context, _ *app.UpdateRelease, _ func(downloaded, total int64)) error {
+	return nil
+}
+
+func (u *settingsTestUpdater) Relaunch() {}
+
 func settingsScreenshot(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
 	dir := os.Getenv("MDX_SETTINGS_SCREENSHOTS")
@@ -120,8 +134,15 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	var windowEvents []bool
 	var languageEvents []string
 	a := app.New(app.Config{
-		Dialogs:         &settingsTestDialogs{savePath: outPath},
-		Exporter:        exp,
+		AppVersion: "0.1.0",
+		Dialogs:    &settingsTestDialogs{savePath: outPath},
+		Exporter:   exp,
+		Updater: &settingsTestUpdater{
+			release: &app.UpdateRelease{
+				Version:    "v0.3.0",
+				ReleaseURL: "https://github.com/ywxzm03/Miora/releases/tag/v0.3.0",
+			},
+		},
 		OutlineDebounce: 5 * time.Millisecond,
 		OnSettingsWindowChanged: func(open bool) {
 			windowEvents = append(windowEvents, open)
@@ -419,7 +440,7 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 		t.Fatalf("after restore bold = %q, want CmdOrCtrl+B", got)
 	}
 
-	// 验证关于页内容、更新开关、检查更新占位交互与 GitHub 链接跳转
+	// 验证关于页真实版本号、更新开关、检查更新与 GitHub 链接跳转
 	if err := tt.Click("关于"); err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +448,7 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	if !tt.HasText("一款简约，轻量，且优雅的本地 Markdown 编辑器") {
 		t.Fatalf("About tab is missing the app description: %q", tt.Texts())
 	}
-	if !tt.HasText("Miora") || !tt.HasText("自动检查更新") || !tt.HasText("自动下载并安装") || !tt.HasText("当前版本 v0.0.1") || !tt.HasText("检查更新") || !tt.HasText("GitHub") {
+	if !tt.HasText("Miora") || !tt.HasText("自动检查更新") || !tt.HasText("自动下载并安装") || !tt.HasText("当前版本 v0.1.0") || !tt.HasText("检查更新") || !tt.HasText("GitHub") {
 		t.Fatalf("About tab missing expected content: %q", tt.Texts())
 	}
 	settingsScreenshot(t, tt, "05-settings-about-light")
@@ -455,16 +476,20 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatalf("click check for updates: %v", err)
 	}
-	tt.Advance(100 * time.Millisecond)
-	if a.StatusMessage.Peek() != "当前已是最新版本" {
-		t.Fatalf("status after check updates = %q", a.StatusMessage.Peek())
+	waitApp(t, mainTT, func() bool { return a.UpdateState.Peek().Phase == app.UpdateAvailable })
+	tt.Frame()
+	if !tt.HasText("发现新版本 v0.3.0") || !tt.HasText("前往下载") || !tt.HasText("每天检查一次是否有新版本；上次检查：刚刚") {
+		t.Fatalf("About tab did not show available update: %q", tt.Texts())
+	}
+	if err := tt.Click("前往下载"); err != nil {
+		t.Fatalf("click download update: %v", err)
 	}
 	if err := tt.Click("GitHub"); err != nil {
 		t.Fatalf("click GitHub link: %v", err)
 	}
 	tt.Frame()
-	if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != aboutGitHubURL {
-		t.Fatalf("opened URLs = %v, want [%q]", urls, aboutGitHubURL)
+	if urls := tt.OpenedURLs(); len(urls) != 2 || urls[0] != "https://github.com/ywxzm03/Miora/releases/tag/v0.3.0" || urls[1] != aboutGitHubURL {
+		t.Fatalf("opened URLs = %v", urls)
 	}
 
 	// 通过 Cmd+W 关闭设置窗口

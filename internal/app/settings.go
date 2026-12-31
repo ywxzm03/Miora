@@ -115,6 +115,16 @@ func (a *App) UpdateUpdateConfig(mutate func(*settings.UpdateConfig)) {
 	next := cur.Clone()
 	mutate(&next.Updates)
 	a.applySettings(next, false)
+	applied := a.Settings.Peek().Updates
+	if cur.Updates.AutoCheck != applied.AutoCheck {
+		a.rescheduleAutoUpdateCheck()
+	}
+	if !cur.Updates.AutoDownload && applied.AutoDownload {
+		st := a.UpdateState.Peek()
+		if st.Phase == UpdateAvailable && st.CanSelfApply {
+			a.InstallAvailableUpdate(false)
+		}
+	}
 }
 
 func (a *App) reconcileAutoSave(wasOn, isOn bool) {

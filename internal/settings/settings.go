@@ -273,8 +273,9 @@ func normalizeLanguage(raw string) string {
 
 // UpdateConfig stores automatic update preferences.
 type UpdateConfig struct {
-	AutoCheck    bool `json:"auto_check"`
-	AutoDownload bool `json:"auto_download"`
+	AutoCheck     bool  `json:"auto_check"`
+	AutoDownload  bool  `json:"auto_download"`
+	LastCheckUnix int64 `json:"last_check_unix,omitempty"`
 }
 
 // DefaultUpdates returns the default automatic update preferences.
