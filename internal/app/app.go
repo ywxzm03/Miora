@@ -471,6 +471,13 @@ func (a *App) openFile(path string, focusTree, recordRecent bool) {
 			}
 			return
 		}
+		for req := range a.opening {
+			if req.path == canon {
+				req.focusTree = req.focusTree || focusTree
+				req.recordRecent = req.recordRecent || recordRecent
+				return
+			}
+		}
 	}
 
 	request := &pendingOpen{path: path, focusTree: focusTree, recordRecent: recordRecent}

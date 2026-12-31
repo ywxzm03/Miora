@@ -2,7 +2,9 @@ package main
 
 import (
 	"log"
+	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -98,15 +100,57 @@ func buildMenu(a *app.App, documentWindow func() *mygo.Window) (*mygo.Menu, map[
 	return menu, dynamicItems
 }
 
-func openArgPaths(a *app.App, args []string) {
+// normalizeFileArg 将桌面环境传入的 file:// URI 转为本地路径，普通路径原样返回
+func normalizeFileArg(arg string) string {
+	if arg == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(arg), "file://") {
+		u, err := url.Parse(arg)
+		if err == nil && strings.EqualFold(u.Scheme, "file") {
+			if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+				if runtime.GOOS == "windows" {
+					return `\\` + u.Host + filepath.FromSlash(u.Path)
+				}
+				return ""
+			}
+			p := filepath.FromSlash(u.Path)
+			if runtime.GOOS == "windows" {
+				p = strings.TrimPrefix(p, `\`)
+			}
+			return p
+		}
+	}
+	return arg
+}
+
+// resolveArgPaths 过滤命令行选项并将 file:// URI 及相对路径解析为待打开路径
+func resolveArgPaths(args []string, workingDir string) []string {
 	paths := make([]string, 0, len(args))
+	afterDoubleDash := false
 	for _, arg := range args {
-		if arg == "" || strings.HasPrefix(arg, "-") {
+		if arg == "" {
 			continue
 		}
-		paths = append(paths, arg)
+		if !afterDoubleDash {
+			if arg == "--" {
+				afterDoubleDash = true
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+		}
+		p := normalizeFileArg(arg)
+		if p == "" {
+			continue
+		}
+		if workingDir != "" && !filepath.IsAbs(p) {
+			p = filepath.Join(workingDir, p)
+		}
+		paths = append(paths, p)
 	}
-	a.OpenPaths(paths, false)
+	return paths
 }
 
 func mygoThemeSource(pref string) mygo.ThemeSource {
@@ -178,6 +222,16 @@ func main() {
 			platform.SetParentModalLock(pHandle, mHandle)
 		})
 	}
+	revealMainWindow := func() {
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		if win.IsMinimized() {
+			win.Restore()
+		}
+		win.Show()
+		win.Focus()
+	}
 
 	dialogs := platform.NewDialogs()
 	var controller *app.App
@@ -240,12 +294,7 @@ func main() {
 			mygo.Theme.SetSource(mygoThemeSource(theme))
 		},
 		OnRevealWindow: func() {
-			mygo.RunOnMain(func() {
-				if win != nil && !win.IsDestroyed() {
-					win.Show()
-					win.Focus()
-				}
-			})
+			mygo.RunOnMain(revealMainWindow)
 		},
 		OnSettingsWindowChanged: func(open bool) {
 			if !open {
@@ -309,23 +358,36 @@ func main() {
 	mygo.Theme.SetSource(mygoThemeSource(controller.Settings.Peek().General.Theme))
 
 	mygo.App.OnOpenFile(func(path string) {
+		path = normalizeFileArg(path)
+		if path == "" {
+			return
+		}
 		if win == nil {
 			pending = append(pending, path)
 			return
 		}
+		if win.IsDestroyed() {
+			return
+		}
+		revealMainWindow()
 		win.Update(func() {
 			controller.OpenPaths([]string{path}, false)
 		})
 	})
 
-	mygo.App.OnSecondInstance(func(args []string, _ string) {
+	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
+		paths := resolveArgPaths(args, workingDir)
 		if win == nil {
+			pending = append(pending, paths...)
 			return
 		}
-		win.Focus()
-		if len(args) > 1 {
+		if win.IsDestroyed() {
+			return
+		}
+		revealMainWindow()
+		if len(paths) > 0 {
 			win.Update(func() {
-				openArgPaths(controller, args[1:])
+				controller.OpenPaths(paths, false)
 			})
 		}
 	})
@@ -454,11 +516,11 @@ func main() {
 			controller.Shutdown()
 		})
 
-		initial := append(append([]string(nil), os.Args[1:]...), pending...)
+		initial := append(resolveArgPaths(os.Args[1:], ""), pending...)
 		pending = nil
 		if len(initial) > 0 {
 			win.Update(func() {
-				openArgPaths(controller, initial)
+				controller.OpenPaths(initial, false)
 			})
 		}
 	})

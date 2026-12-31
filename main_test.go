@@ -1,8 +1,11 @@
 package main
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +26,7 @@ func TestOpenArgPathsHandlesFolderAndFile(t *testing.T) {
 	})
 	t.Cleanup(func() { controller.Shutdown() })
 
-	openArgPaths(controller, []string{"--ignored-flag", dir, doc})
+	controller.OpenPaths(resolveArgPaths([]string{"--ignored-flag", dir, doc}, ""), false)
 
 	deadline := time.After(2 * time.Second)
 	for !controller.HasRoots.Peek() || controller.ActiveTab() == nil {
@@ -33,5 +36,25 @@ func TestOpenArgPathsHandlesFolderAndFile(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("expected folder and file opened, hasRoots=%v active=%v", controller.HasRoots.Peek(), controller.ActiveTab())
 		}
+	}
+}
+
+func TestResolveArgPathsHandlesFileURIWorkingDirAndSingleFile(t *testing.T) {
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "从零设计 Coding Agent.md")
+	slash := filepath.ToSlash(doc)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	fileURI := (&url.URL{Scheme: "file", Path: slash}).String()
+
+	got := resolveArgPaths([]string{"-psn_0_12345", fileURI, "sub/note.md", "--", "-literal.md"}, dir)
+	want := []string{
+		doc,
+		filepath.Join(dir, "sub/note.md"),
+		filepath.Join(dir, "-literal.md"),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("resolveArgPaths = %#v, want %#v", got, want)
 	}
 }

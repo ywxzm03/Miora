@@ -2,5 +2,13 @@
   "name": "Miora",
   "identifier": "io.github.ywxzm03.miora",
   "version": "0.1.0",
-  "out": "build"
+  "out": "build",
+  "fileAssociations": [
+    {
+      "ext": ["md", "markdown"],
+      "name": "Markdown Document",
+      "mimeType": "text/markdown",
+      "role": "Editor"
+    }
+  ]
 }

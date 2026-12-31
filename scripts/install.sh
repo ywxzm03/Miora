@@ -206,6 +206,12 @@ install_macos() {
 	fi
 	mv "$staging_app" "$dest_app"
 
+	# 刷新 Launch Services 缓存，确保访达立即识别已更新的文件类型关联
+	lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+	if [ -x "$lsregister" ]; then
+		"$lsregister" -f "$dest_app" >/dev/null 2>&1 || true
+	fi
+
 	hdiutil detach "$MOUNT_DIR" -quiet >/dev/null 2>&1 || true
 	MOUNT_DIR=""
 
@@ -257,6 +263,14 @@ install_linux() {
 	mkdir -p "$bin_dir"
 	ln -sf "$app_dir/$SLUG" "$bin_dir/$SLUG"
 
+	if [ -f "$app_dir/$SLUG.xml" ]; then
+		mkdir -p "$data_home/mime/packages"
+		cp "$app_dir/$SLUG.xml" "$data_home/mime/packages/$SLUG.xml"
+		if command -v update-mime-database >/dev/null 2>&1; then
+			update-mime-database "$data_home/mime" >/dev/null 2>&1 || true
+		fi
+	fi
+
 	if [ -f "$app_dir/$SLUG.desktop" ]; then
 		mkdir -p "$data_home/applications"
 		while IFS= read -r line || [ -n "$line" ]; do
@@ -293,14 +307,18 @@ uninstall_linux() {
 	bin_link="$HOME/.local/bin/$SLUG"
 	data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 	desktop_file="$data_home/applications/$SLUG.desktop"
+	mime_file="$data_home/mime/packages/$SLUG.xml"
 
 	rm -rf "$app_dir"
 	if [ -L "$bin_link" ]; then
 		rm -f "$bin_link"
 	fi
-	rm -f "$desktop_file"
+	rm -f "$desktop_file" "$mime_file"
 	if command -v update-desktop-database >/dev/null 2>&1; then
 		update-desktop-database "$data_home/applications" >/dev/null 2>&1 || true
+	fi
+	if [ -d "$data_home/mime/packages" ] && command -v update-mime-database >/dev/null 2>&1; then
+		update-mime-database "$data_home/mime" >/dev/null 2>&1 || true
 	fi
 	log "Uninstalled $APP_NAME (settings and documents were kept)"
 }
