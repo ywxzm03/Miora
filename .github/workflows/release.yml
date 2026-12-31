@@ -90,6 +90,13 @@ jobs:
           pattern: release-*
           path: release-assets
           merge-multiple: true
+      - name: Add stable direct-download aliases
+        run: |
+          cd release-assets
+          ver="${GITHUB_REF_NAME#v}"
+          cp "miora-${ver}-arm64.dmg" "miora-macos-arm64.dmg"
+          cp "miora-setup-${ver}-amd64.exe" "miora-windows-amd64.exe"
+          cp "miora-${ver}-linux-amd64.tar.gz" "miora-linux-amd64.tar.gz"
       - name: Generate SHA256SUMS
         run: |
           cd release-assets
