@@ -203,9 +203,10 @@ func main() {
 		mygo.App.SetMenu(menu)
 	}
 	controller = app.New(app.Config{
-		Dialogs:  dialogs,
-		Watcher:  platform.Watcher{},
-		Recent:   fileio.NewRecentFileStore(fileio.DefaultRecentStorePath()),
+		Dialogs:     dialogs,
+		Watcher:     platform.Watcher{},
+		FileManager: platform.FileManager{},
+		Recent:      fileio.NewRecentFileStore(fileio.DefaultRecentStorePath()),
 		Notes:    fileio.NewNotesFileStore(fileio.DefaultNotesStorePath()),
 		Settings: settings.NewFileStore(settings.DefaultStorePath()),
 		Exporter: export.New(platform.NewPDFPrinter()),
@@ -342,7 +343,6 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		mygo.App.SetLanguages("en", "zh-Hans")
-		syncSystemLocale()
 		mygo.App.OnLocaleChanged(func(_ string) {
 			syncSystemLocale()
 			if controller.Settings.Peek().General.Language == settings.LanguageSystem {

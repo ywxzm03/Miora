@@ -314,6 +314,7 @@ func (ed *editor) closeFind() {
 	ed.find.replacing = false
 	ed.find.focusQuery = false
 	ed.find.focusReplace = false
+	ed.find.releaseCache()
 	ed.revealAt = -1
 	ed.refocus = true
 }

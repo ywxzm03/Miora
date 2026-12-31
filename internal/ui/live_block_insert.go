@@ -217,8 +217,8 @@ func (l *liveReader) trackBlockInsertChange(snap editor.Snapshot, head int) {
 	}
 	if state.top {
 		at := head + len(liveBlockInsertSeparator)
-		if at > snap.Len() || snap.Slice(head, at) != liveBlockInsertSeparator ||
-			!strings.HasPrefix(snap.Slice(at, snap.Len()), state.blockText) {
+		if at+len(state.blockText) > snap.Len() || snap.Slice(head, at) != liveBlockInsertSeparator ||
+			snap.Slice(at, at+len(state.blockText)) != state.blockText {
 			return
 		}
 		l.rememberBlockSeparator(liveBlockSeparator{
@@ -226,7 +226,7 @@ func (l *liveReader) trackBlockInsertChange(snap editor.Snapshot, head int) {
 			blockStart: at,
 			blockText:  state.blockText,
 			remove:     len(liveBlockInsertSeparator),
-		}, snap.String())
+		}, snap)
 		return
 	}
 	blockEnd := state.blockStart + len(state.blockText)
@@ -240,7 +240,7 @@ func (l *liveReader) trackBlockInsertChange(snap editor.Snapshot, head int) {
 		blockStart: state.blockStart,
 		blockText:  state.blockText,
 		remove:     len(liveBlockInsertSeparator),
-	}, snap.String())
+	}, snap)
 }
 
 func (l *liveReader) cancelBlockInsert() bool {
@@ -353,7 +353,7 @@ func (l *liveReader) keepBlocksAroundBlankLine(start, end int) (int, int) {
 	l.st.Buffer.Edit(edits...)
 	current := l.st.Buffer.Snapshot()
 	if shift != 0 {
-		l.rememberBlockSeparator(aboveImage, current.String())
+		l.rememberBlockSeparator(aboveImage, current)
 	}
 	if blockText, ok := liveBlockTextAt(current, blockStart); ok {
 		l.rememberBlockSeparator(liveBlockSeparator{
@@ -361,7 +361,7 @@ func (l *liveReader) keepBlocksAroundBlankLine(start, end int) (int, int) {
 			blockStart: blockStart,
 			blockText:  blockText,
 			remove:     1,
-		}, current.String())
+		}, current)
 	}
 	l.st.Refresh()
 	return start + shift, end + shift
@@ -390,10 +390,10 @@ func (l *liveReader) trackBlockInsertText(snap editor.Snapshot) {
 		blockStart: state.blockStart,
 		blockText:  state.blockText,
 		remove:     len(liveBlockInsertSeparator),
-	}, snap.String())
+	}, snap)
 }
 
-func (l *liveReader) rememberBlockSeparator(separator liveBlockSeparator, source string) {
+func (l *liveReader) rememberBlockSeparator(separator liveBlockSeparator, snap editor.Snapshot) {
 	separators := l.blockSeparators[:0]
 	for _, existing := range l.blockSeparators {
 		if existing.top == separator.top && existing.blockStart == separator.blockStart {
@@ -405,50 +405,48 @@ func (l *liveReader) rememberBlockSeparator(separator liveBlockSeparator, source
 	if len(l.blockSeparators) > 32 {
 		l.blockSeparators = append([]liveBlockSeparator(nil), l.blockSeparators[len(l.blockSeparators)-32:]...)
 	}
-	l.blockSeparatorSource = source
+	l.blockSeparatorSnap = snap
 }
 
-func (l *liveReader) reconcileBlockSeparators(source string) {
+func (l *liveReader) reconcileBlockSeparators(snap editor.Snapshot) {
 	if len(l.blockSeparators) == 0 {
-		l.blockSeparatorSource = source
+		l.blockSeparatorSnap = editor.Snapshot{}
 		return
 	}
-	previous := l.blockSeparatorSource
-	if previous == source {
+	prevSnap := l.blockSeparatorSnap
+	if prevSnap.Version() == snap.Version() {
 		return
 	}
-	prefix := 0
-	for prefix < len(previous) && prefix < len(source) && previous[prefix] == source[prefix] {
-		prefix++
-	}
-	suffix := 0
-	for suffix < len(previous)-prefix && suffix < len(source)-prefix &&
-		previous[len(previous)-1-suffix] == source[len(source)-1-suffix] {
-		suffix++
-	}
-	oldEnd := len(previous) - suffix
-	delta := len(source) - len(previous)
 	separators := l.blockSeparators[:0]
 	for _, separator := range l.blockSeparators {
-		switch {
-		case separator.blockStart < prefix:
-		case separator.blockStart >= oldEnd:
-			separator.blockStart += delta
-		default:
+		if separator.blockStart < 0 || separator.blockStart > prevSnap.Len() {
 			continue
 		}
-		if separator.blockStart < 0 || separator.blockStart >= len(source) ||
-			(separator.blockStart > 0 && source[separator.blockStart-1] != '\n') ||
-			!strings.HasPrefix(source[separator.blockStart:], separator.blockText) {
+		newPos, ok := l.st.Buffer.ResolvePosition(prevSnap, prevSnap.Pos(separator.blockStart))
+		if !ok {
 			continue
 		}
-		if separator.compactImageGap() && !strings.HasPrefix(source[separator.blockStart+len(separator.blockText):], liveBlockInsertSeparator) {
+		separator.blockStart = snap.Offset(newPos)
+		blockEnd := separator.blockStart + len(separator.blockText)
+		if separator.blockStart < 0 || blockEnd > snap.Len() ||
+			(separator.blockStart > 0 && snap.Slice(separator.blockStart-1, separator.blockStart) != "\n") ||
+			snap.Slice(separator.blockStart, blockEnd) != separator.blockText {
 			continue
+		}
+		if separator.compactImageGap() {
+			gapEnd := blockEnd + len(liveBlockInsertSeparator)
+			if gapEnd > snap.Len() || snap.Slice(blockEnd, gapEnd) != liveBlockInsertSeparator {
+				continue
+			}
 		}
 		separators = append(separators, separator)
 	}
 	l.blockSeparators = separators
-	l.blockSeparatorSource = source
+	if len(separators) == 0 {
+		l.blockSeparatorSnap = editor.Snapshot{}
+		return
+	}
+	l.blockSeparatorSnap = snap
 }
 
 func (l *liveReader) deleteTrackedBlockSeparator(ev editor.InputEvent) bool {
@@ -457,7 +455,7 @@ func (l *liveReader) deleteTrackedBlockSeparator(ev editor.InputEvent) bool {
 	}
 	cmd := l.st.InputCommand(ev)
 	snap := l.st.Buffer.Snapshot()
-	l.reconcileBlockSeparators(snap.String())
+	l.reconcileBlockSeparators(snap)
 	if len(l.blockSeparators) == 0 {
 		return false
 	}

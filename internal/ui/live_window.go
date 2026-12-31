@@ -13,7 +13,7 @@ const (
 	liveWindowThreshold = 1500 // 超过该行数的文档启用视窗投影，保持常数级编辑延迟与内存占用
 	liveWindowOverscan  = 48   // 视口与光标上下预留行数
 	liveWindowMargin    = 20   // 视口距视窗边界小于该值时触发重定位
-	liveWindowMaxExpand = 48   // 对齐顶层块边界的最大额外扩展行数
+	liveWindowMaxExpand = 32   // 对齐顶层块边界的最大额外扩展行数
 )
 
 // liveDocIndex 为大文档提供单遍扫描得到的全篇轻量结构索引（围栏范围、正文首末行与链接引用定义）

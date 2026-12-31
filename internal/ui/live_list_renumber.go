@@ -29,9 +29,8 @@ type liveOrderedListSnapshot struct {
 }
 
 func (l *liveReader) captureOrderedListStarts(snap editor.Snapshot, fromLine, toLine int, direct bool) liveOrderedListSnapshot {
-	l.projection.read(snap)
-	d, release := l.projection.acquireDoc(snap)
-	defer release()
+	l.ensureProjection(snap, fromLine)
+	d, baseOff, winFirst, winLast, winSrcLen := l.projection.docView(snap)
 	out := liveOrderedListSnapshot{snap: snap}
 	if direct {
 		out.directStarts = map[orderedListKey]int{}
@@ -39,15 +38,18 @@ func (l *liveReader) captureOrderedListStarts(snap editor.Snapshot, fromLine, to
 	lo, hi := max(0, fromLine-1), toLine+1
 	for i := 1; i < d.Len(); i++ {
 		list := d.Block(i)
+		if list.Start >= winSrcLen {
+			break
+		}
 		if list.Kind != parser.List || !list.Ordered {
 			continue
 		}
-		items := renderableListItems(d, snap, i)
+		items := renderableListItems(d, snap, i, baseOff)
 		if len(items) == 0 {
 			continue
 		}
-		listFirst := snap.LineOf(d.Block(items[0]).Start)
-		listLast := snap.LineOf(max(list.Start, list.End-1))
+		listFirst := snap.LineOf(baseOff + d.Block(items[0]).Start)
+		listLast := snap.LineOf(baseOff + max(list.Start, min(list.End, winSrcLen)-1))
 		if listFirst > hi || listLast < lo {
 			continue
 		}
@@ -58,7 +60,7 @@ func (l *liveReader) captureOrderedListStarts(snap editor.Snapshot, fromLine, to
 		}
 		positions := make([]editor.Pos, len(items))
 		for idx, itemIdx := range items {
-			positions[idx] = snap.Pos(d.Block(itemIdx).Start)
+			positions[idx] = snap.Pos(baseOff + d.Block(itemIdx).Start)
 		}
 		out.anchors = append(out.anchors, liveOrderedListAnchor{
 			startNum: list.Number,
@@ -67,7 +69,7 @@ func (l *liveReader) captureOrderedListStarts(snap editor.Snapshot, fromLine, to
 		})
 	}
 	if !direct {
-		syntheticLists, _ := l.projection.findSyntheticLists(snap, 0, max(0, snap.LineCount()-1), 0, snap.Len())
+		syntheticLists, _ := l.projection.findSyntheticLists(d, snap, winFirst, winLast, baseOff, winSrcLen)
 		if len(syntheticLists) > 0 {
 			byDepth := map[int][]editor.Pos{}
 			runFrom, runTo := syntheticRunBounds(syntheticLists, snap, fromLine, toLine)
@@ -88,10 +90,10 @@ func (l *liveReader) captureOrderedListStarts(snap editor.Snapshot, fromLine, to
 	return out
 }
 
-func renderableListItems(d *parser.Document, snap editor.Snapshot, listIdx int) []int {
+func renderableListItems(d *parser.Document, snap editor.Snapshot, listIdx, baseOff int) []int {
 	var items []int
 	for child := range d.Children(listIdx) {
-		if d.Block(child).Kind == parser.Item && listItemRenderable(d, snap, child, 0) {
+		if d.Block(child).Kind == parser.Item && listItemRenderable(d, snap, child, baseOff) {
 			items = append(items, child)
 		}
 	}
@@ -103,7 +105,7 @@ func (l *liveReader) renumberOrderedListsAt(fromLine, toLine int, before liveOrd
 		return
 	}
 	snap := l.st.Buffer.Snapshot()
-	l.projection.read(snap)
+	l.ensureProjection(snap, fromLine)
 
 	preserved := map[orderedListKey]int{}
 	preservedLines := map[int]bool{}
@@ -123,29 +125,24 @@ func (l *liveReader) renumberOrderedListsAt(fromLine, toLine int, before liveOrd
 		}
 	}
 
-	d, release := l.projection.acquireDoc(snap)
-	if repairEdits := collectBrokenOrderedListStartEdits(d, snap, l.st.Buffer, before); len(repairEdits) > 0 {
-		release()
+	d, baseOff, winFirst, winLast, winSrcLen := l.projection.docView(snap)
+	if repairEdits := collectBrokenOrderedListStartEdits(d, snap, l.st.Buffer, before, baseOff, winSrcLen); len(repairEdits) > 0 {
 		if l.applyMappedEdits(repairEdits) {
 			snap = l.st.Buffer.Snapshot()
-			l.projection.read(snap)
+			l.ensureProjection(snap, fromLine)
+			d, baseOff, winFirst, winLast, winSrcLen = l.projection.docView(snap)
 		}
-		d, release = l.projection.acquireDoc(snap)
 	}
 
-	syntheticLists, syntheticShifts := l.projection.findSyntheticLists(snap, 0, max(0, snap.LineCount()-1), 0, snap.Len())
-	if edits := collectOrderedListRenumberEdits(d, snap, fromLine, toLine, preserved, preservedLines, syntheticShifts); len(edits) > 0 {
-		release()
+	syntheticLists, syntheticShifts := l.projection.findSyntheticLists(d, snap, winFirst, winLast, baseOff, winSrcLen)
+	if edits := collectOrderedListRenumberEdits(d, snap, fromLine, toLine, preserved, preservedLines, syntheticShifts, baseOff, winSrcLen); len(edits) > 0 {
 		if l.applyMappedEdits(edits) {
 			snap = l.st.Buffer.Snapshot()
-			l.projection.read(snap)
-			_, release = l.projection.acquireDoc(snap)
-			syntheticLists, _ = l.projection.findSyntheticLists(snap, 0, max(0, snap.LineCount()-1), 0, snap.Len())
-		} else {
-			_, release = l.projection.acquireDoc(snap)
+			l.ensureProjection(snap, fromLine)
+			d, baseOff, winFirst, winLast, winSrcLen = l.projection.docView(snap)
+			syntheticLists, _ = l.projection.findSyntheticLists(d, snap, winFirst, winLast, baseOff, winSrcLen)
 		}
 	}
-	release()
 
 	if edits := collectSyntheticOrderedListEdits(syntheticLists, snap, fromLine, toLine); len(edits) > 0 {
 		l.applyMappedEdits(edits)
@@ -155,11 +152,11 @@ func (l *liveReader) renumberOrderedListsAt(fromLine, toLine int, before liveOrd
 // collectBrokenOrderedListStartEdits restores the first surviving item of an
 // ordered list to "1" when removing its predecessor left a non-1 marker that
 // CommonMark refuses to let interrupt the preceding paragraph.
-func collectBrokenOrderedListStartEdits(d *parser.Document, snap editor.Snapshot, buf *editor.Buffer, before liveOrderedListSnapshot) []editor.Edit {
+func collectBrokenOrderedListStartEdits(d *parser.Document, snap editor.Snapshot, buf *editor.Buffer, before liveOrderedListSnapshot, baseOff, winSrcLen int) []editor.Edit {
 	if len(before.anchors) == 0 {
 		return nil
 	}
-	recognized := recognizedListLines(d, snap, 0, snap.Len())
+	recognized := recognizedListLines(d, snap, baseOff, winSrcLen)
 	seenLine := map[int]bool{}
 	var edits []editor.Edit
 	for _, anchor := range before.anchors {
@@ -203,23 +200,26 @@ func collectBrokenOrderedListStartEdits(d *parser.Document, snap editor.Snapshot
 	return edits
 }
 
-func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, fromLine, toLine int, preserved map[orderedListKey]int, preservedLines map[int]bool, syntheticShifts map[int]liveSyntheticListShift) []editor.Edit {
+func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, fromLine, toLine int, preserved map[orderedListKey]int, preservedLines map[int]bool, syntheticShifts map[int]liveSyntheticListShift, baseOff, winSrcLen int) []editor.Edit {
 	src := d.Source()
 	var edits []editor.Edit
 	for i := 1; i < d.Len(); i++ {
 		list := d.Block(i)
+		if list.Start >= winSrcLen {
+			break
+		}
 		if list.Kind != parser.List || !list.Ordered {
 			continue
 		}
-		items := renderableListItems(d, snap, i)
+		items := renderableListItems(d, snap, i, baseOff)
 		if len(items) == 0 {
 			continue
 		}
-		listFirst := snap.LineOf(d.Block(items[0]).Start)
-		listLast := snap.LineOf(max(list.Start, list.End-1))
+		listFirst := snap.LineOf(baseOff + d.Block(items[0]).Start)
+		listLast := snap.LineOf(baseOff + max(list.Start, min(list.End, winSrcLen)-1))
 		affected := listFirst <= toLine && listLast >= fromLine
 		if !affected && list.Parent > 0 && d.Block(list.Parent).Kind == parser.Item {
-			parentLine := snap.LineOf(d.Block(list.Parent).Start)
+			parentLine := snap.LineOf(baseOff + d.Block(list.Parent).Start)
 			affected = parentLine >= fromLine && parentLine <= toLine
 		}
 		shift, hasShift := syntheticShifts[i]
@@ -228,7 +228,7 @@ func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, f
 		}
 		if !affected {
 			for _, itemIdx := range items {
-				if preservedLines[snap.LineOf(d.Block(itemIdx).Start)] {
+				if preservedLines[snap.LineOf(baseOff+d.Block(itemIdx).Start)] {
 					affected = true
 					break
 				}
@@ -246,8 +246,9 @@ func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, f
 		}
 		for idx, itemIdx := range items {
 			b := d.Block(itemIdx)
+			bEnd := min(b.End, winSrcLen)
 			digitsEnd := b.Start
-			for digitsEnd < b.End && src[digitsEnd] >= '0' && src[digitsEnd] <= '9' {
+			for digitsEnd < bEnd && src[digitsEnd] >= '0' && src[digitsEnd] <= '9' {
 				digitsEnd++
 			}
 			if digitsEnd == b.Start {
@@ -255,7 +256,7 @@ func collectOrderedListRenumberEdits(d *parser.Document, snap editor.Snapshot, f
 			}
 			want := strconv.Itoa(startNum + idx)
 			if src[b.Start:digitsEnd] != want {
-				edits = append(edits, editor.Edit{Start: b.Start, End: digitsEnd, Text: want})
+				edits = append(edits, editor.Edit{Start: baseOff + b.Start, End: baseOff + digitsEnd, Text: want})
 			}
 		}
 	}
@@ -383,11 +384,26 @@ func (l *liveReader) listIndentSelection(sel editor.Selection, indent bool) bool
 		return false
 	}
 	snap := l.st.Buffer.Snapshot()
-	l.projection.read(snap)
 	fromLine, toLine := snap.LineOf(start), snap.LineOf(end)
 	if end > start && end == snap.LineStart(toLine) && toLine > fromLine {
 		toLine--
 	}
+	// 快速跳过不含任何列表候选行的选区，避免普通文本按 Tab 触发投影与 AST 构建
+	hasCandidate := false
+	for ln := fromLine; ln <= toLine; ln++ {
+		lineText := snap.Line(ln)
+		if _, content, quoted := nestedQuoteLineContent(lineText); quoted {
+			lineText = content
+		}
+		if mayStartList(lineText) {
+			hasCandidate = true
+			break
+		}
+	}
+	if !hasCandidate {
+		return false
+	}
+	l.ensureProjection(snap, fromLine)
 	markersByLine := map[int]liveMarker{}
 	for _, mark := range l.projection.markers {
 		if !mark.has(markerCaretAfter) || !mark.isList() {
@@ -401,8 +417,7 @@ func (l *liveReader) listIndentSelection(sel editor.Selection, indent bool) bool
 	if len(markersByLine) == 0 {
 		return false
 	}
-	d, release := l.projection.acquireDoc(snap)
-	defer release()
+	d, baseOff, _, _, _ := l.projection.docView(snap)
 	if indent {
 		firstMark, ok := markersByLine[fromLine]
 		if !ok {
@@ -419,7 +434,7 @@ func (l *liveReader) listIndentSelection(sel editor.Selection, indent bool) bool
 				return true
 			}
 			ex := l.projection.extraOf(firstMark)
-			if !firstMark.has(markerSynthetic) && (ex == nil || !listCanIndent(d, snap, ex.block)) {
+			if !firstMark.has(markerSynthetic) && (ex == nil || !listCanIndent(d, snap, ex.block, baseOff)) {
 				return true
 			}
 		}
@@ -440,7 +455,7 @@ func (l *liveReader) listIndentSelection(sel editor.Selection, indent bool) bool
 		}
 		removeLen := 0
 		if mark, ok := markersByLine[ln]; ok {
-			removeLen = listUnindentBytes(d, snap, &l.projection, mark, content)
+			removeLen = listUnindentBytes(d, snap, &l.projection, mark, content, baseOff)
 		} else if content < snap.LineEnd(ln) && snap.Slice(content, content+1) == "\t" {
 			removeLen = 1
 		}
@@ -481,10 +496,9 @@ func (l *liveReader) repairIndentedOrderedStart(line int) {
 	if line < 0 || line >= snap.LineCount() {
 		return
 	}
-	l.projection.read(snap)
-	d, release := l.projection.acquireDoc(snap)
-	recognized := recognizedListLines(d, snap, 0, snap.Len())
-	release()
+	l.ensureProjection(snap, line)
+	d, baseOff, _, _, winSrcLen := l.projection.docView(snap)
+	recognized := recognizedListLines(d, snap, baseOff, winSrcLen)
 	if _, ok := recognized[line]; ok {
 		return
 	}

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/mdxeditor"
@@ -234,9 +233,48 @@ func (l *liveReader) toggleInlineMath() bool {
 
 func (l *liveReader) insertFootnoteRef() bool {
 	snap := l.st.Buffer.Snapshot()
-	src := snap.String()
+	used := map[int]struct{}{}
+	var carry string
+	scanChunk := func(s string) {
+		for i := 0; i+3 < len(s); {
+			j := strings.Index(s[i:], "[^")
+			if j < 0 {
+				break
+			}
+			k := i + j + 2
+			n := 0
+			digits := 0
+			for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+				n = n*10 + int(s[k]-'0')
+				digits++
+				k++
+			}
+			if digits > 0 && k < len(s) && s[k] == ']' {
+				used[n] = struct{}{}
+				i = k + 1
+				continue
+			}
+			i += j + 2
+		}
+	}
+	snap.Chunks(0, snap.Len(), func(chunk string) bool {
+		if carry != "" {
+			head := chunk
+			if len(head) > 16 {
+				head = head[:16]
+			}
+			scanChunk(carry + head)
+		}
+		scanChunk(chunk)
+		if len(chunk) > 16 {
+			carry = chunk[len(chunk)-16:]
+		} else {
+			carry = chunk
+		}
+		return true
+	})
 	next := 1
-	for strings.Contains(src, "[^"+strconv.Itoa(next)+"]") {
+	for _, exists := used[next]; exists; _, exists = used[next] {
 		next++
 	}
 	ref := fmt.Sprintf("[^%d]", next)

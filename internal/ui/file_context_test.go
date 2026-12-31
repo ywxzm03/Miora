@@ -13,9 +13,21 @@ import (
 
 	"github.com/ywxzm03/Miora/internal/app"
 	"github.com/ywxzm03/Miora/internal/fileio"
-	"github.com/ywxzm03/Miora/internal/platform"
 	"github.com/ywxzm03/Miora/internal/workspace"
 )
+
+type stubFileManager struct {
+	open func(path string, directory bool) error
+}
+
+func (s stubFileManager) ActionLabel() string { return "打开于访达" }
+
+func (s stubFileManager) Open(path string, directory bool) error {
+	if s.open != nil {
+		return s.open(path, directory)
+	}
+	return nil
+}
 
 func TestFileTreeExpansionRequiresMarkdownOrChildFolder(t *testing.T) {
 	dir := t.TempDir()
@@ -123,17 +135,16 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		path string
 		dir  bool
 	}
-	origOpen := openInFileManager
-	openInFileManager = func(path string, directory bool) error {
-		revealed = append(revealed, struct {
-			path string
-			dir  bool
-		}{path: path, dir: directory})
-		return nil
-	}
-	t.Cleanup(func() { openInFileManager = origOpen })
-
-	a := app.New(app.Config{OutlineDebounce: 5 * time.Millisecond})
+	a := app.New(app.Config{
+		OutlineDebounce: 5 * time.Millisecond,
+		FileManager: stubFileManager{open: func(path string, directory bool) error {
+			revealed = append(revealed, struct {
+				path string
+				dir  bool
+			}{path: path, dir: directory})
+			return nil
+		}},
+	})
 	t.Cleanup(func() { a.Shutdown() })
 
 	tt := ui.NewTester(NewView(a), 860, 560)
@@ -165,7 +176,7 @@ func TestFileTreeContextMenusForFolderFileAndBlank(t *testing.T) {
 		}
 	}
 
-	fmLabel := platform.FileManagerActionLabel()
+	fmLabel := a.FileManagerActionLabel()
 
 	// 1. Right-click subfolder: verify exact menu items, dark bg in dark OS (follow system), red "删除", and top-level reveal/create base.
 	if err := tt.RightClick("guides"); err != nil {
@@ -975,7 +986,7 @@ func TestFileTreeFocusSurvivesOpenFileAndSupportsArrowNavigation(t *testing.T) {
 	}
 
 	tt.Key(ui.Cmd, ui.KeyN)
-	wantMenu := []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", platform.FileManagerActionLabel(), "删除"}
+	wantMenu := []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", a.FileManagerActionLabel(), "删除"}
 	assertDrawnMenu(t, tt, wantMenu)
 	assertRowMenuPosition(t, tt, "a.md")
 	tt.Key(0, ui.KeyEscape)
@@ -1015,7 +1026,7 @@ func TestCmdNOpensSelectedFileMenuFromEditor(t *testing.T) {
 	}
 
 	tt.Key(ui.Cmd, ui.KeyN)
-	assertDrawnMenu(t, tt, []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", platform.FileManagerActionLabel(), "删除"})
+	assertDrawnMenu(t, tt, []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", a.FileManagerActionLabel(), "删除"})
 	assertRowMenuPosition(t, tt, "b.md")
 	tt.Key(0, ui.KeyEscape)
 	if !tt.Focused("Code editor") {

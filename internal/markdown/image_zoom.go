@@ -2,12 +2,9 @@ package markdown
 
 import (
 	"html"
-	"regexp"
 	"strconv"
 	"strings"
 )
-
-var imageStyleZoom = regexp.MustCompile(`(?i)(^|;)(\s*zoom\s*:\s*)[^;]*`)
 
 // RewriteImageZoom replaces the target image's source markup with the requested CSS zoom.
 func RewriteImageZoom(src string, blk ImageBlock, target int, percent float32) (start, end int, replacement string, ok bool) {
@@ -240,8 +237,8 @@ func setHTMLImageZoom(tag, zoom string) (string, bool) {
 }
 
 func updateImageStyleZoom(style, zoom string) string {
-	if imageStyleZoom.MatchString(style) {
-		return imageStyleZoom.ReplaceAllString(style, "${1}${2}"+zoom)
+	if updated, found, _ := replaceCSSProperty(style, "zoom", zoom); found {
+		return updated
 	}
 	trimmed := strings.TrimRight(style, " \t")
 	if trimmed == "" {

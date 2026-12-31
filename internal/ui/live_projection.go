@@ -288,25 +288,32 @@ func (p *liveProjection) windowCovers(visFirst, visLast, focusLine, lineCount in
 	return true
 }
 
-// acquireDoc 为低频列表缩进与重排按需构建临时 AST，使用后由调用方释放
-func (p *liveProjection) acquireDoc(snap editor.Snapshot) (*parser.Document, func()) {
-	if p.doc != nil && p.loaded && !p.windowed && p.version == snap.Version() {
-		prevSource := p.source
-		p.source.Reset(p.doc.Source())
-		return p.doc, func() {
-			p.source = prevSource
+// docView 返回当前投影对应的 AST 及其字节基准与行窗范围；大文档仅解析当前窗口，避免全篇解析
+func (p *liveProjection) docView(snap editor.Snapshot) (d *parser.Document, baseOff, winFirst, winLast, winSrcLen int) {
+	if p.loaded && p.version == snap.Version() {
+		winFirst, winLast = p.winFirst, p.winLast
+		baseOff = p.winBase
+		winEnd := snap.LineEnd(winLast)
+		srcLen := winEnd - baseOff
+		if p.doc != nil {
+			if srcLen > len(p.doc.Source()) {
+				srcLen = len(p.doc.Source())
+			}
+			return p.doc, baseOff, winFirst, winLast, srcLen
 		}
+		seg := snap.Slice(baseOff, winEnd)
+		doc := parser.New(mdxmd.PreviewExtensions)
+		doc.Set(seg)
+		return doc, baseOff, winFirst, winLast, len(seg)
 	}
-	d := parser.New(mdxmd.PreviewExtensions)
-	src := snap.String()
-	d.Set(src)
-	prevDoc, prevSource := p.doc, p.source
-	p.doc = d
-	p.source.Reset(d.Source())
-	return d, func() {
-		p.doc = prevDoc
-		p.source = prevSource
+	p.read(snap)
+	if p.doc != nil {
+		return p.doc, 0, 0, max(0, snap.LineCount()-1), snap.Len()
 	}
+	seg := snap.String()
+	doc := parser.New(mdxmd.PreviewExtensions)
+	doc.Set(seg)
+	return doc, 0, 0, max(0, snap.LineCount()-1), len(seg)
 }
 
 func (p *liveProjection) read(snap editor.Snapshot) {
@@ -442,7 +449,7 @@ func (p *liveProjection) readRange(snap editor.Snapshot, winFirst, winLast int, 
 	var syntheticLists map[int]liveSyntheticList
 	var syntheticShifts map[int]liveSyntheticListShift
 	if hasListCandidate {
-		syntheticLists, syntheticShifts = p.findSyntheticLists(snap, winFirst, winLast, baseOff, winSrcLen)
+		syntheticLists, syntheticShifts = p.findSyntheticLists(d, snap, winFirst, winLast, baseOff, winSrcLen)
 	}
 	var noteNumbers map[string]int
 	if strings.Contains(src[:winSrcLen], "[^") {
@@ -983,6 +990,10 @@ func isSetextUnderline(line string) bool {
 func needsLiveRichHTMLBlock(d *parser.Document, blockIdx int) bool {
 	b := d.Block(blockIdx)
 	if b.Parent > 0 && d.Block(b.Parent).Kind == parser.Item {
+		return false
+	}
+	src := d.Source()
+	if b.Start >= b.End || b.End > len(src) || strings.IndexByte(src[b.Start:b.End], '<') < 0 {
 		return false
 	}
 	for _, in := range d.Inlines(blockIdx) {
@@ -1585,8 +1596,7 @@ func updateListStack(stack *[]liveListStackEntry, info liveListLine) {
 	*stack = s
 }
 
-func (p *liveProjection) findSyntheticLists(snap editor.Snapshot, winFirst, winLast, baseOff, winSrcLen int) (map[int]liveSyntheticList, map[int]liveSyntheticListShift) {
-	d := p.doc
+func (p *liveProjection) findSyntheticLists(d *parser.Document, snap editor.Snapshot, winFirst, winLast, baseOff, winSrcLen int) (map[int]liveSyntheticList, map[int]liveSyntheticListShift) {
 	spanLines := max(1, winLast-winFirst+1)
 	recognized := recognizedListLines(d, snap, baseOff, winSrcLen)
 	skip := make([]bool, spanLines)
@@ -1599,18 +1609,18 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot, winFirst, winL
 		bEndLocal := min(b.End, winSrcLen)
 		switch b.Kind {
 		case parser.CodeBlock, parser.MathBlock, parser.HTMLBlock, parser.Frontmatter, parser.ThematicBreak:
-			first := p.source.LineOf(b.Start)
-			last := p.source.LineOf(max(b.Start, bEndLocal-1))
-			for rel := first; rel <= last && rel < spanLines; rel++ {
+			first := snap.LineOf(baseOff+b.Start) - winFirst
+			last := snap.LineOf(baseOff+max(b.Start, bEndLocal-1)) - winFirst
+			for rel := max(0, first); rel <= last && rel < spanLines; rel++ {
 				skip[rel] = true
 			}
 		case parser.Item:
 			if !listItemRenderable(d, snap, i, baseOff) {
 				continue
 			}
-			first := p.source.LineOf(b.Start)
-			last := p.source.LineOf(max(b.Start, bEndLocal-1))
-			for rel := first; rel <= last && rel < spanLines; rel++ {
+			first := snap.LineOf(baseOff+b.Start) - winFirst
+			last := snap.LineOf(baseOff+max(b.Start, bEndLocal-1)) - winFirst
+			for rel := max(0, first); rel <= last && rel < spanLines; rel++ {
 				inItem[rel] = true
 			}
 		}
@@ -1619,8 +1629,9 @@ func (p *liveProjection) findSyntheticLists(snap editor.Snapshot, winFirst, winL
 	quoteDepth := 0
 	out := map[int]liveSyntheticList{}
 	shifts := map[int]liveSyntheticListShift{}
-	for rel, text := range p.source.Lines {
-		line := winFirst + rel
+	for line := winFirst; line <= winLast; line++ {
+		rel := line - winFirst
+		text := snap.Line(line)
 		prefix, qd, _, quoted := quoteLinePrefix(text)
 		if qd != quoteDepth {
 			stack = stack[:0]
@@ -1829,11 +1840,11 @@ func listItemRenderable(d *parser.Document, snap editor.Snapshot, itemIdx, baseO
 
 // listPrevSiblingItem returns the preceding Item block that block can nest under,
 // either in the same list or at the end of an immediately preceding adjacent sibling list.
-func listPrevSiblingItem(d *parser.Document, snap editor.Snapshot, block int) (int, bool) {
+func listPrevSiblingItem(d *parser.Document, snap editor.Snapshot, block, baseOff int) (int, bool) {
 	item := d.Block(block)
 	prev := 0
 	for i := item.Parent + 1; i < block; i++ {
-		if b := d.Block(i); b.Parent == item.Parent && b.Kind == parser.Item && listItemRenderable(d, snap, i, 0) {
+		if b := d.Block(i); b.Parent == item.Parent && b.Kind == parser.Item && listItemRenderable(d, snap, i, baseOff) {
 			prev = i
 		}
 	}
@@ -1853,12 +1864,12 @@ func listPrevSiblingItem(d *parser.Document, snap editor.Snapshot, block int) (i
 		return 0, false
 	}
 	prevList := d.Block(prevSibling)
-	if snap.LineOf(max(prevList.Start, prevList.End-1))+1 < snap.LineOf(list.Start) {
+	if snap.LineOf(baseOff+max(prevList.Start, prevList.End-1))+1 < snap.LineOf(baseOff+list.Start) {
 		return 0, false
 	}
 	lastItem := 0
 	for i := range d.Children(prevSibling) {
-		if d.Block(i).Kind == parser.Item && listItemRenderable(d, snap, i, 0) {
+		if d.Block(i).Kind == parser.Item && listItemRenderable(d, snap, i, baseOff) {
 			lastItem = i
 		}
 	}
@@ -1868,16 +1879,16 @@ func listPrevSiblingItem(d *parser.Document, snap editor.Snapshot, block int) (i
 // listCanIndent reports whether a tab can indent a list item: an item
 // must come before it to nest it under. A first item has no item above
 // it, and would leave the list as a code block or a paragraph.
-func listCanIndent(d *parser.Document, snap editor.Snapshot, block int) bool {
-	_, ok := listPrevSiblingItem(d, snap, block)
+func listCanIndent(d *parser.Document, snap editor.Snapshot, block, baseOff int) bool {
+	_, ok := listPrevSiblingItem(d, snap, block, baseOff)
 	return ok
 }
 
 // listStartsNewNested reports whether indenting block starts a nested
 // list, rather than continuing one at the end of the item above it.
-func listStartsNewNested(d *parser.Document, snap editor.Snapshot, block int) bool {
+func listStartsNewNested(d *parser.Document, snap editor.Snapshot, block, baseOff int) bool {
 	item := d.Block(block)
-	prev, ok := listPrevSiblingItem(d, snap, block)
+	prev, ok := listPrevSiblingItem(d, snap, block, baseOff)
 	if !ok {
 		return true
 	}

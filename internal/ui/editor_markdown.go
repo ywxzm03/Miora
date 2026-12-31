@@ -46,6 +46,7 @@ type markdownURLController struct {
 	urlScratch  []mdxmd.EditorURLSpan
 
 	linkVersion uint64
+	linkLine    int
 	linkReady   bool
 	linkSpans   []markdownLinkSpan
 }
@@ -194,14 +195,37 @@ func (c *markdownURLController) linkRange(off int) (int, int, bool) {
 			return 0, 0, false
 		}
 	}
-	if !c.linkReady || c.linkVersion != snap.Version() {
+	windowed := snap.LineCount() > liveWindowThreshold
+	if !c.linkReady || c.linkVersion != snap.Version() || (windowed && c.linkLine != line) {
 		c.linkReady = true
 		c.linkVersion = snap.Version()
+		c.linkLine = line
 		c.linkSpans = c.linkSpans[:0]
-		doc := parser.New(mdxmd.PreviewExtensions)
-		doc.Set(snap.String())
-		for i := 1; i < doc.Len(); i++ {
-			c.collectLinkSpans(doc.Inlines(i))
+		if windowed {
+			// 大文档仅解析当前所在局部段落，避免点击链接触发全篇 AST 构建
+			firstLine, lastLine := line, line
+			for firstLine > 0 && line-firstLine < 32 && strings.TrimSpace(snap.Line(firstLine-1)) != "" {
+				firstLine--
+			}
+			lineCount := snap.LineCount()
+			for lastLine+1 < lineCount && lastLine-line < 32 && strings.TrimSpace(snap.Line(lastLine+1)) != "" {
+				lastLine++
+			}
+			baseOff := snap.LineStart(firstLine)
+			seg := snap.Slice(baseOff, snap.LineEnd(lastLine))
+			if strings.IndexByte(seg, '[') >= 0 {
+				doc := parser.New(mdxmd.PreviewExtensions)
+				doc.Set(seg)
+				for i := 1; i < doc.Len(); i++ {
+					c.collectLinkSpans(doc.Inlines(i), baseOff)
+				}
+			}
+		} else {
+			doc := parser.New(mdxmd.PreviewExtensions)
+			doc.Set(snap.String())
+			for i := 1; i < doc.Len(); i++ {
+				c.collectLinkSpans(doc.Inlines(i), 0)
+			}
 		}
 	}
 	for _, span := range c.linkSpans {
@@ -212,7 +236,7 @@ func (c *markdownURLController) linkRange(off int) (int, int, bool) {
 	return 0, 0, false
 }
 
-func (c *markdownURLController) collectLinkSpans(in []parser.Inline) {
+func (c *markdownURLController) collectLinkSpans(in []parser.Inline, baseOff int) {
 	for i := 0; i < len(in); i++ {
 		n := in[i]
 		if n.Kind != parser.Link || n.Dest == "" || n.Pending || n.Auto {
@@ -236,7 +260,7 @@ func (c *markdownURLController) collectLinkSpans(in []parser.Inline) {
 			k++
 		}
 		if start >= 0 && start < end {
-			c.linkSpans = append(c.linkSpans, markdownLinkSpan{start: start, end: end})
+			c.linkSpans = append(c.linkSpans, markdownLinkSpan{start: baseOff + start, end: baseOff + end})
 		}
 	}
 }
@@ -591,11 +615,6 @@ type markdownInlineDelimiter struct {
 	count    int
 	canOpen  bool
 	canClose bool
-}
-
-func markdownInlineTokens(toks []editor.Token, text string, styles []markdownInlineStyle, out []editor.Token) ([]editor.Token, []markdownInlineStyle) {
-	out, styles, _ = markdownInlineTokensScratch(toks, text, styles, nil, out)
-	return out, styles
 }
 
 func markdownInlineTokensScratch(toks []editor.Token, text string, styles []markdownInlineStyle, delims []markdownInlineDelimiter, out []editor.Token) ([]editor.Token, []markdownInlineStyle, []markdownInlineDelimiter) {

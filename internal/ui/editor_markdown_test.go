@@ -164,6 +164,11 @@ func TestMarkdownCombinedTokenThemeKeepsBoldItalic(t *testing.T) {
 	}
 }
 
+func markdownInlineTokens(toks []editor.Token, text string, styles []markdownInlineStyle, out []editor.Token) ([]editor.Token, []markdownInlineStyle) {
+	out, styles, _ = markdownInlineTokensScratch(toks, text, styles, nil, out)
+	return out, styles
+}
+
 func TestMarkdownLinkRange(t *testing.T) {
 	const src = "plain [链接](https://example.com) and [引用][ref] ![图](missing.png)\n\n[ref]: https://example.org\n"
 	ctrl := &markdownURLController{ed: &editor.State{Buffer: editor.NewBuffer(src)}}

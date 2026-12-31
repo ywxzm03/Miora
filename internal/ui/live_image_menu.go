@@ -322,7 +322,7 @@ func (l *liveReader) removeImage(item mdxmd.ImageItem, block mdxmd.ImageBlock, v
 		return false
 	}
 	snap := l.st.Buffer.Snapshot()
-	start, end, ok := imageRemovalRange(snap.String(), block, item)
+	start, end, ok := imageRemovalRange(snap.Len(), block, item)
 	if !ok {
 		return false
 	}
@@ -338,18 +338,18 @@ func (l *liveReader) removeImage(item mdxmd.ImageItem, block mdxmd.ImageBlock, v
 	return true
 }
 
-func imageRemovalRange(src string, block mdxmd.ImageBlock, item mdxmd.ImageItem) (start, end int, ok bool) {
+func imageRemovalRange(srcLen int, block mdxmd.ImageBlock, item mdxmd.ImageItem) (start, end int, ok bool) {
 	start, end = item.Start, item.End
-	if item.Link != "" && item.LinkStart < item.LinkEnd && item.LinkEnd <= len(src) {
+	if item.Link != "" && item.LinkStart < item.LinkEnd && item.LinkEnd <= srcLen {
 		start, end = item.LinkStart, item.LinkEnd
 	}
-	if len(block.Items) == 1 && block.HTMLEnd > block.HTMLStart && block.HTMLEnd <= len(src) {
+	if len(block.Items) == 1 && block.HTMLEnd > block.HTMLStart && block.HTMLEnd <= srcLen {
 		start, end = block.HTMLStart, block.HTMLEnd
-	} else if block.AlignAttrEnd > block.AlignAttrStart && block.AlignAttrEnd <= len(src) &&
+	} else if block.AlignAttrEnd > block.AlignAttrStart && block.AlignAttrEnd <= srcLen &&
 		start <= block.AlignAttrStart && end <= block.AlignAttrStart {
 		end = block.AlignAttrEnd
 	}
-	if start < 0 || end < start || end > len(src) || start == end {
+	if start < 0 || end < start || end > srcLen || start == end {
 		return 0, 0, false
 	}
 	return start, end, true

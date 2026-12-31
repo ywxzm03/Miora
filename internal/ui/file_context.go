@@ -11,13 +11,10 @@ import (
 
 	"github.com/ywxzm03/Miora/internal/app"
 	"github.com/ywxzm03/Miora/internal/l10n"
-	"github.com/ywxzm03/Miora/internal/platform"
 	"github.com/ywxzm03/Miora/internal/workspace"
 )
 
 var (
-	openInFileManager = platform.OpenInFileManager
-
 	inlineInputFocusBorder = ld("#3B82F6", "#60A5FA")
 	inlineInputFocusGlow   = s.LightDark(s.RGBA(59, 130, 246, 0.16), s.RGBA(96, 165, 250, 0.22))
 	inlineInputDangerGlow  = s.LightDark(s.RGBA(220, 38, 38, 0.16), s.RGBA(255, 100, 103, 0.24))
@@ -155,8 +152,8 @@ func fileRowContextMenu(c *ui.Context, a *app.App, row workspace.FileTreeRow, d 
 		m.Item(l10n.T("复制相对路径")).Disabled(relative == "").OnClick(func() { c.WriteClipboard(relative) })
 		m.Separator()
 
-		m.Item(platform.FileManagerActionLabel()).OnClick(func() {
-			if err := openInFileManager(row.Path, row.IsDir); err != nil {
+		m.Item(a.FileManagerActionLabel()).OnClick(func() {
+			if err := a.RevealInFileManager(row.Path, row.IsDir); err != nil {
 				a.NotifyStatus(l10n.F("打开位置失败：%s", err.Error()))
 			}
 		})

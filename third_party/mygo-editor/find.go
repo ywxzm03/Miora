@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"bytes"
 	"github.com/egoist/mygo/internal/l10n"
 	"regexp"
 	"slices"
@@ -200,6 +201,19 @@ func (f *finder) update(ed *editor) {
 	ed.askReveal(m.start)
 }
 
+// releaseCache 释放查找结果与大小写缓存，避免关闭查找栏后在大文档上常驻内存
+func (f *finder) releaseCache() {
+	f.matches = nil
+	f.subs = nil
+	f.lower = ""
+	f.lowerVer = 0
+	f.dirty = nil
+	f.scope = nil
+	f.stale = true
+	f.version = 0
+	f.searched = ""
+}
+
 // search finds the matches of the query in the text again when either
 // changed: after edits, a plain query only in the lines they changed,
 // the others' matches having moved with them (moved).
@@ -230,6 +244,7 @@ func (f *finder) search(ed *editor) {
 	f.matches, f.subs = f.matches[:0], f.subs[:0]
 	f.err = nil
 	if f.query == "" {
+		f.lower, f.lowerVer = "", 0
 		return
 	}
 	if f.inSelection && f.scope == nil {
@@ -239,23 +254,159 @@ func (f *finder) search(ed *editor) {
 			}
 		}
 	}
-	text := ed.view.text.String()
-	if !f.regex && !f.caseSens && isASCII(f.query) {
-		if f.lowerVer != ed.view.version || f.lower == "" && text != "" {
-			f.lower, f.lowerVer = asciiLower(text), ed.view.version
+	// 单行字面量查询直接按块流式扫描，免去整篇 String() 拷贝与 10MB+ 小写副本常驻
+	if !f.regex && (f.caseSens || isASCII(f.query)) && !strings.Contains(f.query, "\n") {
+		f.lower, f.lowerVer = "", 0
+		f.scanStream(ed, func(m diffRange) bool {
+			f.matches = append(f.matches, m)
+			return len(f.matches) < maxMatches
+		})
+	} else {
+		text := ed.view.text.String()
+		lower := ""
+		if !f.regex && !f.caseSens && isASCII(f.query) {
+			if f.lowerVer != ed.view.version || f.lower == "" && text != "" {
+				f.lower, f.lowerVer = asciiLower(text), ed.view.version
+			}
+			lower = f.lower
+		} else {
+			f.lower, f.lowerVer = "", 0
 		}
+		f.scan(ed, text, lower, 0, func(m diffRange, sub []int) bool {
+			f.matches = append(f.matches, m)
+			if sub != nil {
+				f.subs = append(f.subs, sub)
+			}
+			return len(f.matches) < maxMatches
+		})
 	}
-	f.scan(ed, text, f.lower, 0, func(m diffRange, sub []int) bool {
-		f.matches = append(f.matches, m)
-		if sub != nil {
-			f.subs = append(f.subs, sub)
-		}
-		return len(f.matches) < maxMatches
-	})
 	if reanchor {
 		f.current = f.nearest(ed.primary().start())
 	} else {
 		f.current = min(f.current, max(0, len(f.matches)-1))
+	}
+}
+
+// scanStream 逐行流式扫描绳索文本，零整篇拷贝完成字面量（含 ASCII 忽略大小写）匹配
+func (f *finder) scanStream(ed *editor, found func(m diffRange) bool) {
+	var hidden []diffRange
+	if ds, ok := ed.o.decor.(*diffSide); ok {
+		r := &ed.view.text
+		for _, sp := range ds.hidden() {
+			from, to := max(0, min(sp.from, r.LineCount()-1)), max(0, min(sp.to, r.LineCount()-1))
+			end := r.LineEnd(to)
+			if to+1 < r.LineCount() {
+				end = r.LineStart(to + 1)
+			}
+			hidden = append(hidden, diffRange{r.LineStart(from), end})
+		}
+	}
+
+	q := f.query
+	var qBytes []byte
+	if !f.caseSens {
+		qBytes = []byte(asciiLower(f.query))
+	}
+	extra := ed.wordChars()
+	keep := func(line string, lineOff, a, b int) bool {
+		if f.wholeWord && !isWholeWord(line, a, b, extra) {
+			return false
+		}
+		if f.inSelection && len(f.scope) > 0 {
+			for _, s := range f.scope {
+				if lineOff+a >= s.start() && lineOff+b <= s.end() {
+					return true
+				}
+			}
+			return false
+		}
+		return true
+	}
+
+	var (
+		lowerBuf []byte
+		pending  strings.Builder
+		lineOff  int
+		hIdx     int
+		stopped  bool
+	)
+
+	scanLine := func(line string, off int) bool {
+		if len(line) < len(q) {
+			return true
+		}
+		lineEnd := off + len(line)
+		for hIdx < len(hidden) && hidden[hIdx].end <= off {
+			hIdx++
+		}
+		// 快速跳过被 diff 折叠隐藏的行
+		if hIdx < len(hidden) && hidden[hIdx].start <= off && hidden[hIdx].end >= lineEnd {
+			return true
+		}
+		if f.caseSens {
+			for at := 0; ; {
+				i := strings.Index(line[at:], q)
+				if i < 0 {
+					return true
+				}
+				a, b := at+i, at+i+len(q)
+				if keep(line, off, a, b) && !found(diffRange{off + a, off + b}) {
+					return false
+				}
+				at = b
+			}
+		}
+		if cap(lowerBuf) < len(line) {
+			lowerBuf = make([]byte, len(line))
+		} else {
+			lowerBuf = lowerBuf[:len(line)]
+		}
+		for i := 0; i < len(line); i++ {
+			c := line[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 32
+			}
+			lowerBuf[i] = c
+		}
+		for at := 0; ; {
+			i := bytes.Index(lowerBuf[at:], qBytes)
+			if i < 0 {
+				return true
+			}
+			a, b := at+i, at+i+len(qBytes)
+			if keep(line, off, a, b) && !found(diffRange{off + a, off + b}) {
+				return false
+			}
+			at = b
+		}
+	}
+
+	ed.view.text.Chunks(0, ed.view.text.Len(), func(chunk string) bool {
+		for len(chunk) > 0 {
+			nl := strings.IndexByte(chunk, '\n')
+			if nl < 0 {
+				pending.WriteString(chunk)
+				break
+			}
+			var line string
+			if pending.Len() > 0 {
+				pending.WriteString(chunk[:nl])
+				line = pending.String()
+				pending.Reset()
+			} else {
+				line = chunk[:nl]
+			}
+			if !scanLine(line, lineOff) {
+				stopped = true
+				return false
+			}
+			lineOff += len(line) + 1
+			chunk = chunk[nl+1:]
+		}
+		return true
+	})
+	if !stopped && pending.Len() > 0 {
+		scanLine(pending.String(), lineOff)
 	}
 }
 

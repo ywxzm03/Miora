@@ -61,6 +61,16 @@ func ExtractImageBlock(d *parser.Document, blockIdx int) (ImageBlock, bool) {
 }
 
 func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool) {
+	b := d.Block(blockIdx)
+	src := d.Source()
+	if b.Start >= b.End || b.End > len(src) {
+		return ImageBlock{}, false
+	}
+	// 无图片标记或 HTML 标签的普通段落直接短路，避免触发昂贵的行内 AST 展开
+	seg := src[b.Start:b.End]
+	if strings.IndexByte(seg, '!') < 0 && strings.IndexByte(seg, '<') < 0 {
+		return ImageBlock{}, false
+	}
 	in := d.Inlines(blockIdx)
 	if len(in) == 0 {
 		return ImageBlock{}, false
@@ -89,7 +99,6 @@ func extractParagraphImages(d *parser.Document, blockIdx int) (ImageBlock, bool)
 		return extractHTMLImages(d, blockIdx)
 	}
 
-	src := d.Source()
 	var items []ImageItem
 	sawBreak := false
 	align := ImageAlignStart
@@ -158,11 +167,14 @@ func ExtractLeadingImageBlock(d *parser.Document, blockIdx int) (ImageBlock, int
 	if b.Kind != parser.Paragraph {
 		return ImageBlock{}, 0, false
 	}
+	src := d.Source()
+	if b.Start >= b.End || b.End > len(src) || strings.IndexByte(src[b.Start:b.End], '!') < 0 {
+		return ImageBlock{}, 0, false
+	}
 	in := d.Inlines(blockIdx)
 	if len(in) == 0 {
 		return ImageBlock{}, 0, false
 	}
-	src := d.Source()
 	var items []ImageItem
 	lineBreak, sawBreak := false, false
 	align := ImageAlignStart

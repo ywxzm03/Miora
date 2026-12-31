@@ -1,7 +1,6 @@
 package markdown
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 
@@ -14,8 +13,6 @@ type ImageEdit struct {
 	End   int
 	Text  string
 }
-
-var imageStyleTextAlign = regexp.MustCompile(`(?i)(^|;)(\s*text-align\s*:\s*)[^;]*`)
 
 // RewriteImageAlign 修改图片对齐：Markdown 图片写入 Miora 属性，HTML 图片修改 HTML/CSS
 func RewriteImageAlign(src string, blk ImageBlock, align ImageAlign) ([]ImageEdit, bool) {
@@ -492,11 +489,11 @@ func setHTMLStartTagAlign(tag string, align ImageAlign, add bool) (string, bool)
 				continue
 			}
 			style := tag[attr.valueStart:attr.valueEnd]
-			if !imageStyleTextAlign.MatchString(style) {
+			updated, found, changed := replaceCSSProperty(style, "text-align", value)
+			if !found {
 				continue
 			}
 			styleFound = true
-			updated, changed := updateImageStyleTextAlign(style, value)
 			if !changed {
 				continue
 			}
@@ -521,12 +518,53 @@ func setHTMLStartTagAlign(tag string, align ImageAlign, add bool) (string, bool)
 	return updated, updated != tag
 }
 
-func updateImageStyleTextAlign(style, value string) (string, bool) {
-	if !imageStyleTextAlign.MatchString(style) {
-		return style, false
+// replaceCSSProperty 替换内联 CSS 字符串中指定属性（不区分大小写）的值，返回更新后文本、是否命中及是否变化
+func replaceCSSProperty(style, prop, value string) (string, bool, bool) {
+	var b strings.Builder
+	found := false
+	pos := 0
+	for pos < len(style) {
+		segStart := pos
+		semi := strings.IndexByte(style[pos:], ';')
+		var segEnd int
+		if semi < 0 {
+			segEnd = len(style)
+			pos = len(style)
+		} else {
+			segEnd = pos + semi
+			pos = segEnd + 1
+		}
+		seg := style[segStart:segEnd]
+		colon := strings.IndexByte(seg, ':')
+		if colon >= 0 && strings.EqualFold(strings.TrimSpace(seg[:colon]), prop) {
+			valStart := colon + 1
+			for valStart < len(seg) && (seg[valStart] == ' ' || seg[valStart] == '\t' || seg[valStart] == '\r' || seg[valStart] == '\n') {
+				valStart++
+			}
+			if !found {
+				b.Grow(len(style) + len(value))
+				b.WriteString(style[:segStart])
+				found = true
+			}
+			b.WriteString(seg[:valStart])
+			b.WriteString(value)
+			if segEnd < len(style) {
+				b.WriteByte(';')
+			}
+			continue
+		}
+		if found {
+			b.WriteString(seg)
+			if segEnd < len(style) {
+				b.WriteByte(';')
+			}
+		}
 	}
-	updated := imageStyleTextAlign.ReplaceAllString(style, "${1}${2}"+value)
-	return updated, updated != style
+	if !found {
+		return style, false, false
+	}
+	updated := b.String()
+	return updated, true, updated != style
 }
 
 func imageAlignValue(align ImageAlign) string {

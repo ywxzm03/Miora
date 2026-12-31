@@ -356,6 +356,9 @@ func (w *charWidths) of(r rune) float32 {
 	}
 	l := shapeText(orShared(w.sys), text.Params{Text: string(r), Style: w.style, NoWrap: true, KeepSpaces: true})
 	v := l.Width
+	if w.other == nil {
+		w.other = map[rune]float32{}
+	}
 	if len(w.other) < 4096 {
 		w.other[r] = v
 	}

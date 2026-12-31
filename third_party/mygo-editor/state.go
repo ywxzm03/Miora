@@ -1047,8 +1047,8 @@ func (st *State) ReleaseScratch() {
 	st.ed.frame = frame{}
 }
 
-// ReleaseRenderCache drops rebuildable line layout, glyph shaping, and scratch
-// caches while preserving buffer text, selection, and scroll state.
+// ReleaseRenderCache drops rebuildable line layout, glyph shaping, height/wrap,
+// and inactive search caches while preserving buffer text, selection, and scroll state.
 func (st *State) ReleaseRenderCache() {
 	if st.ed.view.buf == nil {
 		return
@@ -1070,6 +1070,24 @@ func (st *State) ReleaseRenderCache() {
 	v.spanScratch = nil
 	v.replHidden = nil
 	v.replHiddenOK = false
+	v.heights.wraps.extra = nil
+	v.heights.wraps.tree = nil
+	v.heights.wraps.known = 0
+	v.heights.wraps.wrapped = 0
+	v.heights.wraps.stale = true
+	v.heights.entries = nil
+	v.heights.prefix = nil
+	v.heights.styles = nil
+	v.heights.scratch = nil
+	v.heights.dirty = true
+	v.wrapWidth = 0
+	v.stylesDirty = true
+	v.widths.other = nil
+	v.faceWidths = [4]charWidths{}
+	v.measured.reset()
+	if !st.ed.find.open {
+		st.ed.find.releaseCache()
+	}
 }
 
 // SetTextBackgrounds fills ranges of the text with colors, moving with edits

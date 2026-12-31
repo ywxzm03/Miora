@@ -60,7 +60,7 @@ type liveReader struct {
 	blockInsert          liveBlockInsert
 	blockInsertGen       *ui.Signal[uint64]
 	blockSeparators      []liveBlockSeparator
-	blockSeparatorSource string
+	blockSeparatorSnap   editor.Snapshot
 	tableDelete          liveTableDeletePress
 	emptyCodeDelete      liveEmptyCodeDelete
 	quoteDelete          liveQuoteDeletePress
@@ -242,21 +242,20 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 		if backspaceUnindent && head != mark.End {
 			continue
 		}
-		d, release := l.projection.acquireDoc(snap)
-		defer release()
+		d, baseOff, _, _, _ := l.projection.docView(snap)
 		ex := l.projection.extraOf(mark)
 		if indent {
 			if mark.has(markerSynthetic) && !mark.has(markerCanIndent) {
 				return true
 			}
-			if !mark.has(markerSynthetic) && (ex == nil || !listCanIndent(d, snap, ex.block)) {
+			if !mark.has(markerSynthetic) && (ex == nil || !listCanIndent(d, snap, ex.block, baseOff)) {
 				return true
 			}
 			edits := []editor.Edit{{Start: content, End: content, Text: "\t"}}
 			end := max(head, mark.End) + 1
 			// A new nested ordered list must start at 1, or its number
 			// cannot interrupt the item above it and stays text.
-			if mark.has(markerOrdered) && (mark.has(markerSynthetic) || (ex != nil && listStartsNewNested(d, snap, ex.block))) {
+			if mark.has(markerOrdered) && (mark.has(markerSynthetic) || (ex != nil && listStartsNewNested(d, snap, ex.block, baseOff))) {
 				digitsEnd := mark.Start
 				for digitsEnd < mark.End && snap.Slice(digitsEnd, digitsEnd+1) != "." && snap.Slice(digitsEnd, digitsEnd+1) != ")" {
 					digitsEnd++
@@ -275,7 +274,7 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 			})
 			return true
 		}
-		removeLen := listUnindentBytes(d, snap, &l.projection, mark, content)
+		removeLen := listUnindentBytes(d, snap, &l.projection, mark, content, baseOff)
 		if removeLen > 0 {
 			edits := []editor.Edit{{Start: content, End: content + removeLen}}
 			end := max(content, head-removeLen)
@@ -313,7 +312,7 @@ func (l *liveReader) listIndent(ev editor.InputEvent) bool {
 	return false
 }
 
-func listUnindentBytes(d *parser.Document, snap editor.Snapshot, p *liveProjection, mark liveMarker, content int) int {
+func listUnindentBytes(d *parser.Document, snap editor.Snapshot, p *liveProjection, mark liveMarker, content, baseOff int) int {
 	if content >= mark.Start || content >= snap.Len() {
 		return 0
 	}
@@ -331,12 +330,13 @@ func listUnindentBytes(d *parser.Document, snap editor.Snapshot, p *liveProjecti
 	} else if ex.block > 0 {
 		if list := d.Block(d.Block(ex.block).Parent); list.Parent > 0 {
 			if parentItem := d.Block(list.Parent); parentItem.Kind == parser.Item {
-				pLine := snap.LineOf(parentItem.Start)
+				pStart := baseOff + parentItem.Start
+				pLine := snap.LineOf(pStart)
 				pContent := snap.LineStart(pLine)
 				if prefix, _, quoted := nestedQuoteLineContent(snap.Line(pLine)); quoted {
 					pContent += len(prefix)
 				}
-				parentIndent = max(0, parentItem.Start-pContent)
+				parentIndent = max(0, pStart-pContent)
 			}
 		}
 	}
@@ -714,7 +714,7 @@ func (l *liveReader) detach() {
 	l.tableGoal = liveTableGoal{}
 	l.blockInsert = liveBlockInsert{}
 	l.blockSeparators = nil
-	l.blockSeparatorSource = ""
+	l.blockSeparatorSnap = editor.Snapshot{}
 	l.tableDelete = liveTableDeletePress{}
 	l.emptyCodeDelete = liveEmptyCodeDelete{}
 	l.quoteDelete = liveQuoteDeletePress{}
@@ -735,7 +735,7 @@ func (l *liveReader) update(c *ui.Context, snap editor.Snapshot, head int) {
 	changed := !l.ready || snap.Version() != l.version
 	if changed {
 		if len(l.blockSeparators) != 0 {
-			l.reconcileBlockSeparators(snap.String())
+			l.reconcileBlockSeparators(snap)
 		}
 		l.blockDeleteLanding.reconcile(snap)
 	}
@@ -1109,196 +1109,6 @@ func supportedLiveHTML(raw string) bool {
 	return strings.HasPrefix(raw, "<details") || strings.HasPrefix(raw, "<table") ||
 		strings.HasPrefix(raw, "<img") || strings.HasPrefix(raw, "<figure") ||
 		strings.HasPrefix(raw, "<svg") || strings.HasPrefix(raw, "<!--")
-}
-
-func (l *liveReader) dragHandlePointer(lines liveLines, at int, ev ui.PointerEvent) {
-	if ev.Button != 0 {
-		return
-	}
-	switch ev.Kind {
-	case ui.PointerPress:
-		if l.st.ReadOnly {
-			return
-		}
-		y := l.lineY(lines.first) + ev.Y
-		l.beginBlockDrag(lines, at, y, false)
-		l.drag.windowTop = ev.Window.Y - y
-	case ui.PointerMove:
-		l.moveBlockDrag(ev.Window.Y - l.drag.windowTop)
-	case ui.PointerRelease:
-		l.endBlockDrag(ev.Window.Y-l.drag.windowTop, false)
-	case ui.PointerCancel:
-		l.endBlockDrag(0, true)
-	}
-}
-
-func (l *liveReader) quotePointer(ev editor.InputEvent) bool {
-	if ev.Button != 0 {
-		return false
-	}
-	switch ev.Kind {
-	case editor.InputPointerDown:
-		if l.st.ReadOnly || ev.Mods != 0 || len(l.projection.quotes) == 0 {
-			return false
-		}
-		line := l.lineAtY(ev.Y)
-		for _, candidate := range [...]int{line, line - 1, line + 1} {
-			quote, ok := l.projection.quoteAt(candidate)
-			if !ok {
-				continue
-			}
-			rail := l.quoteRail(quote)
-			rail.X -= 2
-			rail.W += 4
-			if !rail.Contains(ui.Point{X: ev.X, Y: ev.Y}) {
-				continue
-			}
-			snap := l.st.Buffer.Snapshot()
-			at := min(max(line, quote.first), quote.last)
-			prefix, _, _ := quoteLineContent(snap.Line(at))
-			l.beginBlockDrag(quote.liveLines, snap.LineStart(at)+len(prefix), ev.Y, true)
-			return true
-		}
-	case editor.InputPointerMove:
-		if l.drag.active && l.drag.quote {
-			l.moveBlockDrag(ev.Y)
-			return true
-		}
-	case editor.InputPointerUp:
-		if l.drag.active && l.drag.quote {
-			l.endBlockDrag(ev.Y, ev.Canceled)
-			return true
-		}
-	}
-	return false
-}
-
-func (l *liveReader) beginBlockDrag(from liveLines, at int, y float32, quote bool) {
-	l.drag = liveBlockDrag{
-		active: true, quote: quote, from: from, fromOffset: at, targetLine: from.first,
-		pressY: y, version: l.st.Buffer.Version(),
-	}
-}
-
-func (l *liveReader) dragLineAt(y float32) int {
-	if delta := y - l.drag.pressY; -liveBlockDragSlop < delta && delta < liveBlockDragSlop {
-		return l.drag.from.first
-	}
-	return l.lineAtY(y)
-}
-
-func (l *liveReader) moveBlockDrag(y float32) {
-	if l.drag.active {
-		if target := l.dragLineAt(y); target != l.drag.targetLine {
-			l.drag.targetLine = target
-			l.invalidateDrag()
-		}
-	}
-}
-
-func (l *liveReader) endBlockDrag(y float32, canceled bool) {
-	if !l.drag.active {
-		return
-	}
-	l.drag.active = false
-	l.invalidateDrag()
-	if canceled || l.drag.version != l.st.Buffer.Version() {
-		return
-	}
-	line := l.dragLineAt(y)
-	if l.drag.from.contains(line) {
-		l.st.Select(l.drag.fromOffset, l.drag.fromOffset)
-		l.st.Refresh()
-		return
-	}
-	target := l.dropLines(line)
-	l.reorderBlocks(l.drag.from.first, l.drag.from.last, target.first, target.last)
-}
-
-func (l *liveReader) dropLines(line int) liveLines {
-	if quote, ok := l.projection.quoteAt(line); ok {
-		return quote.liveLines
-	}
-	if code, ok := l.projection.codeAtLine(l.st.Buffer.Snapshot(), line); ok {
-		return code
-	}
-	return liveLines{line, line}
-}
-
-func (l *liveReader) invalidateDrag() {
-	if l.dragSignal != nil {
-		l.dragSignal.Set(l.dragSignal.Peek() + 1)
-	}
-}
-
-func (l *liveReader) lineAtY(y float32) int {
-	first, last := l.st.VisibleLines()
-	last = min(last, l.st.Buffer.LineCount()-1)
-	if first >= last {
-		return max(first, 0)
-	}
-	scrollY := l.st.ScrollY()
-	return first + sort.Search(last-first, func(i int) bool {
-		return l.st.LineTop(first+i+1) > scrollY+float64(y)
-	})
-}
-
-func (l *liveReader) reorderBlocks(fromFirst, fromLast, targetFirst, targetLast int) {
-	snap := l.st.Buffer.Snapshot()
-	snapFirst, snapLast := min(fromFirst, targetFirst), max(fromLast, targetLast)
-	if fromFirst > fromLast || targetFirst > targetLast ||
-		fromFirst <= targetLast && targetFirst <= fromLast {
-		return
-	}
-	first, last := snapFirst, snapLast
-	start := snap.LineStart(first)
-	end := snap.LineEnd(last)
-	if last+1 < snap.LineCount() {
-		end = snap.LineStart(last + 1)
-	}
-	lines := strings.Split(snap.Slice(start, end), "\n")
-	fromAt, fromTo := fromFirst-first, fromLast-first+1
-	targetAt, targetTo := targetFirst-first, targetLast-first+1
-	fromLines := append([]string(nil), lines[fromAt:fromTo]...)
-	targetLines := append([]string(nil), lines[targetAt:targetTo]...)
-	var reordered []string
-	if fromFirst < targetFirst {
-		reordered = append(reordered, lines[:fromAt]...)
-		reordered = append(reordered, targetLines...)
-		reordered = append(reordered, lines[fromTo:targetAt]...)
-		reordered = append(reordered, fromLines...)
-		reordered = append(reordered, lines[targetTo:]...)
-	} else {
-		reordered = append(reordered, lines[:targetAt]...)
-		reordered = append(reordered, fromLines...)
-		reordered = append(reordered, lines[targetTo:fromAt]...)
-		reordered = append(reordered, targetLines...)
-		reordered = append(reordered, lines[fromTo:]...)
-	}
-	before := l.captureOrderedListStarts(snap, snapFirst, snapLast, true)
-	l.st.Buffer.Transact(func() {
-		l.st.ReplaceRange(start, end, strings.Join(reordered, "\n"), start)
-		l.renumberOrderedListsAt(snapFirst, snapLast, before)
-	})
-	l.st.Refresh()
-}
-
-func (l *liveReader) drawDragLine(p *ui.Painter, bounds ui.Rect) {
-	if !l.drag.active || l.drag.from.contains(l.drag.targetLine) {
-		return
-	}
-	target := l.dropLines(l.drag.targetLine)
-	y := bounds.Y + l.lineBottom(target.last)
-	if target.first < l.drag.from.first {
-		y = bounds.Y + l.lineY(target.first)
-	}
-	p.Clip(bounds, 0, func() {
-		p.Fill(
-			ui.Rect{X: bounds.X + 12, Y: y - 1.5, W: bounds.W - 24, H: 3},
-			ld("#8CC8FF", "#60A5FA"),
-			1.5,
-		)
-	})
 }
 
 func (l *liveReader) lineY(line int) float32 {
@@ -2064,400 +1874,6 @@ func (l *liveReader) moveThroughBlock(ev editor.InputEvent) bool {
 		}
 	}
 	return false
-}
-
-func (l *liveReader) shortcutSettings() settings.Settings {
-	if l.getSettings != nil {
-		return l.getSettings()
-	}
-	return settings.Default()
-}
-
-// formatShortcut dispatches configurable Markdown syntax shortcuts.
-func (l *liveReader) formatShortcut(ev editor.InputEvent) bool {
-	if ev.Kind != editor.InputKeyDown || l.st.ReadOnly || len(l.st.Selections()) != 1 {
-		return false
-	}
-	st := l.shortcutSettings()
-	if id, ok := matchShortcutAction(st, ev.Mods, ev.Key); ok && !isViewAction(id) {
-		return l.executeMarkdownAction(id)
-	}
-	// Also accept Ctrl for the default inline-format shortcuts on macOS.
-	if ev.Mods == ui.Ctrl {
-		if id, ok := matchShortcutAction(st, ui.Cmd, ev.Key); ok &&
-			inlineFormatKind(id) != liveFormatNone && !st.IsShortcutModified(id) {
-			return l.executeMarkdownAction(id)
-		}
-	}
-	return false
-}
-
-// inlineCodeArrow keeps both sides of each hidden inline-code backtick
-// reachable with Left/Right instead of skipping straight past them.
-func (l *liveReader) inlineCodeArrow(ev editor.InputEvent) bool {
-	if !l.ready || ev.Kind != editor.InputKeyDown || ev.Mods != 0 || len(l.st.Selections()) != 1 {
-		return false
-	}
-	if ev.Key != ui.KeyLeft && ev.Key != ui.KeyRight {
-		return false
-	}
-	sel := l.st.Selection()
-	if sel.Anchor != sel.Head || len(l.projection.codeSpans) == 0 {
-		return false
-	}
-	snap := l.st.Buffer.Snapshot()
-	if l.version != snap.Version() {
-		l.syncProjection()
-	}
-	head := sel.Head
-	right := ev.Key == ui.KeyRight
-
-	for _, span := range l.projection.codeSpans {
-		if right {
-			if head == span.full.start {
-				l.st.Select(span.inner.start, span.inner.start)
-				return true
-			}
-			if head == span.inner.end {
-				l.st.Select(span.full.end, span.full.end)
-				return true
-			}
-		} else {
-			if head == span.full.end {
-				l.st.Select(span.inner.end, span.inner.end)
-				return true
-			}
-			if head == span.inner.start {
-				l.st.Select(span.full.start, span.full.start)
-				return true
-			}
-		}
-	}
-
-	var next int
-	if right {
-		next = l.st.GraphemeRight(head)
-	} else {
-		next = l.st.GraphemeLeft(head)
-	}
-	if next == head {
-		return false
-	}
-	next = l.passNonCodeInline(next, right)
-	for _, span := range l.projection.codeSpans {
-		if right {
-			if next == span.full.start || next == span.inner.end {
-				l.st.Select(next, next)
-				return true
-			}
-		} else {
-			if next == span.full.end || next == span.inner.start {
-				l.st.Select(next, next)
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (l *liveReader) passNonCodeInline(at int, right bool) int {
-	for {
-		moved := false
-		for _, mark := range l.projection.markers {
-			if !mark.has(markerInline) || mark.has(markerCode|markerImage|markerHasText|markerHasFormula) {
-				continue
-			}
-			if right && mark.Start == at && mark.End > at {
-				at = mark.End
-				moved = true
-				break
-			}
-			if !right && mark.End == at && mark.Start < at {
-				at = mark.Start
-				moved = true
-				break
-			}
-		}
-		if !moved {
-			return at
-		}
-	}
-}
-
-// collapseOutOfInlineFormat puts an arrow key that collapses a selected
-// formatted span's content outside its hidden delimiters.
-func (l *liveReader) collapseOutOfInlineFormat(ev editor.InputEvent) bool {
-	if ev.Kind != editor.InputKeyDown || ev.Mods != 0 || len(l.st.Selections()) != 1 {
-		return false
-	}
-	if ev.Key != ui.KeyLeft && ev.Key != ui.KeyRight {
-		return false
-	}
-	sel := l.st.Selection()
-	if sel.Anchor == sel.Head {
-		return false
-	}
-	start, end := min(sel.Anchor, sel.Head), max(sel.Anchor, sel.Head)
-	for _, span := range l.projection.inlineSpans {
-		if span.start != start || span.end != end {
-			continue
-		}
-		at, ok := l.inlineFormatEdge(span, ev.Key == ui.KeyRight)
-		if !ok {
-			continue
-		}
-		l.st.Select(at, at)
-		return true
-	}
-	return false
-}
-
-func (l *liveReader) inlineFormatEdge(span liveRange, after bool) (int, bool) {
-	at := span.start
-	if after {
-		at = span.end
-	}
-	moved := false
-	for {
-		next := at
-		for _, mark := range l.projection.markers {
-			if !mark.has(markerInline) || mark.Start >= mark.End {
-				continue
-			}
-			if after && mark.has(markerClickAfter) && mark.Start == at {
-				next = mark.End
-				break
-			}
-			if !after && !mark.has(markerClickAfter) && mark.End == at {
-				next = mark.Start
-				break
-			}
-		}
-		if next == at {
-			break
-		}
-		at = next
-		moved = true
-	}
-	return at, moved
-}
-
-func (l *liveReader) toggleFormat(kind liveFormatKind) bool {
-	sel := l.st.Selection()
-	start, end := min(sel.Anchor, sel.Head), max(sel.Anchor, sel.Head)
-	if start == end {
-		l.typingFormatExit = 0
-		if l.typingFormat == kind {
-			l.typingFormat = liveFormatNone
-			l.typingFormatExit = start + 1
-		} else {
-			l.typingFormat = kind
-		}
-		return true
-	}
-	if span, ok := l.formatSpanContaining(kind, start, end); ok {
-		return l.removeFormatSpan(span, kind, start, end)
-	}
-	start, end = l.wrapFormatRange(start, end)
-	if start >= end {
-		return false
-	}
-	snap := l.st.Buffer.Snapshot()
-	var inner strings.Builder
-	pos := start
-	for _, r := range l.containedFormatDelimiters(kind, start, end) {
-		if r.start < pos {
-			continue
-		}
-		inner.WriteString(snap.Slice(pos, r.start))
-		pos = r.end
-	}
-	inner.WriteString(snap.Slice(pos, end))
-	content := inner.String()
-	marker := kind.marker()
-	l.st.ApplyEdits([]editor.Edit{{Start: start, End: end, Text: marker + content + marker}}, start+len(marker), start+len(marker)+len(content))
-	return true
-}
-
-// wrapFormatRange keeps a new format outside any partially selected
-// inline span so its markers do not cross existing delimiters.
-func (l *liveReader) wrapFormatRange(start, end int) (int, int) {
-	s, e := l.projection.visibleSourceRange(start, end)
-	for changed := true; changed; {
-		changed = false
-		for _, syntax := range l.projection.inlineSyntax {
-			full := syntax.full
-			if full.end <= s || e <= full.start {
-				continue
-			}
-			if full.start < s && e < full.end {
-				continue
-			}
-			if s <= full.start && full.end <= e {
-				continue
-			}
-			s = min(s, full.start)
-			e = max(e, full.end)
-			changed = true
-		}
-	}
-	return s, e
-}
-
-// containedFormatDelimiters returns the delimiters of target-format spans
-// wholly inside a wrap range so they can be merged into one span.
-func (l *liveReader) containedFormatDelimiters(kind liveFormatKind, start, end int) []liveRange {
-	src := l.st.Buffer.Snapshot().String()
-	var out []liveRange
-	for _, span := range l.formatSpans(kind) {
-		full := span.full
-		if full.start < start || full.end > end {
-			continue
-		}
-		open, close := liveFormatSpanEdges(src, full, kind)
-		if open == 0 || close == 0 || full.start+open >= full.end-close {
-			continue
-		}
-		out = append(out, liveRange{full.start, full.start + open}, liveRange{full.end - close, full.end})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
-	return out
-}
-
-func (l *liveReader) formatSpanContaining(kind liveFormatKind, start, end int) (liveRange, bool) {
-	vs, ve := l.projection.visibleOffset(start), l.projection.visibleOffset(end)
-	if vs >= ve {
-		return liveRange{}, false
-	}
-	for _, span := range l.formatSpans(kind) {
-		if span.visible.start <= vs && ve <= span.visible.end {
-			return span.full, true
-		}
-	}
-	return liveRange{}, false
-}
-
-func (l *liveReader) formatSpans(kind liveFormatKind) []liveFormatRange {
-	switch kind {
-	case liveFormatBold:
-		return l.projection.formats.bold
-	case liveFormatItalic:
-		return l.projection.formats.italic
-	case liveFormatCode:
-		return l.projection.formats.code
-	case liveFormatStrike:
-		return l.projection.formats.strike
-	}
-	return nil
-}
-
-func liveFormatSpanEdges(src string, span liveRange, kind liveFormatKind) (int, int) {
-	open, close := 0, 0
-	openChar := byte(0)
-	if span.start < span.end {
-		openChar = src[span.start]
-	}
-	limit := 1
-	switch kind {
-	case liveFormatBold, liveFormatStrike, liveFormatCode:
-		limit = 2
-	case liveFormatItalic:
-		limit = 1
-	}
-	if kind == liveFormatCode {
-		limit = span.end - span.start
-	}
-	for span.start+open < span.end && src[span.start+open] == openChar && open < limit {
-		open++
-	}
-	if kind == liveFormatCode {
-		limit = open
-	}
-	for span.end-close-1 >= span.start && src[span.end-close-1] == openChar && close < limit {
-		close++
-	}
-	return open, close
-}
-
-func (l *liveReader) removeFormatSpan(span liveRange, kind liveFormatKind, start, end int) bool {
-	snap := l.st.Buffer.Snapshot()
-	open, close := liveFormatSpanEdges(snap.String(), span, kind)
-	innerStart, innerEnd := span.start+open, span.end-close
-	if open == 0 || close == 0 || innerStart >= innerEnd {
-		return false
-	}
-	inner := snap.Slice(innerStart, innerEnd)
-	newStart := liveFormatRemoveOffset(start, span, open, close)
-	newEnd := liveFormatRemoveOffset(end, span, open, close)
-	l.st.ApplyEdits([]editor.Edit{{Start: span.start, End: span.end, Text: inner}}, newStart, newEnd)
-	return true
-}
-
-// liveFormatRemoveOffset maps an offset before removing a format's
-// delimiters to the same visible position afterwards.
-func liveFormatRemoveOffset(at int, span liveRange, open, close int) int {
-	innerStart, innerEnd := span.start+open, span.end-close
-	switch {
-	case at <= span.start:
-		return at
-	case at < innerStart:
-		return span.start
-	case at <= innerEnd:
-		return span.start + (at - innerStart)
-	case at < span.end:
-		return span.start + (innerEnd - innerStart)
-	default:
-		return at - open - close
-	}
-}
-
-type liveFormatKind uint8
-
-const (
-	liveFormatNone liveFormatKind = iota
-	liveFormatBold
-	liveFormatItalic
-	liveFormatCode
-	liveFormatStrike
-)
-
-const (
-	selectionToolbarHeight     float32 = 34
-	selectionToolbarButtonSize float32 = 24
-	selectionToolbarIconSize   float32 = 16
-	selectionToolbarPadding    float32 = 4
-	selectionToolbarGap        float32 = 2
-	selectionToolbarWidth      float32 = 4*selectionToolbarButtonSize + 3*selectionToolbarGap + 2*selectionToolbarPadding
-)
-
-var (
-	selectionToolbarBackground        = ld("#F3F2EF", "#262626")
-	selectionToolbarBorder            = ld("#E7E6E3", "#383838")
-	selectionToolbarHoverBackground   = ld("#E6E5E2", "#333333")
-	selectionToolbarPressedBackground = ld("#DFDEDB", "#404040")
-	selectionToolbarIcon              = ld("#6E6D68", "#A1A1A1")
-	selectionToolbarActiveBackground  = ld("#45433D", "#E5E5E5")
-	selectionToolbarActiveHover       = ld("#535248", "#D4D4D4")
-	selectionToolbarActivePressed     = ld("#4F4E48", "#BDBDBD")
-	selectionToolbarActiveIcon        = ld("#F3F2EF", "#171717")
-	selectionToolbarEnterMotion       = s.Of(
-		ui.Animate(&ui.Transition{
-			Pose:      true,
-			Opacity:   true,
-			Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond, Bounce: 0.14}},
-		}),
-		s.Enter(s.Translate(0, 4), s.Opacity(0)),
-	)
-)
-
-// formatActive reports whether the selection is wholly inside one span
-// of the given format.
-func (l *liveReader) formatActive(kind liveFormatKind, start, end int) bool {
-	if start >= end {
-		return false
-	}
-	_, ok := l.formatSpanContaining(kind, start, end)
-	return ok
 }
 
 func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func() float32, immersive *ui.Animated, scroll *ui.Signal[float32]) func() {

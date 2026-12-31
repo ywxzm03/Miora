@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
-	"github.com/ywxzm03/Miora/internal/platform"
 	"github.com/ywxzm03/Miora/internal/settings"
 )
 
@@ -166,7 +165,7 @@ func TestFileFooterPinnedWhenEmptyAndThreePartMenus(t *testing.T) {
 	// 验证右侧 ⋮ 菜单仅保留打开/导出/设置，不含新建、复制路径与打开于访达
 	moveToFooter()
 	click(footerActions)
-	for _, removed := range []string{"新建文件", "新建文件夹", "复制路径", "复制相对路径", platform.FileManagerActionLabel()} {
+	for _, removed := range []string{"新建文件", "新建文件夹", "复制路径", "复制相对路径", a.FileManagerActionLabel()} {
 		if tt.HasText(removed) {
 			t.Fatalf("actions menu should not contain %q: %q", removed, tt.Texts())
 		}

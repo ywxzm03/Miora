@@ -94,9 +94,15 @@ type WatchHandle interface {
 	Close() error
 }
 
-// WatchService 抽象单目录非递归监听。
+// WatchService 抽象单目录非递归监听
 type WatchService interface {
 	WatchDir(dirPath string, onEvent func(WatchEvent)) (WatchHandle, error)
+}
+
+// FileManager 抽象在系统文件管理器中定位路径的能力
+type FileManager interface {
+	ActionLabel() string
+	Open(path string, directory bool) error
 }
 
 // RecentItem 表示最近打开列表中的单个文件或文件夹。
@@ -124,6 +130,7 @@ type PostFunc func(fn func())
 type Config struct {
 	Dialogs                 DialogService
 	Watcher                 WatchService
+	FileManager             FileManager
 	Recent                  RecentStore
 	Notes                   NotesStore
 	Settings                settings.Store

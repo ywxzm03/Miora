@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -62,6 +63,7 @@ type App struct {
 	initialScansStarted     bool
 	dialogs                 DialogService
 	watcher                 WatchService
+	fileManager             FileManager
 	recent                  RecentStore
 	recentSaveDone          chan struct{}
 	notesStore              NotesStore
@@ -76,6 +78,7 @@ type App struct {
 	dirWatches              map[string]WatchHandle
 	dirWatchRef             map[string]int
 	opening                 map[*pendingOpen]struct{}
+	openSem                 chan struct{} // 限制并发大文件读取数，压低多标签同时打开时的瞬时内存峰值
 	renames                 []*pendingRename
 	fileDraft               *fileDraft
 	draftSeq                uint64
@@ -165,6 +168,7 @@ func New(cfg Config) *App {
 		workspace:               ws,
 		dialogs:                 cfg.Dialogs,
 		watcher:                 cfg.Watcher,
+		fileManager:             cfg.FileManager,
 		recent:                  cfg.Recent,
 		notesStore:              cfg.Notes,
 		settingsStore:           cfg.Settings,
@@ -176,6 +180,7 @@ func New(cfg Config) *App {
 		dirWatches:              make(map[string]WatchHandle),
 		dirWatchRef:             make(map[string]int),
 		opening:                 make(map[*pendingOpen]struct{}),
+		openSem:                 make(chan struct{}, 2),
 		savingPaths:             make(map[*Tab]string),
 		postFn:                  cfg.Post,
 		setWindowButtonsHidden:  cfg.SetWindowButtonsHidden,
@@ -271,6 +276,29 @@ func (a *App) TabByID(id string) *Tab {
 
 func (a *App) NotifyStatus(msg string) {
 	a.notifyStatus(msg, false)
+}
+
+// FileManagerActionLabel 返回当前系统文件管理器的菜单文案
+func (a *App) FileManagerActionLabel() string {
+	if a.fileManager != nil {
+		return a.fileManager.ActionLabel()
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return l10n.T("打开于访达")
+	case "windows":
+		return l10n.T("在文件资源管理器中打开")
+	default:
+		return l10n.T("在文件管理器中打开")
+	}
+}
+
+// RevealInFileManager 在系统文件管理器中定位或打开指定路径
+func (a *App) RevealInFileManager(path string, directory bool) error {
+	if a.fileManager == nil {
+		return nil
+	}
+	return a.fileManager.Open(path, directory)
 }
 
 func (a *App) notifyStatus(msg string, modeChange bool) {
@@ -456,6 +484,12 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 	a.ioWG.Add(1)
 	go func() {
 		defer a.ioWG.Done()
+		select {
+		case a.openSem <- struct{}{}:
+			defer func() { <-a.openSem }()
+		case <-a.ctx.Done():
+			return
+		}
 		if a.ctx.Err() != nil {
 			return
 		}
@@ -754,21 +788,27 @@ func (a *App) SyncTabText(tab *Tab) {
 	a.syncCursorHeading(tab)
 }
 
-// SetCodeBlockLanguage 修改指定行围栏语言，标记标签为脏并同步预览。
-// 缩进代码块没有围栏行，返回 false。
+// SetCodeBlockLanguage 修改指定行围栏语言，标记标签为脏并同步预览
+// 缩进代码块没有围栏行，返回 false
 func (a *App) SetCodeBlockLanguage(tab *Tab, sourceLine int, newLang string) bool {
-	if tab == nil {
+	if tab == nil || sourceLine < 1 {
 		return false
 	}
-	src := tab.Editor.Buffer.Snapshot().String()
-	start, end, repl, ok := markdown.ReplaceCodeFenceLanguage(src, sourceLine, newLang)
+	snap := tab.Editor.Buffer.Snapshot()
+	lineIdx := sourceLine - 1
+	if lineIdx >= snap.LineCount() {
+		return false
+	}
+	line := snap.Line(lineIdx)
+	start, end, repl, ok := markdown.ReplaceCodeFenceLanguage(line, 1, newLang)
 	if !ok {
 		return false
 	}
-	if src[start:end] == repl {
+	if line[start:end] == repl {
 		return true
 	}
-	tab.Editor.Buffer.Edit(editor.Edit{Start: start, End: end, Text: repl})
+	lineStart := snap.LineStart(lineIdx)
+	tab.Editor.Buffer.Edit(editor.Edit{Start: lineStart + start, End: lineStart + end, Text: repl})
 	a.SyncTabText(tab)
 	return true
 }

@@ -8,6 +8,17 @@ import (
 	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
+// FileManager 将 MyGo 系统外壳能力适配为 app.FileManager
+type FileManager struct{}
+
+func (FileManager) ActionLabel() string {
+	return FileManagerActionLabel()
+}
+
+func (FileManager) Open(path string, directory bool) error {
+	return OpenInFileManager(path, directory)
+}
+
 func FileManagerActionLabel() string {
 	switch runtime.GOOS {
 	case "darwin":

@@ -31,7 +31,7 @@ func (l *liveReader) formatTypedText(edit editor.Edit) (editor.Edit, int) {
 		return edit, len(edit.Text)
 	}
 	snap := l.st.Buffer.Snapshot()
-	l.projection.read(snap)
+	l.ensureProjection(snap, snap.LineOf(edit.Start))
 	if l.inCode(edit.Start) || l.opaqueBlockAt(snap, edit.Start) {
 		return edit, len(edit.Text)
 	}
