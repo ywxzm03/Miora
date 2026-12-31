@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="resources/icon.png" width="112" alt="Miora" />
+  <img src="resources/icon-rounded.png" width="96" alt="Miora" />
 
   <h1>Miora</h1>
 
