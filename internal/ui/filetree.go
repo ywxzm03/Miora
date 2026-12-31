@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	"github.com/ywxzm03/Miora/internal/workspace"
 )
@@ -356,7 +357,7 @@ func tempSectionDivider(a *app.App) {
 		ui.Row().Label(l10n.T("临时打开 · 重启后清空")).Tooltip(l10n.T("临时打开 · 重启后清空")).Style(
 			s.Align(s.Center), s.NoShrink(true),
 		).Children(func() {
-			ui.Icon(iconHourglass).Style(s.Width(11), s.Height(11), s.TextColor(appPalette.TextMuted))
+			ui.Icon(icons.Hourglass).Style(s.Width(11), s.Height(11), s.TextColor(appPalette.TextMuted))
 		})
 		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(appPalette.Hairline))
 		ui.Show(hovered, func() {
@@ -367,7 +368,7 @@ func tempSectionDivider(a *app.App) {
 				s.Pressed(s.Background(appPalette.PressedBg), s.Scale(0.92)),
 				hoverRevealMotion,
 			).OnClick(a.ClearTempRoots).Children(func() {
-				ui.Icon(iconClose).Style(s.Width(10), s.Height(10))
+				ui.Icon(icons.Close).Style(s.Width(10), s.Height(10))
 			})
 		})
 	})
@@ -404,7 +405,7 @@ func fileRowActions(a *app.App, rowData workspace.FileTreeRow, hovered *ui.Signa
 	if rowData.Section == workspace.SectionNotes {
 		if rowData.IsRoot && rowData.IsDir {
 			ui.Show(showActions, func() {
-				fileRowActionButton(l10n.F("从笔记移除 %s", rowData.Name), l10n.T("从笔记移除"), iconClose, 11, func() {
+				fileRowActionButton(l10n.F("从笔记移除 %s", rowData.Name), l10n.T("从笔记移除"), icons.Close, 11, func() {
 					a.RemoveNoteRoot(rowPath)
 				})
 			})
@@ -421,13 +422,13 @@ func fileRowActions(a *app.App, rowData workspace.FileTreeRow, hovered *ui.Signa
 	}, func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
 			ui.Show(canImport, func() {
-				fileRowActionButton(l10n.F("导入到笔记 %s", rowData.Name), l10n.T("导入到笔记"), iconPlus, 12, func() {
+				fileRowActionButton(l10n.F("导入到笔记 %s", rowData.Name), l10n.T("导入到笔记"), icons.Plus, 12, func() {
 					a.ImportPath(rowPath)
 				})
 			})
 
 			if rowData.IsRoot {
-				fileRowActionButton(l10n.F("从临时打开移除 %s", rowData.Name), l10n.T("从列表移除"), iconClose, 11, func() {
+				fileRowActionButton(l10n.F("从临时打开移除 %s", rowData.Name), l10n.T("从列表移除"), icons.Close, 11, func() {
 					a.RemoveTempRoot(rowPath)
 				})
 			}
@@ -588,7 +589,7 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 					}
 				}).Children(func() {
 					ui.Show(hasChildren, func() {
-						ui.Icon(iconChevronRight).Style(
+						ui.Icon(icons.ChevronRight).Style(
 							s.Width(13),
 							s.Height(13),
 							s.TextColor(appPalette.Chevron),
@@ -604,9 +605,9 @@ func fileRowView(c *ui.Context, a *app.App, row *ui.Store[workspace.FileTreeRow]
 				})
 				ui.Box().Style(s.Width(3), s.Height(1), s.NoShrink(true))
 				if rowData.Section == workspace.SectionTemp {
-					ui.Icon(iconFolderOutline).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.RowSubtitle), s.NoShrink(true))
+					ui.Icon(icons.FolderOutline).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.RowSubtitle), s.NoShrink(true))
 				} else {
-					ui.Icon(iconFolder).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
+					ui.Icon(icons.Folder).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.FolderIcon), s.NoShrink(true))
 				}
 				ui.Box().Style(s.Width(6), s.Height(1), s.NoShrink(true))
 				ui.Show(func() bool { return isRenaming.Is(rowPath) }, func() {
@@ -715,7 +716,7 @@ func fileDocumentIcon(section workspace.Section) {
 	if section == workspace.SectionTemp {
 		st = s.Of(st, s.TextColor(appPalette.RowSubtitle))
 	}
-	ui.Icon(iconDoc).Style(st)
+	ui.Icon(icons.Doc).Style(st)
 }
 
 // drawFileTreeGuides 跟随保留行的分支变化，重新绘制删除后的末尾引导线

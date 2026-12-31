@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/syntax"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/markdownview"
 
 	"github.com/ywxzm03/Miora/internal/l10n"
@@ -137,7 +138,7 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 				s.FontSize(12),
 				s.FontWeight(s.Weight(500)),
 			).Unselectable()
-			ui.Icon(iconChevronDown).Style(s.Width(11), s.Height(11))
+			ui.Icon(icons.ChevronDown).Style(s.Width(11), s.Height(11))
 		})
 
 		codeLanguagePopover(trigger, pickerOpen, filter, currentLang, onSelectLang)
@@ -188,9 +189,9 @@ func codeBlockHeaderView(readCode func() string, currentLang *ui.Signal[string],
 						}).
 						Children(func() {
 							ui.Show(copied, func() {
-								ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.SuccessIcon))
+								ui.Icon(icons.Check).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.SuccessIcon))
 							}, func() {
-								ui.Icon(iconCopy).Style(s.Width(14), s.Height(14))
+								ui.Icon(icons.Copy).Style(s.Width(14), s.Height(14))
 							})
 						})
 				})
@@ -356,7 +357,7 @@ func codeLanguagePopover(
 								)
 							})).Unselectable()
 							if selected {
-								ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextPrimary))
+								ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextPrimary))
 							}
 						})
 						if rowIdx == highlighted.Peek() {

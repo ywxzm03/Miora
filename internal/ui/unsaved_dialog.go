@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
@@ -79,7 +80,7 @@ func unsavedPromptDialog(a *app.App, prompt *app.UnsavedPrompt, panel ui.Element
 							s.Radius(appPalette.CardRadius),
 							s.Background(rowBg),
 						).Children(func() {
-							ui.Icon(iconDoc).Style(
+							ui.Icon(icons.Doc).Style(
 								s.Width(15),
 								s.Height(15),
 								s.TextColor(appPalette.TextMuted),

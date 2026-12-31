@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 	"github.com/ywxzm03/Miora/internal/markdownview"
@@ -2101,10 +2102,10 @@ func (l *liveReader) mount(c *ui.Context, editorEl ui.Element, readerWidth func(
 				kind  liveFormatKind
 				icon  *ui.SVG
 			}{
-				{"加粗", liveFormatBold, iconFormatBold},
-				{"斜体", liveFormatItalic, iconFormatItalic},
-				{"行内代码", liveFormatCode, iconFormatCode},
-				{"删除线", liveFormatStrike, iconFormatStrike},
+				{"加粗", liveFormatBold, icons.FormatBold},
+				{"斜体", liveFormatItalic, icons.FormatItalic},
+				{"行内代码", liveFormatCode, icons.FormatCode},
+				{"删除线", liveFormatStrike, icons.FormatStrike},
 			}
 			for _, tool := range tools {
 				tool := tool

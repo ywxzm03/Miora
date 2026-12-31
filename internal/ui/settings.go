@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	"github.com/ywxzm03/Miora/internal/settings"
 )
@@ -42,9 +43,9 @@ type settingsNavItem struct {
 }
 
 var settingsNavItems = []settingsNavItem{
-	{section: settings.SectionGeneral, label: "通用", icon: iconSliders},
-	{section: settings.SectionShortcuts, label: "快捷键", icon: iconKeyboard},
-	{section: settings.SectionAbout, label: "关于", icon: iconInfo},
+	{section: settings.SectionGeneral, label: "通用", icon: icons.Sliders},
+	{section: settings.SectionShortcuts, label: "快捷键", icon: icons.Keyboard},
+	{section: settings.SectionAbout, label: "关于", icon: icons.Info},
 }
 
 func settingsNavMeta(sec settings.Section) settingsNavItem {
@@ -270,7 +271,7 @@ func settingsContentPaneView(a *app.App) {
 				ui.Show(func() bool {
 					return a.SettingsSection.Get() == settings.SectionShortcuts && a.Settings.Get().HasModifiedShortcuts()
 				}, func() {
-					settingsSecondaryButton(l10n.T("恢复全部默认"), iconReset, a.ResetAllShortcuts)
+					settingsSecondaryButton(l10n.T("恢复全部默认"), icons.Reset, a.ResetAllShortcuts)
 				})
 			})
 		})

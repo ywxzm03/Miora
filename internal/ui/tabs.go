@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
@@ -192,7 +193,7 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 							ui.Box().Label(l10n.T("切换侧边栏")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(func() {
 								a.ToggleSidebarOpen()
 							}).Children(func() {
-								ui.Icon(iconSidebarToggle).Style(s.Width(16), s.Height(16))
+								ui.Icon(icons.SidebarToggle).Style(s.Width(16), s.Height(16))
 							})
 
 							typewriterToggleButton(a)
@@ -208,18 +209,18 @@ func typewriterToggleButton(a *app.App) {
 	ui.Box().Label(l10n.T("切换打字机模式")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleTypewriterMode).Children(func() {
 		ui.DynamicOn(a.TypewriterMode.Get, func(on bool) {
 			if on {
-				ui.Icon(iconTypewriterOn).Style(s.Width(16), s.Height(16))
+				ui.Icon(icons.TypewriterOn).Style(s.Width(16), s.Height(16))
 				return
 			}
-			ui.Icon(iconTypewriterOff).Style(s.Width(16), s.Height(16))
+			ui.Icon(icons.TypewriterOff).Style(s.Width(16), s.Height(16))
 		})
 	})
 }
 
 func immersiveToggleButton(a *app.App, exit bool) {
-	icon := iconImmersiveEnter
+	icon := icons.ImmersiveEnter
 	if exit {
-		icon = iconImmersiveExit
+		icon = icons.ImmersiveExit
 	}
 	ui.Box().Label(l10n.T("切换沉浸模式")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleImmersiveMode).Children(func() {
 		ui.Icon(icon).Style(s.Width(16), s.Height(16))
@@ -304,7 +305,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			s.Justify(s.Center),
 			s.NoShrink(true),
 		).Children(func() {
-			ui.Icon(iconDoc).Style(s.Width(15), s.Height(15))
+			ui.Icon(icons.Doc).Style(s.Width(15), s.Height(15))
 			ui.Show(tab.Dirty, func() {
 				ui.Box().Style(s.Dynamic(func() s.Attr {
 					ring := appPalette.EditorBg
@@ -373,7 +374,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			showCloseIcon := func() bool {
 				return hovered.Get() || closeHovered.Get() || isActive.Is(tab.ID)
 			}
-			ui.Icon(iconClose).Style(
+			ui.Icon(icons.Close).Style(
 				s.Width(11),
 				s.Height(11),
 				ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}}),

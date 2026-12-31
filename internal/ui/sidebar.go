@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
@@ -119,13 +120,13 @@ func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Anim
 		ui.Show(hovered, func() {
 			sidebarHeaderButton(s.Left(10), l10n.T("切换侧栏视图"), a.ToggleSidebarMode, func() {
 				ui.Show(func() bool { return a.SidebarMode.Get() == app.SidebarFiles }, func() {
-					ui.Icon(iconSwitchToOutline).Style(s.Width(17), s.Height(17), s.TextColor(appPalette.HeaderIcon))
+					ui.Icon(icons.SwitchToOutline).Style(s.Width(17), s.Height(17), s.TextColor(appPalette.HeaderIcon))
 				}, func() {
-					ui.Icon(iconSwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(appPalette.OutlineToggleIcon))
+					ui.Icon(icons.SwitchToFiles).Style(s.Width(18), s.Height(18), s.TextColor(appPalette.OutlineToggleIcon))
 				})
 			})
 			sidebarHeaderButton(s.Right(10), l10n.T("搜索"), a.ToggleSearchOpen, func() {
-				ui.Icon(iconSearch).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.HeaderIcon))
+				ui.Icon(icons.Search).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.HeaderIcon))
 			})
 		})
 	})
@@ -173,11 +174,11 @@ func sidebarSearchView(a *app.App) {
 			}).Focus()
 			ui.Row().Style(s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Align(s.Center)).
 				IgnoreInput(true).Children(func() {
-				ui.Icon(iconSearch).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.TextMuted))
+				ui.Icon(icons.Search).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.TextMuted))
 			})
 		})
 		ui.Box().Label(l10n.T("取消搜索")).Role(ui.RoleButton).Style(iconButtonStyle()).OnClick(a.ToggleSearchOpen).Children(func() {
-			ui.Icon(iconClose).Style(s.Width(15), s.Height(15))
+			ui.Icon(icons.Close).Style(s.Width(15), s.Height(15))
 		})
 	})
 }

@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 )
@@ -370,9 +371,9 @@ func (l *liveReader) attachLiveSourcePopover(c *ui.Context, anchor ui.Element, s
 				}).
 				Children(func() {
 					ui.Show(copied, func() {
-						ui.Icon(iconCheck).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.SuccessIcon))
+						ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.SuccessIcon))
 					}, func() {
-						ui.Icon(iconCopy).Style(s.Width(13), s.Height(13))
+						ui.Icon(icons.Copy).Style(s.Width(13), s.Height(13))
 					})
 				})
 		})

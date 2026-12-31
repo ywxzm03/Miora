@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	"github.com/ywxzm03/Miora/internal/settings"
 )
@@ -528,7 +529,7 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 			s.SingleLine(true),
 			s.Ellipsis("..."),
 		)
-		ui.Icon(iconChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
+		ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
 	})
 
 	ui.PopoverBase(trigger, open, func(panel ui.Element) {
@@ -565,7 +566,7 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 				).Focus()
 			ui.Row().Style(s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Align(s.Center)).
 				IgnoreInput(true).Children(func() {
-				ui.Icon(iconSearch).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextMuted))
+				ui.Icon(icons.Search).Style(s.Width(13), s.Height(13), s.TextColor(appPalette.TextMuted))
 			})
 			ui.Show(func() bool { return filter.Get() != "" }, func() {
 				ui.Row().Style(s.Position(s.Absolute), s.Right(5), s.Top(0), s.Bottom(0), s.Align(s.Center)).Children(func() {
@@ -575,7 +576,7 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 						s.TextColor(appPalette.TextMuted),
 						s.Hover(s.Background(appPalette.SelectionBg), s.TextColor(appPalette.TextPrimary)),
 					).OnClick(func() { filter.Set("") }).Children(func() {
-						ui.Icon(iconClose).Style(s.Width(10), s.Height(10))
+						ui.Icon(icons.Close).Style(s.Width(10), s.Height(10))
 					})
 				})
 			})
@@ -624,7 +625,7 @@ func settingsFontPicker(selected *ui.Signal[string], options *ui.Signal[[]string
 							Children(func() {
 								ui.Box().Style(s.Width(13), s.Height(13), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 									if isSelected {
-										ui.Icon(iconCheck).Style(s.Width(12), s.Height(12))
+										ui.Icon(icons.Check).Style(s.Width(12), s.Height(12))
 									}
 								})
 								ui.Text(choice).Style(

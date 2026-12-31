@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/syntax"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/markdownview/internal/l10n"
 )
 
@@ -231,11 +232,6 @@ func codeLabel(lang string) string {
 	return "Code, " + lang
 }
 
-var (
-	copyIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.6V3.2A1.7 1.7 0 0 0 8.8 1.5H4.2A1.7 1.7 0 0 0 2.5 3.2v4.6a1.7 1.7 0 0 0 1.7 1.7h.4"/></svg>`))
-	checkIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`))
-)
-
 // CopyButton makes a button copying the block's code, which shows that it
 // did for two seconds, and waits for a block being written to close.
 func (b *CodeBlockView) CopyButton() ui.Element {
@@ -266,9 +262,9 @@ func (b *CodeBlockView) CopyButton() ui.Element {
 	return btn.Children(func() {
 		size := th.em(0.95)
 		ui.Show(cs.copied, func() {
-			ui.Icon(checkIcon).Style(style.Width(size), style.Height(size))
+			ui.Icon(icons.Check).Style(style.Width(size), style.Height(size))
 		}, func() {
-			ui.Icon(copyIcon).Style(style.Width(size), style.Height(size))
+			ui.Icon(icons.Copy).Style(style.Width(size), style.Height(size))
 		})
 		ui.Text(func() string {
 			if cs.copied.Get() {

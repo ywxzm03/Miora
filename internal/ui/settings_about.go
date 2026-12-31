@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	"github.com/ywxzm03/Miora/internal/settings"
 )
@@ -143,7 +144,7 @@ func aboutGitHubRow(onClick func()) {
 		s.Cursor(s.CursorPointer),
 		s.Hover(s.Background(appPalette.RowHoverBg)),
 	).OnHover(hovered.Set).OnClick(onClick).Children(func() {
-		ui.Icon(iconGitHub).Style(
+		ui.Icon(icons.GitHub).Style(
 			s.Width(18),
 			s.Height(18),
 			s.TextColor(appPalette.TextPrimary),
@@ -161,7 +162,7 @@ func aboutGitHubRow(onClick func()) {
 				s.TextColor(appPalette.RowSubtitle),
 			)
 		})
-		ui.Icon(iconExternalLink).Style(
+		ui.Icon(icons.ExternalLink).Style(
 			s.Width(14),
 			s.Height(14),
 			s.NoShrink(true),

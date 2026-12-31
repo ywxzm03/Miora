@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	"github.com/ywxzm03/Miora/internal/workspace"
 )
@@ -386,15 +387,15 @@ func workspaceDeleteDialog(a *app.App, d *fileTreeDialogs, target fileActionTarg
 			s.Background(cardBg),
 		).Children(func() {
 			if target.IsDir {
-				icon := iconFolder
+				icon := icons.Folder
 				iconColor := appPalette.FolderIcon
 				if target.Section == workspace.SectionTemp {
-					icon = iconFolderOutline
+					icon = icons.FolderOutline
 					iconColor = appPalette.TextMuted
 				}
 				ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(iconColor), s.NoShrink(true))
 			} else {
-				ui.Icon(iconDoc).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
+				ui.Icon(icons.Doc).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
 			}
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 				ui.Text(target.Name).Style(

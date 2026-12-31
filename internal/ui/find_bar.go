@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
@@ -81,9 +82,9 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 				f.ToggleReplace,
 				func() {
 					ui.Show(r, func() {
-						ui.Icon(iconChevronDown).Style(s.Width(14), s.Height(14))
+						ui.Icon(icons.ChevronDown).Style(s.Width(14), s.Height(14))
 					}, func() {
-						ui.Icon(iconChevronRight).Style(s.Width(14), s.Height(14))
+						ui.Icon(icons.ChevronRight).Style(s.Width(14), s.Height(14))
 					})
 				},
 			)
@@ -98,7 +99,7 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 				s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Align(s.Center),
 				s.Cursor(s.CursorDefault),
 			).KeepFocus().OnPointer(func(ui.PointerEvent) {}).Children(func() {
-				ui.Icon(iconSearch).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.TextMuted))
+				ui.Icon(icons.Search).Style(s.Width(14), s.Height(14), s.TextColor(appPalette.TextMuted))
 			})
 
 			ui.Row().Style(
@@ -130,7 +131,7 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 				prevTip,
 				hasMatches,
 				f.Previous,
-				func() { ui.Icon(iconChevronUp).Style(s.Width(14), s.Height(14)) },
+				func() { ui.Icon(icons.ChevronUp).Style(s.Width(14), s.Height(14)) },
 			)
 
 			findBarIconButton(
@@ -138,7 +139,7 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 				nextTip,
 				hasMatches,
 				f.Next,
-				func() { ui.Icon(iconChevronDown).Style(s.Width(14), s.Height(14)) },
+				func() { ui.Icon(icons.ChevronDown).Style(s.Width(14), s.Height(14)) },
 			)
 
 			findBarIconButton(
@@ -146,7 +147,7 @@ func renderEditorFindBar(bar ui.Element, f *editor.FindBar) {
 				l10n.T("关闭"),
 				func() bool { return true },
 				f.Close,
-				func() { ui.Icon(iconClose).Style(s.Width(14), s.Height(14)) },
+				func() { ui.Icon(icons.Close).Style(s.Width(14), s.Height(14)) },
 			)
 		})
 	})

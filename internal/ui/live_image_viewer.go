@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
@@ -163,7 +164,7 @@ func liveImageViewer(title string, src ui.ImageSource) {
 					s.BorderColor(appPalette.PopoverBorder),
 					popoverElevation(),
 				).Children(func() {
-					viewerHUDIconButton(l10n.T("缩小"), iconMinus, func() { zoomCenter(0.8) })
+					viewerHUDIconButton(l10n.T("缩小"), icons.Minus, func() { zoomCenter(0.8) })
 					ui.Box().Role(ui.RoleButton).Label(l10n.T("重置缩放")).Style(
 						s.Height(26), s.MinWidth(52), s.Padding(0, 8), s.Radius(appPalette.PillRadius),
 						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
@@ -175,9 +176,9 @@ func liveImageViewer(title string, src ui.ImageSource) {
 							return fmt.Sprintf("%d%%", int(math.Round(float64(pose.Get().scale)*100)))
 						}).Unselectable().Style(s.FontSize(12), s.FontWeight(s.Weight(500)), s.NoWrap(true))
 					})
-					viewerHUDIconButton(l10n.T("放大"), iconPlus, func() { zoomCenter(1.25) })
+					viewerHUDIconButton(l10n.T("放大"), icons.Plus, func() { zoomCenter(1.25) })
 					ui.Box().Style(s.Width(1), s.Height(14), s.Margin(0, 4), s.Background(appPalette.PopoverSeparator))
-					viewerHUDIconButton(l10n.T("复制图片"), iconCopy, func() { copyLiveImage(c, src) })
+					viewerHUDIconButton(l10n.T("复制图片"), icons.Copy, func() { copyLiveImage(c, src) })
 				})
 			})
 		})

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ywxzm03/Miora/internal/app"
 	"github.com/ywxzm03/Miora/internal/export"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	"github.com/ywxzm03/Miora/internal/settings"
 )
@@ -114,7 +115,7 @@ func fileAddMenu(a *app.App, open *ui.Signal[bool]) {
 	}, ui.PopoverMenuButtonOptions{
 		Open: open, Placement: ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 4},
 	}).Children(func() {
-		ui.Icon(iconPlus).Style(s.Width(15), s.Height(15))
+		ui.Icon(icons.Plus).Style(s.Width(15), s.Height(15))
 	})
 }
 
@@ -156,9 +157,9 @@ func fileRecentMenu(a *app.App, open *ui.Signal[bool]) {
 					return s.Palette.TextMuted
 				}
 				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(8), s.Padding(3, 0)).Children(func() {
-					icon := iconDoc
+					icon := icons.Doc
 					if isDir {
-						icon = iconFolder
+						icon = icons.Folder
 					}
 					ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(muted), s.NoShrink(true))
 					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
@@ -191,7 +192,7 @@ func recentRemoveButton(path string, color func() s.Color, onRemove func()) {
 				s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
 				s.Radius(6), s.Cursor(s.CursorPointer), s.Background(s.RGBA(127, 127, 127, 0.16)),
 			).OnClick(onRemove).Children(func() {
-				ui.Icon(iconClose).Style(s.Width(12), s.Height(12), s.TextColor(color))
+				ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(color))
 			})
 		})
 	})
@@ -225,7 +226,7 @@ func fileActionsMenu(a *app.App, open *ui.Signal[bool]) {
 	}, ui.PopoverMenuButtonOptions{
 		Open: open, Placement: ui.Placement{Side: ui.SideTop, Align: s.End, Offset: 4},
 	}).Children(func() {
-		ui.Icon(iconFileActions).Style(s.Width(15), s.Height(15))
+		ui.Icon(icons.FileActions).Style(s.Width(15), s.Height(15))
 	})
 }
 

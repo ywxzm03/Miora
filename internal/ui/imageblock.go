@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	mdxmd "github.com/ywxzm03/Miora/internal/markdown"
 	"github.com/ywxzm03/Miora/internal/media"
@@ -206,7 +207,7 @@ func renderLoadingImage(item mdxmd.ImageItem) {
 			s.BorderColor(appPalette.BorderSubtle),
 		).
 		Children(func() {
-			ui.Icon(iconImage).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted))
+			ui.Icon(icons.Image).Style(s.Width(15), s.Height(15), s.TextColor(appPalette.TextMuted))
 			ui.Text(caption).Style(s.FontSize(12.5), s.TextColor(appPalette.TextMuted)).Unselectable()
 		})
 }
@@ -231,7 +232,7 @@ func renderFailedImage(item mdxmd.ImageItem, canRetry bool, onRetry func()) {
 			s.BorderColor(appPalette.ButtonBorder),
 		).
 		Children(func() {
-			ui.Icon(iconImageBroken).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
+			ui.Icon(icons.ImageBroken).Style(s.Width(16), s.Height(16), s.TextColor(appPalette.TextMuted), s.NoShrink(true))
 			ui.Column().Style(s.Gap(2), s.MinWidth(0)).Children(func() {
 				ui.Text(title).Style(
 					s.FontSize(12.5),

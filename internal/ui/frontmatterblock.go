@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/syntax"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/markdownview"
 )
 
@@ -109,7 +110,7 @@ func frontmatterBlockView(format, body string, th *markdown.Theme) {
 }
 
 func disclosureChevron(open *ui.Signal[bool], color s.Color) {
-	ui.Icon(iconChevronRight).Style(
+	ui.Icon(icons.ChevronRight).Style(
 		s.Width(13),
 		s.Height(13),
 		s.NoShrink(true),

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/icons"
 	"github.com/ywxzm03/Miora/internal/l10n"
 	"github.com/ywxzm03/Miora/internal/settings"
 )
@@ -132,7 +133,7 @@ func shortcutRowView(
 					stopRecording()
 					_ = a.ResetShortcut(spec.ID)
 				}).Children(func() {
-					ui.Icon(iconReset).Style(s.Width(13), s.Height(13))
+					ui.Icon(icons.Reset).Style(s.Width(13), s.Height(13))
 				})
 			})
 
@@ -160,7 +161,7 @@ func shortcutRowView(
 					ui.Show(isRecording, func() {
 						ui.Text(l10n.T("无快捷键")).Style(s.FontSize(12), s.FontWeight(s.Weight(500)), s.NoWrap(true))
 					}, func() {
-						ui.Icon(iconClose).Style(s.Width(12), s.Height(12))
+						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12))
 					})
 				})
 			})
