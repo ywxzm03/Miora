@@ -35,12 +35,24 @@ jobs:
           cache-dependency-path: |
             go.sum
             third_party/mygo-editor/go.sum
+      - name: Verify update signing key
+        shell: bash
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "::error::MYGO_UPDATER_PRIVATE_KEY secret is required to sign auto-updates"
+            exit 1
+          fi
       - name: Install NSIS
         if: matrix.name == 'Windows'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nsis
       - name: Build packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: go tool mygo build -platform "${{ matrix.platform }}" -version "$GITHUB_REF_NAME" ${{ matrix.args }}
       - name: Collect release assets
         shell: bash
@@ -49,27 +61,47 @@ jobs:
           shopt -s nullglob
           case "${{ matrix.name }}" in
             macOS)
-              files=(build/darwin-arm64/*.dmg build/darwin-amd64/*.dmg)
-              expected=2
+              targets=(darwin-arm64 darwin-amd64)
+              pkg_patterns=("*.dmg")
               ;;
             Windows)
-              files=(build/windows-amd64/*-setup-*.exe build/windows-arm64/*-setup-*.exe)
-              expected=2
+              targets=(windows-amd64 windows-arm64)
+              pkg_patterns=("*-setup-*.exe")
               ;;
             Linux)
-              files=(
-                build/linux-amd64/*.deb build/linux-amd64/*.rpm build/linux-amd64/*.tar.gz
-                build/linux-arm64/*.deb build/linux-arm64/*.rpm build/linux-arm64/*.tar.gz
-              )
-              expected=6
+              targets=(linux-amd64 linux-arm64)
+              pkg_patterns=("*.deb" "*.rpm")
               ;;
           esac
-          if [ "${#files[@]}" -ne "$expected" ]; then
-            echo "::error::expected $expected release files for ${{ matrix.name }}, got ${#files[@]}"
-            ls -la build/* || true
-            exit 1
-          fi
-          cp "${files[@]}" dist/
+          for target in "${targets[@]}"; do
+            out="build/$target"
+            for pattern in "${pkg_patterns[@]}"; do
+              matches=("$out"/$pattern)
+              if [ "${#matches[@]}" -ne 1 ] || [ ! -s "${matches[0]}" ]; then
+                echo "::error::expected 1 package matching $out/$pattern, got ${#matches[@]}"
+                ls -la "$out" || true
+                exit 1
+              fi
+              cp "${matches[0]}" dist/
+            done
+            archives=("$out"/*-"$target".tar.gz)
+            manifest="$out/update-$target.json"
+            deltas=("$out"/*-"$target".delta)
+            if [ "${#archives[@]}" -ne 1 ] || [ ! -s "${archives[0]}" ]; then
+              echo "::error::expected signed update archive matching $out/*-$target.tar.gz"
+              ls -la "$out" || true
+              exit 1
+            fi
+            if [ ! -s "$manifest" ]; then
+              echo "::error::expected signed update manifest $manifest"
+              ls -la "$out" || true
+              exit 1
+            fi
+            cp "${archives[0]}" "$manifest" dist/
+            if [ "${#deltas[@]}" -gt 0 ]; then
+              cp "${deltas[@]}" dist/
+            fi
+          done
           ls -lh dist/
       - uses: actions/upload-artifact@v7
         with:
@@ -97,6 +129,31 @@ jobs:
           cp "miora-${ver}-arm64.dmg" "miora-macos-arm64.dmg"
           cp "miora-setup-${ver}-amd64.exe" "miora-windows-amd64.exe"
           cp "miora-${ver}-linux-amd64.tar.gz" "miora-linux-amd64.tar.gz"
+      - name: Verify update manifests
+        shell: bash
+        run: |
+          cd release-assets
+          manifests=(
+            update-darwin-arm64.json
+            update-darwin-amd64.json
+            update-windows-amd64.json
+            update-windows-arm64.json
+            update-linux-amd64.json
+            update-linux-arm64.json
+          )
+          for manifest in "${manifests[@]}"; do
+            if [ ! -s "$manifest" ]; then
+              echo "::error::missing update manifest $manifest"
+              exit 1
+            fi
+            while IFS= read -r url; do
+              asset="${url##*/}"
+              if [ ! -s "$asset" ]; then
+                echo "::error::manifest $manifest references missing asset $asset"
+                exit 1
+              fi
+            done < <(jq -r '.url, (.deltas // [] | .[].url)' "$manifest")
+          done
       - name: Generate SHA256SUMS
         run: |
           cd release-assets
@@ -106,6 +163,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          shopt -s nullglob
           tag="$GITHUB_REF_NAME"
           extra_args=()
           if [[ "$tag" == *-* ]]; then
@@ -120,6 +178,18 @@ jobs:
               --generate-notes \
               "${extra_args[@]}"
           fi
-          gh release upload "$tag" release-assets/* \
+          # 先上传安装包、更新归档与增量补丁，最后上传 update-*.json 清单，避免客户端读到指向缺失文件的清单
+          payloads=()
+          manifests=()
+          for file in release-assets/*; do
+            case "$(basename "$file")" in
+              update-*.json) manifests+=("$file") ;;
+              *) payloads+=("$file") ;;
+            esac
+          done
+          gh release upload "$tag" "${payloads[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+          gh release upload "$tag" "${manifests[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
