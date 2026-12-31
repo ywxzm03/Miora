@@ -7,8 +7,9 @@ import (
 	"github.com/ywxzm03/Miora/internal/l10n"
 )
 
-// workspaceEmptyView 在所有标签关闭时显示空画布、# 水印与极简快捷键提示
+// workspaceEmptyView 在所有标签关闭时显示空画布、品牌图标水印与极简快捷键提示
 func workspaceEmptyView() {
+	c := ui.Current()
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
@@ -18,10 +19,11 @@ func workspaceEmptyView() {
 		s.Padding(0, 0, 36, 0),
 		s.Background(appPalette.EditorBg),
 	).Children(func() {
-		ui.Icon(iconEmptyHash).Style(
-			s.Width(72),
-			s.Height(72),
-			s.TextColor(s.LightDark(s.RGBA(44, 44, 49, 0.09), s.RGBA(250, 250, 250, 0.08))),
+		ui.Image(func() ui.ImageSource {
+			return brandWatermarkBitmap(c.Theme().Dark)
+		}).Fit(ui.Contain).Style(
+			s.Width(88),
+			s.Height(88),
 		)
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(18), s.Opacity(0.72)).Children(func() {
