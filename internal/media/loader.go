@@ -20,7 +20,7 @@ import (
 const (
 	defaultMaxMemoryBytes = 16 << 20
 	defaultMaxRemoteBytes = 25 << 20
-	defaultMaxConcurrency = 6
+	defaultMaxConcurrency = 2
 	defaultHTTPTimeout    = 15 * time.Second
 	defaultUserAgent      = "Miora/1.0 (+https://github.com/miora)"
 )

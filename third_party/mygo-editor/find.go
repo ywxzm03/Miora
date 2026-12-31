@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unsafe"
 )
 
 // finder is an editor's find bar and its matches, as Zed's buffer
@@ -303,9 +304,20 @@ func (f *finder) scanStream(ed *editor, found func(m diffRange) bool) {
 	}
 
 	q := f.query
-	var qBytes []byte
+	var (
+		qBytes     []byte
+		q0Lower    byte
+		q0Upper    byte
+		q0HasCase  bool
+	)
 	if !f.caseSens {
 		qBytes = []byte(asciiLower(f.query))
+		q0Lower = qBytes[0]
+		q0Upper = q0Lower
+		if q0Lower >= 'a' && q0Lower <= 'z' {
+			q0Upper = q0Lower - 32
+			q0HasCase = true
+		}
 	}
 	extra := ed.wordChars()
 	keep := func(line string, lineOff, a, b int) bool {
@@ -325,7 +337,7 @@ func (f *finder) scanStream(ed *editor, found func(m diffRange) bool) {
 
 	var (
 		lowerBuf []byte
-		pending  strings.Builder
+		pending  []byte
 		lineOff  int
 		hIdx     int
 		stopped  bool
@@ -356,13 +368,24 @@ func (f *finder) scanStream(ed *editor, found func(m diffRange) bool) {
 				at = b
 			}
 		}
-		if cap(lowerBuf) < len(line) {
-			lowerBuf = make([]byte, len(line))
-		} else {
-			lowerBuf = lowerBuf[:len(line)]
+		// SIMD 首字节预过滤：绝大多数不含首字符的行免去整行小写化
+		first := strings.IndexByte(line, q0Lower)
+		if q0HasCase {
+			if u := strings.IndexByte(line, q0Upper); u >= 0 && (first < 0 || u < first) {
+				first = u
+			}
 		}
-		for i := 0; i < len(line); i++ {
-			c := line[i]
+		if first < 0 || len(line)-first < len(qBytes) {
+			return true
+		}
+		tail := line[first:]
+		if cap(lowerBuf) < len(tail) {
+			lowerBuf = make([]byte, len(tail))
+		} else {
+			lowerBuf = lowerBuf[:len(tail)]
+		}
+		for i := 0; i < len(tail); i++ {
+			c := tail[i]
 			if c >= 'A' && c <= 'Z' {
 				c += 32
 			}
@@ -373,11 +396,11 @@ func (f *finder) scanStream(ed *editor, found func(m diffRange) bool) {
 			if i < 0 {
 				return true
 			}
-			a, b := at+i, at+i+len(qBytes)
+			a, b := first+at+i, first+at+i+len(qBytes)
 			if keep(line, off, a, b) && !found(diffRange{off + a, off + b}) {
 				return false
 			}
-			at = b
+			at += i + len(qBytes)
 		}
 	}
 
@@ -385,14 +408,14 @@ func (f *finder) scanStream(ed *editor, found func(m diffRange) bool) {
 		for len(chunk) > 0 {
 			nl := strings.IndexByte(chunk, '\n')
 			if nl < 0 {
-				pending.WriteString(chunk)
+				pending = append(pending, chunk...)
 				break
 			}
 			var line string
-			if pending.Len() > 0 {
-				pending.WriteString(chunk[:nl])
-				line = pending.String()
-				pending.Reset()
+			if len(pending) > 0 {
+				pending = append(pending, chunk[:nl]...)
+				line = unsafe.String(unsafe.SliceData(pending), len(pending))
+				pending = pending[:0]
 			} else {
 				line = chunk[:nl]
 			}
@@ -405,8 +428,8 @@ func (f *finder) scanStream(ed *editor, found func(m diffRange) bool) {
 		}
 		return true
 	})
-	if !stopped && pending.Len() > 0 {
-		scanLine(pending.String(), lineOff)
+	if !stopped && len(pending) > 0 {
+		scanLine(unsafe.String(unsafe.SliceData(pending), len(pending)), lineOff)
 	}
 }
 

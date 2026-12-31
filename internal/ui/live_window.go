@@ -3,6 +3,7 @@ package ui
 import (
 	"sort"
 	"strings"
+	"unsafe"
 
 	"github.com/egoist/mygo/mdxeditor"
 
@@ -67,7 +68,7 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 		mathFrom      int
 		lineNum       int
 		lineOff       int
-		pending       strings.Builder
+		pending       []byte
 		pendingBlanks []pendingBlank
 	)
 
@@ -179,20 +180,20 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 			}
 		}
 
-		// 按块流式切行并直接提交基础样式与行起点，消除中间样式切片与二次全篇扫描
+		// 按块流式切行并直接提交基础样式与行起点，复用字节缓冲避免跨块分配
 		snap.Chunks(0, snap.Len(), func(chunk string) bool {
 			for len(chunk) > 0 {
 				nl := strings.IndexByte(chunk, '\n')
 				if nl < 0 {
-					pending.WriteString(chunk)
+					pending = append(pending, chunk...)
 					break
 				}
-				if pending.Len() > 0 {
-					pending.WriteString(chunk[:nl])
-					raw := pending.String()
+				if len(pending) > 0 {
+					pending = append(pending, chunk[:nl]...)
+					raw := unsafe.String(unsafe.SliceData(pending), len(pending))
 					processLine(raw, lineOff)
 					lineOff += len(raw) + 1
-					pending.Reset()
+					pending = pending[:0]
 				} else {
 					raw := chunk[:nl]
 					processLine(raw, lineOff)
@@ -202,8 +203,12 @@ func buildLiveDocIndex(snap editor.Snapshot, th *markdownview.Theme, st *editor.
 			}
 			return true
 		})
-		if pending.Len() > 0 || lineNum < n {
-			processLine(pending.String(), lineOff)
+		if len(pending) > 0 || lineNum < n {
+			raw := ""
+			if len(pending) > 0 {
+				raw = unsafe.String(unsafe.SliceData(pending), len(pending))
+			}
+			processLine(raw, lineOff)
 		}
 	})
 

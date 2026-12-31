@@ -1055,6 +1055,7 @@ func (st *State) ReleaseRenderCache() {
 	}
 	v := &st.ed.view
 	v.lines.m = nil
+	v.linePool = nil
 	v.shaped = shapeCache{}
 	v.styleViews = nil
 	v.lineStarts = nil

@@ -164,16 +164,17 @@ func readerTopEdgeFade(immersive *ui.Animated, scrollY func() float32) {
 	fadeHeight := func() float32 {
 		return readerTopFadeHeightFor(immersive.Get(), c.Size().Get().Height)
 	}
-	opacity := func() float32 {
+	// 用 Memo 缓存饱和后的透明度，避免离开顶部后每次滚轮都触发顶栏渐隐节点重算
+	opacity := ui.NewMemo(func() float32 {
 		return readerTopFadeOpacity(immersive.Get(), c.Size().Get().Height, scrollY())
-	}
+	})
 	ui.Show(func() bool {
-		return opacity() > 0 && !c.Preferences().ReduceTransparency
+		return opacity.Get() > 0 && !c.Preferences().ReduceTransparency
 	}, func() {
 		ui.Box().Style(
 			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(fadeHeight),
 			s.ZIndex(1),
-			s.Opacity(opacity),
+			s.Opacity(opacity.Get),
 			ui.GradientFill(ui.LinearGradient{
 				From: appPalette.EditorBg, To: appPalette.EditorBg.Alpha(0), Angle: 180,
 			}),

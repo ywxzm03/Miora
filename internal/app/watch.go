@@ -78,6 +78,22 @@ func (a *App) handleDirWatchEvent(dir string) {
 			if a.ctx.Err() != nil {
 				return
 			}
+			// 先以轻量 Stat 过滤自身保存与未变动的同目录标签，避免大文档重复整篇读盘
+			if stamp, serr := fileio.StatFile(item.path); serr == nil {
+				if stamp.Same(item.saved.stamp) {
+					continue
+				}
+			} else if errors.Is(serr, os.ErrNotExist) {
+				a.post(func() {
+					tab := item.tab
+					if tab.Path != item.path || a.TabByID(tab.ID) != tab || tab.saving {
+						return
+					}
+					tab.Conflict.Set(ConflictDeleted)
+					tab.Dirty.Set(true)
+				})
+				continue
+			}
 			res, err := fileio.ReadFile(item.path)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {

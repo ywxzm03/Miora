@@ -92,7 +92,7 @@ func (m *MathRenderer) ensureMathLocked() (*untie.Renderer, error) {
 	}
 	m.mathRenderer, m.mathErr = untie.NewRenderer(fonts, untie.RendererOptions{
 		DefaultStyle: untie.Style{Size: 16},
-		CacheEntries: 0,
+		CacheEntries: 128,
 	})
 	return m.mathRenderer, m.mathErr
 }
@@ -206,7 +206,7 @@ func loadCJKMathRenderer(candidates []systemFontCandidate) *untie.Renderer {
 		}
 		r, err := untie.NewRenderer(fonts, untie.RendererOptions{
 			DefaultStyle: untie.Style{Size: 16},
-			CacheEntries: 0,
+			CacheEntries: 128,
 		})
 		if err == nil {
 			return r
@@ -339,9 +339,18 @@ func (m *MathRenderer) Render(tex string, displayMode bool, fontSize float32) (*
 		}
 	}
 
-	// 2. 纯数学公式走轻量 STIX 渲染器；若检测到缺字再补用 CJK 回退
+	// 2. 纯数学公式优先复用已预热的渲染器（避免同一文档内 STIX 字体重复解析），否则按需加载轻量 STIX
 	m.mu.Lock()
-	base, err := m.ensureMathLocked()
+	var base *untie.Renderer
+	var err error
+	if m.mathRenderer != nil {
+		base = m.mathRenderer
+	} else if m.cjkRenderer != nil {
+		base = m.cjkRenderer
+		m.bumpCJKIdleLocked()
+	} else {
+		base, err = m.ensureMathLocked()
+	}
 	m.mu.Unlock()
 	if err != nil {
 		return nil, err

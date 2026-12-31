@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/egoist/mygo/internal/rope"
 	"github.com/egoist/mygo/internal/text"
@@ -25,9 +26,10 @@ type view struct {
 	text       rope.Text
 	version    uint64
 	hl         Highlighter // the buffer's, as of the last frame
-	hlGen      int         // counts the highlighters the view had
-	readOnly   bool
-	lineStarts []int
+	hlGen        int  // counts the highlighters the view had
+	readOnly     bool
+	isStyleChild bool // 样式子视图仅负责单行排版，不维护全篇 heights/wraps 表
+	lineStarts   []int
 
 	font       Font
 	style      text.Style
@@ -42,6 +44,8 @@ type view struct {
 	wrapWidth  float32
 	scale      float32
 	theme      *Theme
+	baseTheme  *Theme
+	lineColor  style.Color
 	// sys is the text system of the window the editor draws in, which
 	// build sets of the context each frame: a Tester's window shapes
 	// apart from the others' shared system (#1722). A view styled before
@@ -84,8 +88,9 @@ type view struct {
 	rowsRepls            uint64
 	blocksStale          bool
 
-	lines  lineCache
-	shaped shapeCache
+	lines    lineCache
+	linePool []*lineLayout
+	shaped   shapeCache
 	// laidOut counts the lines laid out anew, for tests' budgets.
 	laidOut int
 	widths  charWidths
@@ -484,7 +489,7 @@ func (v *view) setStyle(f Font, lineHeight, scale float32, tabSize int) {
 	v.measured.reset()
 	v.lines.m = nil
 	v.stylesDirty = true
-	if v.wrap {
+	if v.wrap && !v.isStyleChild {
 		v.heights.wraps.reset(v.text.LineCount(), true)
 		v.wrapAt = 0
 	}
@@ -514,6 +519,8 @@ func (v *view) setTheme(ct *Theme) {
 		v.measured.reset()
 	}
 	for key, child := range v.styleViews {
+		child.baseTheme = ct
+		child.lineColor = key.color
 		child.setTheme(ct.withLineColor(key.color))
 	}
 }
@@ -526,9 +533,11 @@ func (v *view) setWrap(on bool, width float32) {
 	}
 	v.wrap, v.wrapWidth = on, width
 	v.stylesDirty = true
-	v.heights.wraps.reset(v.text.LineCount(), on)
-	v.heights.dirty = true
-	v.wrapAt = 0
+	if !v.isStyleChild {
+		v.heights.wraps.reset(v.text.LineCount(), on)
+		v.heights.dirty = true
+		v.wrapAt = 0
+	}
 	v.lines.m = nil
 	v.measured.reset()
 }
@@ -599,7 +608,7 @@ func (v *view) sync(moved func(cs []change)) {
 	for _, cs := range changes {
 		for _, c := range cs {
 			// Lines from the change's first are measured anew.
-			v.heights.wraps.splice(c.newLine, c.oldEndLine-c.oldLine+1, c.newEndLine-c.newLine+1)
+			v.heights.spliceWrapRows(c.newLine, c.oldEndLine-c.oldLine+1, c.newEndLine-c.newLine+1)
 			v.measured.splice(c.newLine, c.oldEndLine-c.oldLine+1, c.newEndLine-c.newLine+1)
 			v.wrapAt = min(v.wrapAt, c.newLine)
 		}
@@ -658,11 +667,13 @@ func (v *view) moveLines(cs []change) {
 			to = n + delta
 		}
 		if !keep {
+			v.releaseLine(l)
 			continue
 		}
 		// 同步平移编辑点之后保留行的替换偏移，免去整屏 30+ 未改动行重建布局与字形塑形
 		if len(l.reps) > 0 && n > cs[0].oldEndLine {
 			if !single {
+				v.releaseLine(l)
 				continue
 			}
 			for i := range l.reps {
@@ -728,6 +739,46 @@ func (v *view) followHighlighter() Highlighter {
 	return hl
 }
 
+func (v *view) acquireLine(n int) *lineLayout {
+	if k := len(v.linePool); k > 0 {
+		l := v.linePool[k-1]
+		v.linePool[k-1] = nil
+		v.linePool = v.linePool[:k-1]
+		l.n = n
+		l.used = v.lines.frame
+		l.owner = v
+		l.rowHeight = v.lineHeight
+		l.ascent = v.ascent
+		l.descent = v.descent
+		l.width = 0
+		l.exact = false
+		return l
+	}
+	return &lineLayout{n: n, used: v.lines.frame, owner: v, rowHeight: v.lineHeight, ascent: v.ascent, descent: v.descent}
+}
+
+func (v *view) releaseLine(l *lineLayout) {
+	if l == nil || len(v.linePool) >= 16 {
+		return
+	}
+	clear(l.reps)
+	l.reps = l.reps[:0]
+	for i := range l.rows {
+		clear(l.rows[i].pieces)
+		l.rows[i].pieces = nil
+	}
+	l.rows = l.rows[:0]
+	l.segs = l.segs[:0]
+	l.toks = l.toks[:0]
+	l.faces = l.faces[:0]
+	l.text = ""
+	l.disp = ""
+	l.owner = nil
+	l.width = 0
+	l.exact = false
+	v.linePool = append(v.linePool, l)
+}
+
 // line returns line n laid out.
 func (v *view) line(n int) *lineLayout {
 	// A styled line, as its style's view lays it out.
@@ -738,7 +789,7 @@ func (v *view) line(n int) *lineLayout {
 			// Its tokens are a guess: frames go on until they are known.
 			v.approx, child.approx = true, false
 		}
-		v.heights.wraps.set(n, len(l.rows))
+		v.heights.setWrapRows(n, len(l.rows))
 		v.measured.set(n, l.width)
 		return l
 	}
@@ -755,6 +806,7 @@ func (v *view) line(n int) *lineLayout {
 				v.faceScratch = v.facesOf(l, v.faceScratch[:0])
 				if !slices.Equal(v.faceScratch, l.faces) {
 					delete(v.lines.m, n)
+					v.releaseLine(l)
 					v.measured.forget(n, n)
 					return v.line(n)
 				}
@@ -763,16 +815,17 @@ func (v *view) line(n int) *lineLayout {
 		return l
 	}
 	v.laidOut++
-	l := &lineLayout{n: n, used: v.lines.frame, owner: v, rowHeight: v.lineHeight, ascent: v.ascent, descent: v.descent}
+	l := v.acquireLine(n)
 	l.start = v.text.LineStart(n)
 	l.text = v.text.Slice(l.start, v.text.LineEnd(n))
-	l.toks, l.exact = v.tokens(n, l.text, nil)
+	l.toks, l.exact = v.tokens(n, l.text, l.toks[:0])
 	v.display(l)
 	v.ellipsizeTrailing(l)
+	l.faces = l.faces[:0]
 	if v.styled || len(l.reps) > 0 {
 		v.faceScratch = v.facesOf(l, v.faceScratch[:0])
 		if len(v.faceScratch) > 0 {
-			l.faces = slices.Clone(v.faceScratch)
+			l.faces = append(l.faces, v.faceScratch...)
 		}
 	}
 	v.layoutRows(l)
@@ -1016,7 +1069,7 @@ func (v *view) display(l *lineLayout) {
 	l.reps = v.replsInBuf(l.start, l.start+len(s), l.reps[:0])
 	l.segs = l.segs[:0]
 	if strings.IndexByte(s, '\t') < 0 && len(inl) == 0 && len(l.reps) == 0 {
-		l.disp, l.segs = s, nil
+		l.disp = s
 		return
 	}
 	l.segs = slices.Grow(l.segs, 2*(len(l.reps)+len(inl))+1)
@@ -1118,7 +1171,7 @@ func (v *view) inlaysIn(a, b int) []inlay {
 // offset at an inlay after it, and one inside a replacement after what it
 // shows, else before.
 func (l *lineLayout) toDisp(col int, after bool) int {
-	if l.segs == nil {
+	if len(l.segs) == 0 {
 		return col
 	}
 	out := len(l.disp)
@@ -1170,7 +1223,7 @@ func segLen(l *lineLayout, i int) int {
 // fromDisp maps a displayed byte to the byte of the line, the nearest
 // edge for a byte inside a tab or an inlay.
 func (l *lineLayout) fromDisp(d int) int {
-	if l.segs == nil {
+	if len(l.segs) == 0 {
 		return min(d, len(l.text))
 	}
 	i := sort.Search(len(l.segs), func(i int) bool { return l.segs[i].disp > d }) - 1
@@ -1289,8 +1342,8 @@ func (v *view) layoutRows(l *lineLayout) {
 		l.width = max(l.width, row.indent+row.width)
 		from = to
 	}
-	if v.wrap {
-		v.heights.wraps.set(l.n, len(l.rows))
+	if v.wrap && !v.isStyleChild {
+		v.heights.setWrapRows(l.n, len(l.rows))
 	}
 }
 
@@ -1659,28 +1712,33 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 		}
 		// 空行无 inlay 与替换项时必然只有 1 行，避免为数万空样式行触发完整 v.line 布局与高亮
 		if len(s) == 0 && (!hasInlays || len(v.inlaysIn(at, at)) == 0) && (!hasRepls || !v.hasReplsIn(at, at)) {
-			w.set(i, 1)
+			v.heights.setWrapRows(i, 1)
 			return
 		}
+		targetView := v
 		if hasLineStyle(i) {
-			v.line(i)
-			return
+			tpl := v.stylePalette[styles[styleIdx].style]
+			if tpl.NoWrap {
+				v.heights.setWrapRows(i, 1)
+				return
+			}
+			targetView = v.styledView(tpl.forLine(i))
 		}
 		disp := s
 		var faces []faceRun
 		if strings.IndexByte(s, '\t') >= 0 || (hasInlays && len(v.inlaysIn(at, at+len(s))) > 0) || (hasRepls && v.hasReplsIn(at, at+len(s))) {
 			l := &lineLayout{n: i, start: at, text: s}
-			v.display(l)
+			targetView.display(l)
 			disp = l.disp
 			if len(l.reps) > 0 {
 				// The widths of the elements replacements show.
-				faces = v.facesOf(l, nil)
+				faces = targetView.facesOf(l, nil)
 			}
 		}
-		w.set(i, v.countWrapRows(disp, faces))
+		v.heights.setWrapRows(i, targetView.countWrapRows(disp, faces))
 	}
-	// 按块流式切行遍历 [from, to)，避免 rope.EachLine 为每行拷贝新 string
-	var pending strings.Builder
+	// 复用字节缓冲切行遍历 [from, to)，消除 strings.Builder.Reset 跨块分配
+	var pending []byte
 	streamLines := func(from, to int, fn func(i, at int, s string) bool) {
 		if from >= to {
 			return
@@ -1689,20 +1747,20 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 		endOff := v.text.LineEnd(to - 1)
 		lineIdx := from
 		lineAt := startOff
-		pending.Reset()
+		pending = pending[:0]
 		stopped := false
 		v.text.Chunks(startOff, endOff, func(chunk string) bool {
 			for len(chunk) > 0 {
 				nl := strings.IndexByte(chunk, '\n')
 				if nl < 0 {
-					pending.WriteString(chunk)
+					pending = append(pending, chunk...)
 					return true
 				}
 				var line string
-				if pending.Len() > 0 {
-					pending.WriteString(chunk[:nl])
-					line = pending.String()
-					pending.Reset()
+				if len(pending) > 0 {
+					pending = append(pending, chunk[:nl]...)
+					line = unsafe.String(unsafe.SliceData(pending), len(pending))
+					pending = pending[:0]
 				} else {
 					line = chunk[:nl]
 				}
@@ -1717,7 +1775,11 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 			return true
 		})
 		if !stopped && lineIdx < to {
-			fn(lineIdx, lineAt, pending.String())
+			line := ""
+			if len(pending) > 0 {
+				line = unsafe.String(unsafe.SliceData(pending), len(pending))
+			}
+			fn(lineIdx, lineAt, line)
 		}
 	}
 	// Those around near first, so what shows is right at once.
@@ -1738,6 +1800,10 @@ func (v *view) measureWraps(near int, budget time.Duration) bool {
 				return true
 			})
 		}
+	}
+	if w.known >= n {
+		v.wrapAt = n
+		return true
 	}
 	count, bytes := 0, 0
 	for v.wrapAt < n {

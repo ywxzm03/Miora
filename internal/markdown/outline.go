@@ -3,6 +3,7 @@ package markdown
 import (
 	"sort"
 	"strings"
+	"unsafe"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -43,18 +44,18 @@ func ParseOutline(src string, version uint64) OutlineIndex {
 func ParseOutlineChunks(totalBytes int, chunks func(func(string) bool), version uint64) OutlineIndex {
 	if totalBytes >= 32*1024 {
 		return parseOutlineFastIter(func(yield func(string) bool) {
-			var pending strings.Builder
+			var pending []byte
 			chunks(func(chunk string) bool {
 				for len(chunk) > 0 {
 					nl := strings.IndexByte(chunk, '\n')
 					if nl < 0 {
-						pending.WriteString(chunk)
+						pending = append(pending, chunk...)
 						return true
 					}
-					if pending.Len() > 0 {
-						pending.WriteString(chunk[:nl])
-						line := pending.String()
-						pending.Reset()
+					if len(pending) > 0 {
+						pending = append(pending, chunk[:nl]...)
+						line := unsafe.String(unsafe.SliceData(pending), len(pending))
+						pending = pending[:0]
 						if !yield(line) {
 							return false
 						}
@@ -65,8 +66,8 @@ func ParseOutlineChunks(totalBytes int, chunks func(func(string) bool), version 
 				}
 				return true
 			})
-			if pending.Len() > 0 {
-				yield(pending.String())
+			if len(pending) > 0 {
+				yield(unsafe.String(unsafe.SliceData(pending), len(pending)))
 			}
 		}, version)
 	}
@@ -145,7 +146,7 @@ func parseOutlineFastIter(forEachLine func(func(string) bool), version uint64) O
 		htmlTag      string
 		htmlDepth    int
 		prevLineNum  int
-		prevPara     string
+		prevParaBuf  []byte
 		prevParaOpen bool
 		prevBlank    = true
 		lineNum      = 0
@@ -317,7 +318,7 @@ func parseOutlineFastIter(forEachLine func(func(string) bool), version uint64) O
 				idx.Items = append(idx.Items, HeadingItem{
 					Ordinal:    len(idx.Items),
 					Level:      level,
-					Text:       plainHeading(prevPara),
+					Text:       plainHeading(unsafe.String(unsafe.SliceData(prevParaBuf), len(prevParaBuf))),
 					SourceLine: prevLineNum,
 				})
 				prevParaOpen = false
@@ -326,13 +327,14 @@ func parseOutlineFastIter(forEachLine func(func(string) bool), version uint64) O
 			}
 		}
 
-		// 普通段落首行记录（供 Setext 判断）
+		// 普通段落首行记录（供 Setext 判断），复用缓冲避免跨块切片别名与多行拼接分配
 		if !prevParaOpen {
-			prevPara = trimmed
+			prevParaBuf = append(prevParaBuf[:0], trimmed...)
 			prevLineNum = lineNum
 			prevParaOpen = true
 		} else {
-			prevPara += " " + trimmed
+			prevParaBuf = append(prevParaBuf, ' ')
+			prevParaBuf = append(prevParaBuf, trimmed...)
 		}
 		prevBlank = false
 		return true

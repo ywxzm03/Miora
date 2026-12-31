@@ -1,8 +1,10 @@
 package app
 
 import (
-	"bytes"
+	"bufio"
+	"crypto/sha256"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"time"
@@ -132,13 +134,42 @@ func (a *App) saveTab(tab *Tab, force, silent bool, onDone func(ok bool)) {
 
 		var (
 			newStamp fileio.FileStamp
+			savedDoc savedDocument
 			err      error
 		)
-		written := snapshotBytes(snap)
 		if saveFn != nil {
+			written := snapshotBytes(snap)
 			newStamp, err = saveFn(path, written)
+			if err == nil {
+				savedDoc = newSavedDocument(written, snap.Len(), newStamp)
+			}
 		} else {
-			newStamp, err = fileio.SaveAtomic(path, bytes.NewReader(written))
+			// 流式落盘并同步计算 SHA-256 摘要，避免保存大文档时额外分配整份字节切片
+			h := sha256.New()
+			var diskLen int64
+			newStamp, err = fileio.SaveAtomicWriter(path, func(w io.Writer) (int64, error) {
+				bw := bufio.NewWriterSize(w, 64<<10)
+				mw := io.MultiWriter(bw, h)
+				n, werr := snap.WriteTo(mw)
+				if werr != nil {
+					return n, werr
+				}
+				if ferr := bw.Flush(); ferr != nil {
+					return n, ferr
+				}
+				diskLen = n
+				return n, nil
+			})
+			if err == nil {
+				var sum [sha256.Size]byte
+				h.Sum(sum[:0])
+				savedDoc = savedDocument{
+					hash:    sum,
+					diskLen: int(diskLen),
+					textLen: snap.Len(),
+					stamp:   newStamp,
+				}
+			}
 		}
 
 		a.post(func() {
@@ -153,11 +184,11 @@ func (a *App) saveTab(tab *Tab, force, silent bool, onDone func(ok bool)) {
 			}
 
 			wasDeleted := tab.Conflict.Peek() == ConflictDeleted
-			tab.saved = newSavedDocument(written, snap.Len(), newStamp)
+			tab.saved = savedDoc
 			tab.Conflict.Set(ConflictNone)
 
 			buf := tab.Editor.Buffer
-			if tab.saved.matches(buf.Snapshot()) {
+			if buf.Version() == snap.Version() || tab.saved.matches(buf.Snapshot()) {
 				buf.MarkSaved()
 				tab.Dirty.Set(false)
 			} else {

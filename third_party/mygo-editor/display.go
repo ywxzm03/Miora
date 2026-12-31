@@ -281,6 +281,80 @@ func (w *wrapRows) splice(at, removed, added int) {
 	}
 }
 
+func (h *heights) wrapAffectsLayout(line int) bool {
+	if len(h.hidden) > 0 && h.isHidden(line) {
+		return true
+	}
+	if len(h.styles) > 0 {
+		target := int32(line)
+		i := sort.Search(len(h.styles), func(k int) bool { return h.styles[k].line >= target })
+		if i < len(h.styles) && h.styles[i].line == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *heights) rangeAffectsLayout(from, to int) bool {
+	if to < from {
+		return false
+	}
+	if len(h.hidden) > 0 {
+		i := sort.Search(len(h.hidden), func(k int) bool { return h.hidden[k].to >= from })
+		if i < len(h.hidden) && h.hidden[i].from <= to {
+			return true
+		}
+	}
+	if len(h.styles) > 0 {
+		lo, hi := int32(from), int32(to)
+		i := sort.Search(len(h.styles), func(k int) bool { return h.styles[k].line >= lo })
+		if i < len(h.styles) && h.styles[i].line <= hi {
+			return true
+		}
+	}
+	return false
+}
+
+// setWrapRows 更新单行折行记录；仅当影响隐藏行或样式行时才失效整表高度前缀和
+func (h *heights) setWrapRows(line, rows int) {
+	prev := h.wraps.rowsVersion
+	h.wraps.set(line, rows)
+	if h.wraps.rowsVersion == prev {
+		return
+	}
+	if h.wrapAffectsLayout(line) {
+		h.dirty = true
+	} else if h.wrapsSeen == prev {
+		h.wrapsSeen = h.wraps.rowsVersion
+	}
+}
+
+func (h *heights) forgetWrapRows(from, to int) {
+	prev := h.wraps.rowsVersion
+	h.wraps.forget(from, to)
+	if h.wraps.rowsVersion == prev {
+		return
+	}
+	if h.rangeAffectsLayout(from, to) {
+		h.dirty = true
+	} else if h.wrapsSeen == prev {
+		h.wrapsSeen = h.wraps.rowsVersion
+	}
+}
+
+func (h *heights) spliceWrapRows(at, removed, added int) {
+	prev := h.wraps.rowsVersion
+	h.wraps.splice(at, removed, added)
+	if h.wraps.rowsVersion == prev {
+		return
+	}
+	if removed != added || h.rangeAffectsLayout(at, at+removed-1) {
+		h.dirty = true
+	} else if h.wrapsSeen == prev {
+		h.wrapsSeen = h.wraps.rowsVersion
+	}
+}
+
 func (h *heights) setLines(n int) {
 	if h.n != n {
 		h.n = n

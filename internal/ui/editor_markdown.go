@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/egoist/mygo/mdxeditor"
 	s "github.com/egoist/mygo/style"
@@ -464,14 +465,14 @@ func (h *markdownEditorHighlighter) Highlight(last int, budget time.Duration) bo
 	}
 	start := time.Now()
 	count, bytes := 0, 0
-	var pending strings.Builder
+	var pending []byte
 
 	for h.ready <= last {
 		startLine := h.ready - 1
 		endLine := last - 1
 		startOff := h.text.LineStart(startLine)
 		endOff := h.text.LineEnd(endLine)
-		pending.Reset()
+		pending = pending[:0]
 		timedOut := false
 		jumped := false
 
@@ -509,14 +510,14 @@ func (h *markdownEditorHighlighter) Highlight(last int, budget time.Duration) bo
 			for len(chunk) > 0 {
 				nl := strings.IndexByte(chunk, '\n')
 				if nl < 0 {
-					pending.WriteString(chunk)
+					pending = append(pending, chunk...)
 					return true
 				}
 				var line string
-				if pending.Len() > 0 {
-					pending.WriteString(chunk[:nl])
-					line = pending.String()
-					pending.Reset()
+				if len(pending) > 0 {
+					pending = append(pending, chunk[:nl]...)
+					line = unsafe.String(unsafe.SliceData(pending), len(pending))
+					pending = pending[:0]
 				} else {
 					line = chunk[:nl]
 				}
@@ -531,7 +532,11 @@ func (h *markdownEditorHighlighter) Highlight(last int, budget time.Duration) bo
 			return false
 		}
 		if !jumped && h.ready <= endLine+1 {
-			if !advanceLine(pending.String()) && timedOut {
+			line := ""
+			if len(pending) > 0 {
+				line = unsafe.String(unsafe.SliceData(pending), len(pending))
+			}
+			if !advanceLine(line) && timedOut {
 				return false
 			}
 		}

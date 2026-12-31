@@ -145,6 +145,13 @@ func ReadFile(path string) (ReadResult, error) {
 
 // SaveAtomic writes r to a sibling temporary file, syncs it, and replaces target via os.Root.Rename.
 func SaveAtomic(path string, r io.Reader) (FileStamp, error) {
+	return SaveAtomicWriter(path, func(w io.Writer) (int64, error) {
+		return io.Copy(w, r)
+	})
+}
+
+// SaveAtomicWriter 流式写入同目录临时文件并原子替换目标路径，避免大文档保存时整篇拷贝到内存
+func SaveAtomicWriter(path string, write func(io.Writer) (int64, error)) (FileStamp, error) {
 	target, err := CanonicalPath(path)
 	if err != nil {
 		return FileStamp{}, err
@@ -170,7 +177,7 @@ func SaveAtomic(path string, r io.Reader) (FileStamp, error) {
 		}
 	}()
 
-	if _, err := io.Copy(tmp, r); err != nil {
+	if _, err := write(tmp); err != nil {
 		_ = tmp.Close()
 		return FileStamp{}, err
 	}

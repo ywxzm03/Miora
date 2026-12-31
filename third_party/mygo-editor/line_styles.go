@@ -485,7 +485,7 @@ func (v *view) styledView(s LineStyle) *view {
 	}
 	child := v.styleViews[key]
 	if child == nil {
-		child = &view{}
+		child = &view{isStyleChild: true}
 		v.styleViews[key] = child
 	}
 	child.styleGen = v.styleGen
@@ -496,7 +496,11 @@ func (v *view) styledView(s LineStyle) *view {
 	child.repls, child.replExtras, child.inlays = v.repls, v.replExtras, v.inlays
 	child.lineInset = s.Inset
 	child.setStyle(f, height, v.scale, v.tabSize)
-	child.setTheme(v.theme.withLineColor(s.Color))
+	if child.theme == nil || child.baseTheme != v.theme || child.lineColor != s.Color {
+		child.baseTheme = v.theme
+		child.lineColor = s.Color
+		child.setTheme(v.theme.withLineColor(s.Color))
+	}
 	width := v.wrapWidth
 	if width > 0 && s.Inset > 0 {
 		width = max(1, width-s.Inset)

@@ -497,6 +497,8 @@ func (a *App) readOpenRequest(request *pendingOpen) {
 		var prepared *preparedTab
 		if err == nil {
 			prepared = prepareLoadedTab(res)
+			// 绳索、摘要与大纲均已构建完成，立刻释放原始字节切片避免在 UI 派发队列中常驻数十 MB
+			res.Content = nil
 		}
 		a.post(func() {
 			if _, ok := a.opening[request]; !ok {

@@ -377,18 +377,22 @@ func (v *view) forgetLineRange(from, to int) {
 	}
 	if v.lines.m != nil {
 		if to-from > len(v.lines.m) {
-			for k := range v.lines.m {
+			for k, l := range v.lines.m {
 				if k >= from && k <= to {
 					delete(v.lines.m, k)
+					v.releaseLine(l)
 				}
 			}
 		} else {
 			for line := from; line <= to; line++ {
-				delete(v.lines.m, line)
+				if l, ok := v.lines.m[line]; ok {
+					delete(v.lines.m, line)
+					v.releaseLine(l)
+				}
 			}
 		}
 	}
-	v.heights.wraps.forget(from, to)
+	v.heights.forgetWrapRows(from, to)
 	v.measured.forget(from, to)
 	v.wrapAt = min(v.wrapAt, from)
 	v.replHiddenOK = false

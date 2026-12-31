@@ -215,11 +215,18 @@ func immersiveOutlineView(
 
 	syncReelSignal := func(start int, floatSlot, anchor float32) {
 		relCenter := int(math.Round(float64(floatSlot)))
-		reel.Set(reelState{
+		next := reelState{
 			center: start + relCenter,
 			frac:   floatSlot - float32(relCenter),
 			anchor: anchor,
-		})
+		}
+		prev := reel.Peek()
+		if prev.center == next.center &&
+			math.Abs(float64(prev.frac-next.frac)) < 0.001 &&
+			math.Abs(float64(prev.anchor-next.anchor)) < 0.1 {
+			return
+		}
+		reel.Set(next)
 	}
 
 	var motionLoop *ui.FrameLoop
@@ -615,6 +622,9 @@ func immersiveReelRow(
 		return float32(math.Abs(float64(float32(offset) - state().frac)))
 	}
 	ui.Show(func() bool { return text() != "" }, func() {
+		// 仅在粗细阈值翻转时更新字重，避免 60fps 动画每帧触发动态样式重算
+		isBold := ui.NewMemo(func() bool { return dist() < 0.45 })
+		// 使用固定字号配合 GPU 缩放与透明度，避免动画逐帧创建连续浮点字号字体和动态颜色槽位
 		ui.Row().Style(
 			s.Position(s.Absolute),
 			s.Left(0),
@@ -622,8 +632,13 @@ func immersiveReelRow(
 			s.Height(immersiveReelRowHeight),
 			s.Align(s.Center),
 			s.Pose(func() s.Transform {
+				d := dist()
+				focus := float32(math.Exp(-float64(d*d) / (2 * 0.78 * 0.78)))
 				y := (immersiveReelHeight-immersiveReelRowHeight)/2 + (float32(offset)-state().frac)*immersiveReelRowHeight
-				return s.Transform{Y: y}
+				return s.Transform{
+					Y:     y,
+					Scale: 0.94 + 0.06*focus,
+				}
 			}),
 		).Children(func() {
 			ui.Box().Style(
@@ -636,22 +651,23 @@ func immersiveReelRow(
 				}),
 				s.Background(appPalette.EditorBg.Alpha(0.94)),
 			).Children(func() {
-				ui.Text(text).Style(s.Dynamic(func() s.Attr {
-					d := dist()
-					focus := float32(math.Exp(-float64(d*d) / (2 * 0.78 * 0.78)))
-					alpha := 0.16 + 0.84*focus
-					w := s.Weight(400)
-					if d < 0.45 {
-						w = s.Weight(500)
-					}
-					return s.Of(
-						s.FontSize(12.2+0.8*focus),
-						s.FontWeight(w),
-						s.TextColor(appPalette.TextPrimary.Alpha(alpha)),
-						s.SingleLine(true),
-						s.Ellipsis("..."),
-					)
-				}))
+				ui.Text(text).Style(
+					s.FontSize(13),
+					s.TextColor(appPalette.TextPrimary),
+					s.SingleLine(true),
+					s.Ellipsis("..."),
+					s.Opacity(func() float32 {
+						d := dist()
+						focus := float32(math.Exp(-float64(d*d) / (2 * 0.78 * 0.78)))
+						return 0.16 + 0.84*focus
+					}),
+					s.Dynamic(func() s.Attr {
+						if isBold.Get() {
+							return s.FontWeight(s.Weight(500))
+						}
+						return s.FontWeight(s.Weight(400))
+					}),
+				)
 			})
 		})
 	})
