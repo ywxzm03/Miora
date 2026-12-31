@@ -89,6 +89,7 @@ func (a *App) handleDirWatchEvent(dir string) {
 					if tab.Path != item.path || a.TabByID(tab.ID) != tab || tab.saving {
 						return
 					}
+					a.cancelAutoSave(tab)
 					tab.Conflict.Set(ConflictDeleted)
 					tab.Dirty.Set(true)
 				})
@@ -124,6 +125,7 @@ func (a *App) handleDirWatchEvent(dir string) {
 					a.applyDiskReload(tab, res, l10n.T("文件已从磁盘重载"))
 					return
 				}
+				a.cancelAutoSave(tab)
 				tab.Conflict.Set(ConflictChanged)
 			})
 		}

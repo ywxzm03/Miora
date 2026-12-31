@@ -239,6 +239,14 @@ func main() {
 		OnThemeChanged: func(theme string) {
 			mygo.Theme.SetSource(mygoThemeSource(theme))
 		},
+		OnRevealWindow: func() {
+			mygo.RunOnMain(func() {
+				if win != nil && !win.IsDestroyed() {
+					win.Show()
+					win.Focus()
+				}
+			})
+		},
 		OnSettingsWindowChanged: func(open bool) {
 			if !open {
 				if win != nil && !win.IsDestroyed() {
@@ -322,6 +330,16 @@ func main() {
 		}
 	})
 
+	flushAutoSave := func() {
+		if win != nil && !win.IsDestroyed() {
+			win.Update(func() {
+				controller.FlushAutoSave()
+			})
+		}
+	}
+
+	mygo.App.OnDidResignActive(flushAutoSave)
+
 	mygo.App.OnDidBecomeActive(func() {
 		syncSystemLocale()
 		if controller.Settings.Peek().General.Language == settings.LanguageSystem {
@@ -383,6 +401,9 @@ func main() {
 				settingsWin.Focus()
 			}
 		})
+		win.OnBlur(flushAutoSave)
+		win.OnHide(flushAutoSave)
+		win.OnMinimize(flushAutoSave)
 
 		promptCloseApp := func(proceed func()) {
 			if win == nil || win.IsDestroyed() {
@@ -396,14 +417,6 @@ func main() {
 						proceed()
 					})
 				})
-				if controller.UnsavedPrompt.Peek() != nil {
-					mygo.RunOnMain(func() {
-						if win != nil && !win.IsDestroyed() {
-							win.Show()
-							win.Focus()
-						}
-					})
-				}
 			})
 		}
 

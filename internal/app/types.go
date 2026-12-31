@@ -138,11 +138,13 @@ type Config struct {
 	Post                    PostFunc
 	OutlineDebounce         time.Duration
 	AutoSaveDebounce        time.Duration
+	AutoSaveMaxWait         time.Duration
 	SetWindowButtonsHidden  func(bool)
 	OnShortcutsChanged      func(st settings.Settings, paused bool)
 	OnSettingsWindowChanged func(open bool)
 	OnLanguageChanged       func(lang string)
 	OnThemeChanged          func(theme string)
+	OnRevealWindow          func()
 }
 
 // Tab 表示一个已打开的 Markdown 文档标签，Editor.Buffer 为正文唯一事实源。
@@ -156,17 +158,25 @@ type Tab struct {
 	Outline       *ui.Signal[markdown.OutlineIndex]
 	ActiveHeading *ui.Signal[int]
 
-	readOnly      bool
-	saved         savedDocument
-	lastTextVer   uint64
-	saving        bool
-	pendingSave   bool
-	outlineGen    uint64
-	outlineTimer  *time.Timer
-	outlineSource editor.Snapshot // 与当前大纲行号对应的正文快照
-	autoSaveGen   uint64
-	autoSaveTimer *time.Timer
-	afterSave     []func(ok bool)
+	readOnly         bool
+	saved            savedDocument
+	lastTextVer      uint64
+	saving           bool
+	savingVer        uint64 // 当前正在落盘的正文版本号
+	savingForce      bool
+	savingSilent     bool
+	pendingSave      bool
+	pendingForce     bool
+	pendingSilent    bool
+	closing          bool // 正在等待自动保存落盘后关闭该标签
+	outlineGen       uint64
+	outlineTimer     *time.Timer
+	outlineSource    editor.Snapshot // 与当前大纲行号对应的正文快照
+	autoSaveGen      uint64
+	autoSaveTimer    *time.Timer
+	autoSaveMaxGen   uint64
+	autoSaveMaxTimer *time.Timer
+	afterSave        []func(ok bool)
 }
 
 type savedDocument struct {

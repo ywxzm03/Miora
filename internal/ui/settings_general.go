@@ -459,7 +459,7 @@ func settingsGeneralView(a *app.App) {
 				settingsRow(l10n.T("光标动效"), l10n.T("移动光标时使用平滑过渡动效"), false, func() {
 					ui.Switch(cursorMotionSignal, "").Label(l10n.T("光标动效"))
 				})
-				settingsRow(l10n.T("自动保存"), l10n.T("编辑停顿后自动将更改写入磁盘"), true, func() {
+				settingsRow(l10n.T("自动保存"), l10n.T("编辑、切出窗口或关闭时自动写入磁盘"), true, func() {
 					ui.Switch(autoSaveSignal, "").Label(l10n.T("自动保存"))
 				})
 				settingsRow(l10n.T("新建项常驻"), l10n.T("新建的文件和文件夹直接加入笔记区"), true, func() {

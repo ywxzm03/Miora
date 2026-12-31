@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ywxzm03/Miora/internal/app"
+	"github.com/ywxzm03/Miora/internal/settings"
 )
 
 func TestUnsavedDialogCloseDirtyTab(t *testing.T) {
@@ -162,6 +163,41 @@ func TestUnsavedDialogCloseAppDiscard(t *testing.T) {
 	got, _ := os.ReadFile(path)
 	if string(got) != "origin\n" {
 		t.Fatalf("discard must not modify disk, got %q", string(got))
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestAutoSaveCloseDirtyTabWithoutPrompt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "auto.md")
+	if err := os.WriteFile(path, []byte("# Note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := app.New(app.Config{
+		OutlineDebounce:  5 * time.Millisecond,
+		AutoSaveDebounce: time.Hour,
+	})
+	t.Cleanup(a.Shutdown)
+	a.UpdateGeneralConfig(func(cfg *settings.GeneralConfig) { cfg.AutoSave = true })
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	t.Cleanup(tt.Close)
+
+	a.OpenFile(path)
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil })
+	tab := a.ActiveTab()
+	tab.Editor.Buffer.Edit(editor.Edit{Start: 6, End: 6, Text: " auto"})
+	a.SyncTabText(tab)
+	tt.Frame()
+
+	tt.Key(ui.Cmd, ui.KeyW)
+	waitApp(t, tt, func() bool { return len(a.Tabs.Peek()) == 0 })
+	if a.UnsavedPrompt.Peek() != nil {
+		t.Fatal("auto-save should close dirty tab without unsaved prompt")
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != "# Note auto\n" {
+		t.Fatalf("saved content = %q, want %q", string(got), "# Note auto\n")
 	}
 	assertNoReactiveIssues(t, tt)
 }

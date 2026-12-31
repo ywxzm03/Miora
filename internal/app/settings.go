@@ -123,7 +123,7 @@ func (a *App) reconcileAutoSave(wasOn, isOn bool) {
 	}
 	for _, tab := range a.Tabs.Peek() {
 		if isOn {
-			if tab.Dirty.Peek() && !tab.readOnly && tab.Conflict.Peek() == ConflictNone {
+			if a.canAutoSave(tab) {
 				a.scheduleAutoSave(tab)
 			}
 		} else {

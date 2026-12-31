@@ -25,6 +25,7 @@ import (
 const (
 	defaultOutlineDebounce  = 150 * time.Millisecond
 	defaultAutoSaveDebounce = 800 * time.Millisecond
+	defaultAutoSaveMaxWait  = 8 * time.Second
 )
 
 // App 表示单窗口 Miora 应用的根状态控制器。
@@ -75,6 +76,7 @@ type App struct {
 	onSettingsWindowChanged func(bool)
 	onLanguageChanged       func(string)
 	onThemeChanged          func(string)
+	onRevealWindow          func()
 	dirWatches              map[string]WatchHandle
 	dirWatchRef             map[string]int
 	opening                 map[*pendingOpen]struct{}
@@ -89,6 +91,7 @@ type App struct {
 	setWindowButtonsHidden  func(bool)
 	outlineDebounce         time.Duration
 	autoSaveDebounce        time.Duration
+	autoSaveMaxWait         time.Duration
 	closing                 bool
 	ioWG                    sync.WaitGroup
 	ctx                     context.Context
@@ -103,6 +106,13 @@ func New(cfg Config) *App {
 	autoSaveDebounce := cfg.AutoSaveDebounce
 	if autoSaveDebounce <= 0 {
 		autoSaveDebounce = defaultAutoSaveDebounce
+	}
+	autoSaveMaxWait := cfg.AutoSaveMaxWait
+	if autoSaveMaxWait <= 0 {
+		autoSaveMaxWait = defaultAutoSaveMaxWait
+	}
+	if autoSaveMaxWait < autoSaveDebounce {
+		autoSaveMaxWait = autoSaveDebounce
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var initialRecent []RecentItem
@@ -177,6 +187,7 @@ func New(cfg Config) *App {
 		onSettingsWindowChanged: cfg.OnSettingsWindowChanged,
 		onLanguageChanged:       cfg.OnLanguageChanged,
 		onThemeChanged:          cfg.OnThemeChanged,
+		onRevealWindow:          cfg.OnRevealWindow,
 		dirWatches:              make(map[string]WatchHandle),
 		dirWatchRef:             make(map[string]int),
 		opening:                 make(map[*pendingOpen]struct{}),
@@ -186,6 +197,7 @@ func New(cfg Config) *App {
 		setWindowButtonsHidden:  cfg.SetWindowButtonsHidden,
 		outlineDebounce:         debounce,
 		autoSaveDebounce:        autoSaveDebounce,
+		autoSaveMaxWait:         autoSaveMaxWait,
 		ctx:                     ctx,
 		cancel:                  cancel,
 	}
@@ -780,7 +792,7 @@ func (a *App) SyncTabText(tab *Tab) {
 	}
 	tab.Dirty.Set(dirty)
 
-	if dirty && !tab.readOnly && tab.Conflict.Peek() == ConflictNone && a.Settings.Peek().General.AutoSave {
+	if a.Settings.Peek().General.AutoSave && a.canAutoSave(tab) {
 		a.scheduleAutoSave(tab)
 	} else if !dirty {
 		a.cancelAutoSave(tab)

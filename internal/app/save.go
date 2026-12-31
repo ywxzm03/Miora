@@ -39,10 +39,30 @@ func (a *App) ForceSaveTab(tab *Tab) {
 	a.saveTab(tab, true, false, nil)
 }
 
+func (a *App) canAutoSave(tab *Tab) bool {
+	return tab != nil &&
+		tab.Dirty.Peek() &&
+		!tab.readOnly &&
+		tab.Conflict.Peek() == ConflictNone
+}
+
+// FlushAutoSave 在自动保存开启时，立即将所有可写且无冲突的脏标签写入磁盘
+func (a *App) FlushAutoSave() {
+	if !a.Settings.Peek().General.AutoSave {
+		return
+	}
+	for _, tab := range a.Tabs.Peek() {
+		if a.canAutoSave(tab) {
+			a.saveTab(tab, false, true, nil)
+		}
+	}
+}
+
 func (a *App) scheduleAutoSave(tab *Tab) {
 	if tab == nil {
 		return
 	}
+	// 1. 重置编辑停顿防抖定时器
 	tab.autoSaveGen++
 	gen := tab.autoSaveGen
 	if tab.autoSaveTimer != nil {
@@ -53,12 +73,31 @@ func (a *App) scheduleAutoSave(tab *Tab) {
 			if a.TabByID(tab.ID) != tab || tab.autoSaveGen != gen {
 				return
 			}
-			if !a.Settings.Peek().General.AutoSave || !tab.Dirty.Peek() || tab.readOnly || tab.Conflict.Peek() != ConflictNone {
-				return
-			}
-			a.saveTab(tab, false, true, nil)
+			a.runScheduledAutoSave(tab)
 		})
 	})
+
+	// 2. 首次变脏时启动连续输入兜底定时器，持续编辑期间不重置
+	if tab.autoSaveMaxTimer == nil {
+		tab.autoSaveMaxGen++
+		maxGen := tab.autoSaveMaxGen
+		tab.autoSaveMaxTimer = time.AfterFunc(a.autoSaveMaxWait, func() {
+			a.post(func() {
+				if a.TabByID(tab.ID) != tab || tab.autoSaveMaxGen != maxGen {
+					return
+				}
+				a.runScheduledAutoSave(tab)
+			})
+		})
+	}
+}
+
+func (a *App) runScheduledAutoSave(tab *Tab) {
+	if !a.Settings.Peek().General.AutoSave || !a.canAutoSave(tab) {
+		a.cancelAutoSave(tab)
+		return
+	}
+	a.saveTab(tab, false, true, nil)
 }
 
 func (a *App) cancelAutoSave(tab *Tab) {
@@ -69,6 +108,11 @@ func (a *App) cancelAutoSave(tab *Tab) {
 	if tab.autoSaveTimer != nil {
 		tab.autoSaveTimer.Stop()
 		tab.autoSaveTimer = nil
+	}
+	tab.autoSaveMaxGen++
+	if tab.autoSaveMaxTimer != nil {
+		tab.autoSaveMaxTimer.Stop()
+		tab.autoSaveMaxTimer = nil
 	}
 }
 
@@ -97,23 +141,41 @@ func (a *App) saveTab(tab *Tab, force, silent bool, onDone func(ok bool)) {
 		tab.afterSave = append(tab.afterSave, onDone)
 	}
 	if tab.saving {
-		tab.pendingSave = true
+		// 仅当写盘期间正文有新改动或升级为强制覆盖时，才排期补写下一轮
+		if tab.Editor.Buffer.Version() != tab.savingVer || (force && !tab.savingForce) {
+			if !tab.pendingSave {
+				tab.pendingSave = true
+				tab.pendingForce = force
+				tab.pendingSilent = silent
+			} else {
+				tab.pendingForce = tab.pendingForce || force
+				tab.pendingSilent = tab.pendingSilent && silent
+			}
+		} else if !silent {
+			tab.savingSilent = false
+		}
 		return
 	}
 
 	tab.saving = true
 	snap := tab.Editor.Buffer.Snapshot()
+	tab.savingVer = snap.Version()
+	tab.savingForce = force
+	tab.savingSilent = silent
 	path := tab.Path
 	a.savingPaths[tab] = path
 	title := tab.Title
 	expectedStamp := tab.saved.stamp
 	saveFn := a.saveFunc
 
+	a.ioWG.Add(1)
 	go func() {
+		defer a.ioWG.Done()
 		if !force && saveFn == nil {
 			if curStamp, err := fileio.StatFile(path); err == nil && !curStamp.Same(expectedStamp) {
 				choice := ChoiceCancel
-				if a.dialogs != nil {
+				// 自动保存遇外部冲突时不弹模态框抢焦点，静默标记冲突交由横幅处理
+				if !silent && a.dialogs != nil {
 					c, derr := a.dialogs.ConfirmOverwrite(a.ctx, title)
 					if derr == nil {
 						choice = c
@@ -124,6 +186,8 @@ func (a *App) saveTab(tab *Tab, force, silent bool, onDone func(ok bool)) {
 						delete(a.savingPaths, tab)
 						tab.saving = false
 						tab.pendingSave = false
+						tab.pendingForce = false
+						tab.pendingSilent = false
 						tab.Conflict.Set(ConflictChanged)
 						a.flushAfterSave(tab, false)
 					})
@@ -175,9 +239,12 @@ func (a *App) saveTab(tab *Tab, force, silent bool, onDone func(ok bool)) {
 		a.post(func() {
 			delete(a.savingPaths, tab)
 			tab.saving = false
+			wasSilent := tab.savingSilent
 			if err != nil {
 				slog.Warn("save failed", "path", path, "err", err)
 				tab.pendingSave = false
+				tab.pendingForce = false
+				tab.pendingSilent = false
 				a.NotifyStatus(l10n.F("保存失败：%s", err.Error()))
 				a.flushAfterSave(tab, false)
 				return
@@ -197,17 +264,22 @@ func (a *App) saveTab(tab *Tab, force, silent bool, onDone func(ok bool)) {
 
 			if a.TabByID(tab.ID) != tab {
 				tab.pendingSave = false
+				tab.pendingForce = false
+				tab.pendingSilent = false
 				a.flushAfterSave(tab, true)
 				return
 			}
 
 			if tab.pendingSave {
+				nextForce, nextSilent := tab.pendingForce, tab.pendingSilent
 				tab.pendingSave = false
-				a.saveTab(tab, force, silent, nil)
+				tab.pendingForce = false
+				tab.pendingSilent = false
+				a.saveTab(tab, nextForce, nextSilent, nil)
 				return
 			}
 
-			if !silent {
+			if !wasSilent {
 				a.NotifyStatus(l10n.T("已保存"))
 			}
 			if wasDeleted {
@@ -268,10 +340,11 @@ func (a *App) applyDiskReload(tab *Tab, res fileio.ReadResult, toast string) {
 	}
 }
 
-// RequestCloseTab closes a tab immediately if clean, or opens an unsaved-file prompt when dirty.
+// RequestCloseTab closes a tab immediately if clean, flushes it silently when AutoSave is enabled,
+// or opens an unsaved-file prompt when manual confirmation is required.
 func (a *App) RequestCloseTab(id string) {
 	tab := a.TabByID(id)
-	if tab == nil {
+	if tab == nil || a.closing {
 		return
 	}
 	if !tab.Dirty.Peek() {
@@ -281,6 +354,39 @@ func (a *App) RequestCloseTab(id string) {
 	if a.UnsavedPrompt.Peek() != nil {
 		return
 	}
+	if a.Settings.Peek().General.AutoSave && a.canAutoSave(tab) {
+		if tab.closing {
+			return
+		}
+		a.autoSaveAndCloseTab(tab)
+		return
+	}
+	a.openCloseTabPrompt(tab)
+}
+
+func (a *App) autoSaveAndCloseTab(tab *Tab) {
+	tab.closing = true
+	a.saveTab(tab, false, true, func(ok bool) {
+		tab.closing = false
+		if a.TabByID(tab.ID) != tab || a.closing {
+			return
+		}
+		if ok && !tab.Dirty.Peek() {
+			a.removeTab(tab.ID)
+			return
+		}
+		// 写盘期间如有新输入且仍满足自动保存条件，追写一次后再关闭
+		if ok && a.Settings.Peek().General.AutoSave && a.canAutoSave(tab) {
+			a.autoSaveAndCloseTab(tab)
+			return
+		}
+		if a.UnsavedPrompt.Peek() == nil {
+			a.openCloseTabPrompt(tab)
+		}
+	})
+}
+
+func (a *App) openCloseTabPrompt(tab *Tab) {
 	a.UnsavedPrompt.Set(&UnsavedPrompt{
 		Kind:   UnsavedCloseTab,
 		Titles: []string{tab.Title},
@@ -299,16 +405,10 @@ func (a *App) HasDirtyTabs() bool {
 	return false
 }
 
-// ConfirmCloseWindow shows a single aggregated prompt for all dirty tabs and calls allowClose when safe to close.
+// ConfirmCloseWindow flushes auto-savable dirty tabs when AutoSave is enabled, then prompts for
+// any remaining dirty tabs or calls allowClose when safe to close.
 func (a *App) ConfirmCloseWindow(allowClose func()) {
-	var dirtyTabs []*Tab
-	var titles []string
-	for _, tab := range a.Tabs.Peek() {
-		if tab.Dirty.Peek() {
-			dirtyTabs = append(dirtyTabs, tab)
-			titles = append(titles, tab.Title)
-		}
-	}
+	dirtyTabs := a.collectDirtyTabs()
 	if len(dirtyTabs) == 0 {
 		allowClose()
 		return
@@ -323,6 +423,62 @@ func (a *App) ConfirmCloseWindow(allowClose func()) {
 		a.CloseSettings()
 	}
 	a.closing = true
+
+	if !a.Settings.Peek().General.AutoSave {
+		a.openCloseAppPrompt(dirtyTabs, allowClose)
+		return
+	}
+
+	var autoSaveTabs []*Tab
+	for _, tab := range dirtyTabs {
+		if a.canAutoSave(tab) {
+			autoSaveTabs = append(autoSaveTabs, tab)
+		}
+	}
+	if len(autoSaveTabs) == 0 {
+		a.openCloseAppPrompt(dirtyTabs, allowClose)
+		return
+	}
+
+	// 清除先前可能打开的单标签确认框，进入统一退出刷盘流程
+	a.UnsavedPrompt.Set(nil)
+	remaining := len(autoSaveTabs)
+	onOneDone := func(_ bool) {
+		remaining--
+		if remaining > 0 {
+			return
+		}
+		a.finishAutoSaveBeforeClose(allowClose)
+	}
+	for _, tab := range autoSaveTabs {
+		a.saveTab(tab, false, true, onOneDone)
+	}
+}
+
+func (a *App) finishAutoSaveBeforeClose(allowClose func()) {
+	remainingDirty := a.collectDirtyTabs()
+	if len(remainingDirty) == 0 {
+		allowClose()
+		return
+	}
+	a.openCloseAppPrompt(remainingDirty, allowClose)
+}
+
+func (a *App) collectDirtyTabs() []*Tab {
+	var dirtyTabs []*Tab
+	for _, tab := range a.Tabs.Peek() {
+		if tab.Dirty.Peek() {
+			dirtyTabs = append(dirtyTabs, tab)
+		}
+	}
+	return dirtyTabs
+}
+
+func (a *App) openCloseAppPrompt(dirtyTabs []*Tab, allowClose func()) {
+	titles := make([]string, len(dirtyTabs))
+	for i, tab := range dirtyTabs {
+		titles[i] = tab.Title
+	}
 	a.UnsavedPrompt.Set(&UnsavedPrompt{
 		Kind:       UnsavedCloseApp,
 		Titles:     titles,
@@ -330,6 +486,9 @@ func (a *App) ConfirmCloseWindow(allowClose func()) {
 		dirtyTabs:  dirtyTabs,
 		allowClose: allowClose,
 	})
+	if a.onRevealWindow != nil {
+		a.onRevealWindow()
+	}
 }
 
 // ResolveUnsavedPrompt applies the user's choice for the active unsaved-file prompt.
@@ -424,8 +583,9 @@ func (a *App) removeTab(id string) {
 	}
 	a.cancelAutoSave(removed)
 	a.unwatchTabDir(removed.Path)
+	removed.closing = false
 	removed.outlineSource = editor.Snapshot{}
-	removed.afterSave = nil
+	a.flushAfterSave(removed, false)
 	if removed.Editor != nil {
 		removed.Editor.ReleaseRenderCache()
 	}

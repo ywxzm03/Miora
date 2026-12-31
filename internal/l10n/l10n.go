@@ -291,7 +291,7 @@ var enCatalog = map[string]string{
 	"光标动效":   "Cursor Animation",
 	"移动光标时使用平滑过渡动效": "Smoothly animate the caret when moving across text",
 	"自动保存": "Auto Save",
-	"编辑停顿后自动将更改写入磁盘": "Automatically write changes to disk after pausing",
+	"编辑、切出窗口或关闭时自动写入磁盘": "Automatically write changes to disk while editing, switching away, or closing",
 	"新建项常驻": "Persist New Items",
 	"新建的文件和文件夹直接加入笔记区": "Add newly created files and folders directly to Notes",
 	"排版预览":        "Typography Preview",
