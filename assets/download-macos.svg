@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="58" viewBox="0 0 184 58" fill="none">
+  <defs>
+    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111113"/>
+      <stop offset="100%" stop-color="#000000"/>
+    </linearGradient>
+    <linearGradient id="cardBorder" x1="0" y1="0" x2="0" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#333338"/>
+      <stop offset="100%" stop-color="#1C1C20"/>
+    </linearGradient>
+    <linearGradient id="appleSilver" x1="128" y1="0" x2="128" y2="315" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#E5E7EB"/>
+      <stop offset="100%" stop-color="#B4BBC6"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="183" height="57" rx="14" fill="url(#cardBg)" stroke="url(#cardBorder)"/>
+  <rect x="1.5" y="1.5" width="181" height="55" rx="13" stroke="#FFFFFF" stroke-opacity="0.06"/>
+  <g transform="translate(17, 13.5) scale(0.098)">
+    <path fill="url(#appleSilver)" d="M213.803 167.03c.442 47.58 41.74 63.413 42.197 63.615c-.35 1.116-6.599 22.563-21.757 44.716c-13.104 19.153-26.705 38.235-48.13 38.63c-21.05.388-27.82-12.483-51.888-12.483c-24.061 0-31.582 12.088-51.51 12.871c-20.68.783-36.428-20.71-49.64-39.793c-27-39.033-47.633-110.3-19.928-158.406c13.763-23.89 38.36-39.017 65.056-39.405c20.307-.387 39.475 13.662 51.889 13.662c12.406 0 35.699-16.895 60.186-14.414c10.25.427 39.026 4.14 57.503 31.186c-1.49.923-34.335 20.044-33.978 59.822M174.24 50.199c10.98-13.29 18.369-31.79 16.353-50.199c-15.826.636-34.962 10.546-46.314 23.828c-10.173 11.763-19.082 30.589-16.678 48.633c17.64 1.365 35.66-8.964 46.64-22.262"/>
+  </g>
+  <text x="55" y="26" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="600" letter-spacing="-0.2">macOS</text>
+  <text x="55" y="42" fill="#9CA3AF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="400">Apple Silicon · .dmg</text>
+</svg>

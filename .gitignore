@@ -2,6 +2,8 @@
 /.mygo/
 mygo_windows_*.syso
 *.md
+!README.md
+!README.en.md
 .idea
 .DS_Store
 .agents
