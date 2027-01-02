@@ -204,7 +204,7 @@ func TestHeaderControlsAndSidebarCollapse(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
-func TestTabDirtyDotLifecycleAndOutlineSync(t *testing.T) {
+func TestTabDirtyMarkerLifecycleAndOutlineSync(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "Notes")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -240,6 +240,18 @@ func TestTabDirtyDotLifecycleAndOutlineSync(t *testing.T) {
 		t.Fatalf("expected tab.Dirty=true after edit")
 	}
 
+	if !tt.HasText("*") {
+		t.Fatal("missing unsaved tab marker")
+	}
+	if err := tt.Hover("标签 sync.md"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("*") {
+		t.Fatal("hover should replace the marker with the close icon")
+	}
+	tt.MoveTo(ui.Point{X: 550, Y: 300})
+	tt.Frame()
 	// Save clears dirty and debounced outline reflects the inserted newline.
 	a.SaveTab(tab)
 	waitApp(t, tt, func() bool {

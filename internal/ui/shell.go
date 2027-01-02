@@ -42,14 +42,13 @@ func renderWorkspaceToast(t ui.ToastParts) {
 		s.BorderWidth(1), s.BorderStyle(s.Solid), s.BorderColor(appPalette.PopoverBorder),
 		popoverElevation(),
 	)
-	ui.Text(t.Title).Style(s.FontSize(13), s.FontWeight(s.Weight(500)))
+	ui.Text(t.Title).Style(s.FontSize(interfaceFontSize), s.FontWeight(s.Weight(500)))
 }
 
 // viewBridge coordinates reader and sidebar actions and shared document renderers.
 type viewBridge struct {
 	editOutline    func(line int)
 	editOutlineGen uint64
-	openFileMenu   func()
 	fileTreeDialog func() bool
 	fileTree       ui.Element
 	fileTreeGen    uint64
@@ -83,10 +82,9 @@ func (vb *viewBridge) clearEditOutline(gen uint64) {
 	}
 }
 
-func (vb *viewBridge) bindFileTree(el ui.Element, openMenu func(), dialogOpen func() bool) uint64 {
+func (vb *viewBridge) bindFileTree(el ui.Element, dialogOpen func() bool) uint64 {
 	vb.fileTreeGen++
 	vb.fileTree = el
-	vb.openFileMenu = openMenu
 	vb.fileTreeDialog = dialogOpen
 	return vb.fileTreeGen
 }
@@ -94,7 +92,6 @@ func (vb *viewBridge) bindFileTree(el ui.Element, openMenu func(), dialogOpen fu
 func (vb *viewBridge) clearFileTree(gen uint64) {
 	if vb.fileTreeGen == gen {
 		vb.fileTree = ui.Element{}
-		vb.openFileMenu = nil
 		vb.fileTreeDialog = nil
 	}
 }
@@ -228,6 +225,16 @@ func newViewWithMedia(a *app.App, loader *media.Loader) func() {
 			}
 		}
 		ui.Shortcut(ui.Cmd, ui.KeyS, whenInteractive(func() { a.SaveActiveTab() }))
+		ui.Shortcut(ui.Cmd, ui.KeyN, whenInteractive(func() {
+			if vb.modalDialogOpen() || a.RenamingPath.Peek() != "" {
+				return
+			}
+			if !a.SidebarOpen.Peek() || a.ImmersiveMode.Peek() || a.SidebarMode.Peek() != app.SidebarFiles {
+				a.CreateItemWithDialog(false)
+				return
+			}
+			createFileFromShortcut(a, vb.fileTree.FocusWithin())
+		}))
 		ui.Shortcut(ui.Cmd, ui.KeyO, whenInteractive(func() { a.OpenFilesDialog() }))
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyO, whenInteractive(func() { a.OpenFolderDialog() }))
 		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyC, whenInteractive(func() {

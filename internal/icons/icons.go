@@ -30,6 +30,7 @@ var (
 
 	Folder        = mustLoad("folder")
 	FolderOutline = mustLoad("folder-outline")
+	Import        = mustLoad("import")
 	Plus          = mustLoad("plus")
 	Minus         = mustLoad("minus")
 	Hourglass     = mustLoad("hourglass")

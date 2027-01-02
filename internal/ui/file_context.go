@@ -173,6 +173,22 @@ func fileCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
 	})
 }
 
+func createFileFromShortcut(a *app.App, treeFocused bool) {
+	if treeFocused {
+		for _, row := range a.FileRows.Peek() {
+			if row.Path == a.FileTreeSelected.Peek() && !row.Missing && !row.IsDraft {
+				a.CreateUntitledItemIn(fileCreateBaseDir(row), false)
+				return
+			}
+		}
+	}
+	if tab := a.ActiveTab(); tab != nil && tab.Path != "" {
+		a.CreateUntitledItemIn(filepath.Dir(tab.Path), false)
+		return
+	}
+	a.CreateItemWithDialog(false)
+}
+
 func fileCreateBaseDir(row workspace.FileTreeRow) string {
 	if row.IsDir {
 		return row.Path
@@ -256,7 +272,7 @@ func fileInlineRenameInput(a *app.App, row workspace.FileTreeRow) {
 		s.Background(appPalette.SurfaceElevated),
 		s.BorderWidth(1),
 		s.BorderStyle(s.Solid),
-		s.FontSize(13),
+		s.FontSize(interfaceFontSize),
 		s.FontWeight(s.Weight(400)),
 		s.TextColor(appPalette.TextPrimary),
 		s.CaretColor(appPalette.TextPrimary),
@@ -372,7 +388,7 @@ func workspaceDeleteDialog(a *app.App, d *fileTreeDialogs, target fileActionTarg
 				s.TextColor(appPalette.TextPrimary),
 			)
 			ui.Text(message).Style(
-				s.FontSize(13),
+				s.FontSize(interfaceFontSize),
 				s.LineHeight(1.5),
 				s.TextColor(appPalette.TextSecondary),
 			)
@@ -399,7 +415,7 @@ func workspaceDeleteDialog(a *app.App, d *fileTreeDialogs, target fileActionTarg
 			}
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 				ui.Text(target.Name).Style(
-					s.FontSize(13),
+					s.FontSize(interfaceFontSize),
 					s.FontWeight(s.Weight(500)),
 					s.TextColor(appPalette.TextPrimary),
 					s.SingleLine(true),
@@ -426,7 +442,7 @@ func workspaceDeleteDialog(a *app.App, d *fileTreeDialogs, target fileActionTarg
 				s.Background(appPalette.ControlBg),
 				s.BorderWidth(1),
 				s.BorderColor(appPalette.ButtonBorder),
-				s.FontSize(13),
+				s.FontSize(interfaceFontSize),
 				s.FontWeight(s.Weight(500)),
 				s.TextColor(appPalette.TextPrimary),
 				s.Hover(s.Background(appPalette.ControlHoverBg), s.BorderColor(appPalette.ButtonBorderHover)),
@@ -443,7 +459,7 @@ func workspaceDeleteDialog(a *app.App, d *fileTreeDialogs, target fileActionTarg
 				s.Radius(appPalette.CardRadius),
 				s.Background(ld("#DC2626", "#E0484B")),
 				s.BorderWidth(0),
-				s.FontSize(13),
+				s.FontSize(interfaceFontSize),
 				s.FontWeight(s.Weight(500)),
 				s.TextColor(s.RGB(255, 255, 255)),
 				s.Hover(s.Background(ld("#B91C1C", "#C83B3E"))),

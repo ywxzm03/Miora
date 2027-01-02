@@ -226,7 +226,7 @@ var reservedAppShortcuts = map[string]string{
 	"CmdOrCtrl+Shift+O":         "打开文件夹",
 	"CmdOrCtrl+W":               "关闭标签页",
 	"CmdOrCtrl+Comma":           "设置",
-	"CmdOrCtrl+N":               "新建",
+	"CmdOrCtrl+N":               "新建文件",
 	"CmdOrCtrl+Z":               "撤销",
 	"CmdOrCtrl+Shift+Z":         "重做",
 	"CmdOrCtrl+Y":               "重做",

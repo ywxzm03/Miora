@@ -220,7 +220,7 @@ func settingsSidebarView(a *app.App) {
 								if active() {
 									w = s.Weight(600)
 								}
-								return s.Of(s.FontSize(13), s.FontWeight(w), s.NoWrap(true))
+								return s.Of(s.FontSize(interfaceFontSize), s.FontWeight(w), s.NoWrap(true))
 							}))
 						})
 					}

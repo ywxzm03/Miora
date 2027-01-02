@@ -17,9 +17,9 @@ type guideSpec struct {
 var (
 	// 文件树引导线
 	fileGuideSpec = guideSpec{
-		indent:      18,
-		railOffset:  7,
-		tailEnd:     18,
+		indent:      16,
+		railOffset:  10,
+		tailEnd:     0,
 		curveRadius: 6,
 		strokeWidth: 1,
 		stubStartY:  9,
@@ -66,7 +66,14 @@ func treeGuideDrawer(depth int, guides []bool, isLast, drawStub bool, spec guide
 		if depth > 0 {
 			x := r.X + float32(depth-1)*spec.indent + spec.railOffset
 			endX := r.X + float32(depth-1)*spec.indent + spec.tailEnd
-			if isLast {
+			if spec.tailEnd == 0 {
+				endY := r.Y + r.H
+				if isLast {
+					endY = midY
+				}
+				path.MoveTo(x, r.Y)
+				path.LineTo(x, endY)
+			} else if isLast {
 				path.MoveTo(x, r.Y)
 				path.LineTo(x, midY-rad)
 				path.QuadTo(x, midY, x+rad, midY)
@@ -106,7 +113,7 @@ func selectableRowTextStyle(active bool) s.Attr {
 		w = s.Weight(500)
 	}
 	return s.Of(
-		s.FontSize(13),
+		s.FontSize(interfaceFontSize),
 		s.FontWeight(w),
 		s.SingleLine(true),
 		s.Ellipsis("..."),

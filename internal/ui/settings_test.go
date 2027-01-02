@@ -193,7 +193,7 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 	}
 
 	// 验证通用页默认值
-	if def := a.Settings.Peek().General; def.Language != "" || def.FontFamily != settings.FontFamilySerif || def.FontSize != 17 || def.LineHeight != settings.DefaultLineHeight || def.ReadingWidth != 760 || !def.CursorMotion || def.AutoSave {
+	if def := a.Settings.Peek().General; def.Language != "" || def.FontFamily != settings.FontFamilySystem || def.FontSize != 15 || def.LineHeight != settings.DefaultLineHeight || def.ReadingWidth != 760 || !def.CursorMotion || def.AutoSave {
 		t.Fatalf("unexpected default general settings: %+v", def)
 	}
 	settingsScreenshot(t, tt, "01-settings-general-default")
@@ -245,7 +245,7 @@ func TestSettingsWindowNavigationRecordingAndExport(t *testing.T) {
 
 	// 打开字体风格下拉框，验证包含 系统默认、衬线字体 与本机已安装字体（并过滤隐藏 . 字体），并测试关键词搜索
 	waitApp(t, tt, func() bool {
-		return tt.HasText("衬线字体")
+		return tt.HasText("系统默认")
 	})
 	if err := tt.Click("字体风格"); err != nil {
 		t.Fatalf("open font family select: %v", err)
@@ -1109,4 +1109,30 @@ func TestLanguageSwitchingPreservesLiveRenderingAndFollowSystem(t *testing.T) {
 
 	assertNoReactiveIssues(t, mainTT)
 	assertNoReactiveIssues(t, settingsTT)
+}
+
+func TestWindowFontTracksSettingsAndAppearance(t *testing.T) {
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	var ctx *ui.Context
+	tt := ui.NewTester(func() {
+		ctx = ui.Current()
+		bindWindowTheme(ctx, a, func() bool { return false })
+		ui.Text("文件")
+	}, 400, 300)
+	t.Cleanup(tt.Close)
+	for _, tc := range []struct{ family, mode, want string }{
+		{settings.FontFamilySystem, settings.ThemeSystem, "system-ui"},
+		{settings.FontFamilySerif, settings.ThemeLight, "serif"},
+		{"Songti SC", settings.ThemeLight, "Songti SC"},
+		{"Songti SC", settings.ThemeDark, "Songti SC"},
+		{settings.FontFamilySystem, settings.ThemeDark, "system-ui"},
+	} {
+		a.UpdateGeneralConfig(func(g *settings.GeneralConfig) { g.FontFamily, g.Theme = tc.family, tc.mode })
+		tt.Frame()
+		if got := ctx.Theme().Font; got != tc.want {
+			t.Fatalf("window font = %q, want %q (%s)", got, tc.want, tc.mode)
+		}
+	}
+	assertNoReactiveIssues(t, tt)
 }
