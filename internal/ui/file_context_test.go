@@ -986,19 +986,19 @@ func TestFileTreeFocusSurvivesOpenFileAndSupportsArrowNavigation(t *testing.T) {
 	}
 
 	tt.Key(ui.Cmd, ui.KeyN)
-	wantMenu := []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", a.FileManagerActionLabel(), "删除"}
-	assertDrawnMenu(t, tt, wantMenu)
-	assertRowMenuPosition(t, tt, "a.md")
-	tt.Key(0, ui.KeyEscape)
-	if !fileTreeRowFocused(tt, "a.md") {
-		t.Fatal("closing the row menu must restore file tree focus")
+	waitFileDraft(t, tt, "Untitled.md")
+	if filepath.Dir(a.RenamingPath.Peek()) != filepath.Dir(wantB) {
+		t.Fatal("shortcut did not create beside selected file")
 	}
-
+	tt.Key(0, ui.KeyEscape)
 	assertNoReactiveIssues(t, tt)
 }
 
-func TestCmdNOpensSelectedFileMenuFromEditor(t *testing.T) {
+func TestCmdNCreatesFileFromEditor(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "other"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"a.md", "b.md"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("# Note\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -1014,9 +1014,9 @@ func TestCmdNOpensSelectedFileMenuFromEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "a.md" })
-	tt.Key(0, ui.KeyDown)
-	if !fileTreeRowFocused(tt, "b.md") {
-		t.Fatal("expected b.md selected while a.md is open")
+	tt.Key(0, ui.KeyUp)
+	if !fileTreeRowFocused(tt, "other") {
+		t.Fatal("expected other selected while a.md is open")
 	}
 	if err := tt.Click("Code editor"); err != nil {
 		t.Fatal(err)
@@ -1026,17 +1026,13 @@ func TestCmdNOpensSelectedFileMenuFromEditor(t *testing.T) {
 	}
 
 	tt.Key(ui.Cmd, ui.KeyN)
-	assertDrawnMenu(t, tt, []string{"导入到笔记", createFile, createFolder, "重命名", "复制路径", "复制相对路径", a.FileManagerActionLabel(), "删除"})
-	assertRowMenuPosition(t, tt, "b.md")
-	tt.Key(0, ui.KeyEscape)
-	if !tt.Focused("Code editor") {
-		t.Fatal("closing the menu did not return focus to the editor")
+	waitFileDraft(t, tt, "Untitled.md")
+	if filepath.Dir(a.RenamingPath.Peek()) != filepath.Dir(a.ActiveTab().Path) {
+		t.Fatal("editor shortcut used the tree selection instead of the active file")
 	}
-	a.ToggleSidebarMode()
-	tt.Frame()
-	tt.Key(ui.Cmd, ui.KeyN)
-	if _, ok := tt.AccessByRole(ui.RoleMenu, ""); ok {
-		t.Fatal("Cmd+N opened a file menu while the sidebar shows the outline")
+	tt.Key(0, ui.KeyEscape)
+	if a.RenamingPath.Peek() != "" {
+		t.Fatal("escape did not cancel the draft")
 	}
 	assertNoReactiveIssues(t, tt)
 }
@@ -1071,11 +1067,8 @@ func TestFileTreeFocusAfterCreateRenameAndOpenFolder(t *testing.T) {
 	waitApp(t, tt, func() bool { return a.RenamingPath.Peek() == "" && tt.HasText("docs") })
 	waitApp(t, tt, func() bool { return fileTreeRowFocused(tt, "docs") })
 
-	// 在文件夹菜单中新建文件，重命名完成仍保持文件树焦点
+	// 快捷键在选中的文件夹内新建文件
 	tt.Key(ui.Cmd, ui.KeyN)
-	if err := tt.Click(createFile); err != nil {
-		t.Fatal(err)
-	}
 	waitFileDraft(t, tt, "Untitled.md")
 	tt.Type("notes")
 	tt.Key(0, ui.KeyEnter)
@@ -1136,7 +1129,7 @@ func TestFileTreeSelectionPillGlidesAndRespectsReduceMotion(t *testing.T) {
 	}
 	sampleX := int(gammaRow.Bounds.X + gammaRow.Bounds.W - 8)
 	sampleY := int(gammaRow.Bounds.Center().Y)
-	wantSel := mioraLightUITheme.Resolve(appPalette.SelectionBg)
+	wantSel := mioraLightUITheme.Resolve(fileSelectionBackground)
 	selRGBA := color.RGBA{R: wantSel.R, G: wantSel.G, B: wantSel.B, A: wantSel.A}
 
 	// Move selection via keyboard so hover tint does not overlap the sampled pixel.
@@ -1374,4 +1367,40 @@ func assertBlueMenuHighlight(t *testing.T, tt *ui.Tester, label string) {
 	if blue < 100 || white < 12 {
 		t.Fatalf("expected blue highlight and white text on hovered menu item %q, got blue=%d white=%d in %+v", label, blue, white, r)
 	}
+}
+
+func TestFolderHoverCreatesDraftInCollapsedFolder(t *testing.T) {
+	dir := t.TempDir()
+	child := filepath.Join(dir, "docs")
+	if err := os.Mkdir(child, 0755); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 860, 560)
+	t.Cleanup(tt.Close)
+	a.ImportPath(dir)
+	waitApp(t, tt, func() bool { return tt.HasText("docs") })
+	tt.Advance(220 * time.Millisecond)
+	const label = "在 docs 中新建文件"
+	if _, ok := tt.AccessByRole(ui.RoleButton, label); ok {
+		t.Fatal("new file action visible before hover")
+	}
+	if err := tt.Hover("docs"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(220 * time.Millisecond)
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	waitFileDraft(t, tt, "Untitled.md")
+	want, err := fileio.CanonicalPath(child)
+	if err != nil || filepath.Dir(a.RenamingPath.Peek()) != want {
+		t.Fatalf("unexpected draft path %q, want directory %q (%v)", a.RenamingPath.Peek(), want, err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if entries, err := os.ReadDir(child); err != nil || len(entries) != 0 {
+		t.Fatalf("canceled draft changed directory: %v (%v)", entries, err)
+	}
+	assertNoReactiveIssues(t, tt)
 }

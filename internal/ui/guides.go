@@ -17,9 +17,9 @@ type guideSpec struct {
 var (
 	// 文件树引导线
 	fileGuideSpec = guideSpec{
-		indent:      18,
-		railOffset:  7,
-		tailEnd:     18,
+		indent:      16,
+		railOffset:  10,
+		tailEnd:     16,
 		curveRadius: 6,
 		strokeWidth: 1,
 		stubStartY:  9,

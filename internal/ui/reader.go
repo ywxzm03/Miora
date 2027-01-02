@@ -503,11 +503,6 @@ func readerTabView(
 		wrap.Children(func() {
 			edEl = editor.View(tab.Editor).
 				Style(s.Width(s.Fill), s.Height(s.Fill)).
-				OnShortcut(ui.Cmd, ui.KeyN, func() {
-					if vb.openFileMenu != nil {
-						vb.openFileMenu()
-					}
-				}).
 				OnScroll(func(ev ui.ScrollEvent) bool {
 					if live != nil && live.scrollTable(ev) {
 						return true

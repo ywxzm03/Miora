@@ -171,6 +171,7 @@ var enCatalog = map[string]string{
 	"搜索...":              "Search...",
 	"侧栏搜索":               "Sidebar Search",
 	"取消搜索":               "Cancel Search",
+	"在 %s 中新建文件":         "New File in %s",
 	"新建文件":               "New File",
 	"新建文件夹":              "New Folder",
 	"复制路径":               "Copy Path",

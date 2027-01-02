@@ -173,6 +173,22 @@ func fileCreateMenuItems(m *ui.Menu, a *app.App, baseDir string) {
 	})
 }
 
+func createFileFromShortcut(a *app.App, treeFocused bool) {
+	if treeFocused {
+		for _, row := range a.FileRows.Peek() {
+			if row.Path == a.FileTreeSelected.Peek() && !row.Missing && !row.IsDraft {
+				a.CreateUntitledItemIn(fileCreateBaseDir(row), false)
+				return
+			}
+		}
+	}
+	if tab := a.ActiveTab(); tab != nil && tab.Path != "" {
+		a.CreateUntitledItemIn(filepath.Dir(tab.Path), false)
+		return
+	}
+	a.CreateItemWithDialog(false)
+}
+
 func fileCreateBaseDir(row workspace.FileTreeRow) string {
 	if row.IsDir {
 		return row.Path
