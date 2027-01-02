@@ -26,7 +26,7 @@ const (
 	tabChromeWidth     = tabPaddingLeft + tabPaddingRight + 2*tabItemGap + tabIconWidth + tabCloseWidth
 )
 
-var tabTitleStyle = s.Of(s.FontSize(13), s.FontWeight(s.Weight(500)))
+var tabTitleStyle = s.Of(s.FontSize(interfaceFontSize), s.FontWeight(s.Weight(500)))
 
 func rightHeaderView(
 	a *app.App,
@@ -52,11 +52,15 @@ func rightHeaderView(
 	}
 
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
-		normalHeight := readerHeaderHeight(bar.Get())
+		b := bar.Get()
+		reveal := sidebarReveal.Get()
+		inset := windowDragInset(b) * reveal
+		rowHeight := readerHeaderHeight(b)
+		normalHeight := rowHeight + inset + (max(rowHeight, b.Height, b.Bottom)-rowHeight)*(1-reveal)
 		return s.Of(
 			s.Width(s.Fill),
 			s.Height(normalHeight*(1-immersive.Get())),
-			s.Padding(0, rightPadding(), 0, leftPadding()),
+			s.Padding(inset*(1-immersive.Get()), rightPadding(), 0, leftPadding()),
 			s.Align(s.Center),
 			s.NoShrink(true),
 			s.Background(appPalette.EditorBg),
@@ -116,6 +120,16 @@ var headerControlsMotion = s.Of(
 
 func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func() float32) {
 	isActive := ui.NewSelector(a.ActiveTabID)
+	hoveredTab := ui.NewSignal("")
+	// 仅在标签顺序改变时更新相邻关系。
+	previousTab := ui.NewMemoFunc(func() map[string]string {
+		tabs := a.Tabs.Get()
+		prev := make(map[string]string, len(tabs))
+		for i := 1; i < len(tabs); i++ {
+			prev[tabs[i].ID] = tabs[i-1].ID
+		}
+		return prev
+	}, nil)
 	scroll := ui.NewScrollState()
 	drag := newTabDragController(a, scroll)
 	var wheelGoalX float32
@@ -178,7 +192,7 @@ func rightHeaderControls(a *app.App, controlsHovered func() bool, tabWidth func(
 				s.Overflow(s.ScrollX),
 			).Children(func() {
 				ui.For(a.Tabs, func(tab *app.Tab) string { return tab.ID }, func(tab *app.Tab) {
-					tabItemView(a, tab, isActive, tabWidth, drag)
+					tabItemView(a, tab, isActive, tabWidth, drag, hoveredTab, func() string { return previousTab.Get()[tab.ID] })
 				})
 				ui.Box().DragWindow().Style(s.Grow(1), s.MinWidth(24), s.Height(s.Fill))
 			})
@@ -227,7 +241,7 @@ func immersiveToggleButton(a *app.App, exit bool) {
 	})
 }
 
-func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWidth func() float32, drag *tabDragController) {
+func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWidth func() float32, drag *tabDragController, hoveredTab *ui.Signal[string], previousTab func() string) {
 	c := ui.Current()
 	hovered := ui.NewSignal(false)
 	closeHovered := ui.NewSignal(false)
@@ -277,12 +291,22 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 				)
 			}
 			styled := selectablePillStyle(isActive.Is(tab.ID), base)
+			if isActive.Is(tab.ID) {
+				styled = s.Of(styled, s.Background(ld("#F0F0F3", "#303134")))
+			}
 			if elevated {
 				return s.Of(styled, s.ZIndex(tabDragSettlingZIndex), ui.Animate(tabDragStyleTransition))
 			}
 			return s.Of(styled, ui.Animate(tabSlideSpring))
 		}),
-	).OnHover(hovered.Set).OnPointer(func(ev ui.PointerEvent) {
+	).OnHover(func(on bool) {
+		hovered.Set(on)
+		if on {
+			hoveredTab.Set(tab.ID)
+		} else if hoveredTab.Peek() == tab.ID {
+			hoveredTab.Set("")
+		}
+	}).OnPointer(func(ev ui.PointerEvent) {
 		drag.handlePointer(tab.ID, &closeEl, ev)
 	}).PopoverMenu(func(m *ui.Menu) {
 		stylePopoverMenu(m)
@@ -298,6 +322,17 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 		a.SelectTab(tab.ID)
 	}).Children(func() {
 		drag.register(tab.ID, item)
+		ui.Show(func() bool {
+			prev := previousTab()
+			active, over := a.ActiveTabID.Get(), hoveredTab.Get()
+			return prev != "" && prev != active && tab.ID != active &&
+				prev != over && tab.ID != over && drag.draggingID.Get() == ""
+		}, func() {
+			ui.Box().IgnoreInput(true).Style(
+				s.Position(s.Absolute), s.Left(-3), s.Top(6), s.Height(14), s.Width(1),
+				s.Background(ld("#DDDDE3", "#48484C")),
+			)
+		})
 		ui.Box().Style(
 			s.Width(tabIconWidth),
 			s.Height(16),
@@ -305,29 +340,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			s.Justify(s.Center),
 			s.NoShrink(true),
 		).Children(func() {
-			ui.Icon(icons.Doc).Style(s.Width(15), s.Height(15))
-			ui.Show(tab.Dirty, func() {
-				ui.Box().Style(s.Dynamic(func() s.Attr {
-					ring := appPalette.EditorBg
-					if drag.isDraggingID(tab.ID) {
-						ring = tabDragBg
-					} else if isActive.Is(tab.ID) {
-						ring = appPalette.SelectionBg
-					}
-					return s.Of(
-						s.Position(s.Absolute),
-						s.Top(-1),
-						s.Left(-1),
-						s.Width(6),
-						s.Height(6),
-						s.Radius(appPalette.PillRadius),
-						s.Background(appPalette.DirtyDot),
-						s.BorderWidth(1),
-						s.BorderStyle(s.Solid),
-						s.BorderColor(ring),
-					)
-				}))
-			})
+			ui.Icon(icons.Doc).Style(s.Width(15), s.Height(15), s.TextColor(quietDocumentColor))
 		})
 
 		// 固定宽度占位，避免激活加粗后标签变宽
@@ -351,7 +364,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 						w = s.Weight(500)
 					}
 					return s.Of(
-						s.FontSize(13),
+						s.FontSize(interfaceFontSize),
 						s.FontWeight(w),
 						s.NoWrap(true),
 					)
@@ -372,8 +385,16 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 			a.RequestCloseTab(tab.ID)
 		}).Children(func() {
 			showCloseIcon := func() bool {
-				return hovered.Get() || closeHovered.Get() || isActive.Is(tab.ID)
+				return hovered.Get() || closeHovered.Get()
 			}
+			ui.Show(func() bool { return tab.Dirty.Get() && !showCloseIcon() }, func() {
+				ui.Box().PassThrough(true).Style(
+					s.Position(s.Absolute), s.Left(0), s.Top(2), s.Width(tabCloseWidth),
+					s.Height(18), s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					ui.Text("*").Style(s.Font("system-ui"), s.FontSize(14), s.FontWeight(s.Weight(500)), s.TextColor(appPalette.TextMuted))
+				})
+			})
 			ui.Icon(icons.Close).Style(
 				s.Width(11),
 				s.Height(11),

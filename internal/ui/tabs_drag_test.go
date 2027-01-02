@@ -212,3 +212,16 @@ func TestTabStripScrollSeparatedFromDragAndAutoScrollsAtEdge(t *testing.T) {
 
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestMacTabTopInset(t *testing.T) {
+	a := app.New(app.Config{})
+	t.Cleanup(a.Shutdown)
+	tt := ui.NewTester(NewView(a), 1080, 700)
+	t.Cleanup(tt.Close)
+	tt.SetTitleBar(ui.TitleBar{Left: 78, Height: 66, Bottom: 34})
+	openTestTabs(t, a, tt, "note.md")
+	tab, ok := tt.AccessByRole(ui.RoleTab, "标签 note.md")
+	if !ok || tab.Bounds.Y != 32 {
+		t.Fatalf("expected tab at 32px, got %+v", tab.Bounds)
+	}
+}

@@ -42,18 +42,13 @@ func sidebarView(a *app.App, vb *viewBridge) {
 		// macOS 隐藏标题栏时为红绿灯预留拖拽区；Windows 无需此区域
 		ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
 			ui.Box().DragWindow().Style(s.Dynamic(func() s.Attr {
-				b := bar.Get()
-				h := max(b.Bottom+4, 28)
+				h := windowDragInset(bar.Get())
 				return s.Of(s.Width(s.Fill), s.Height(h), s.NoShrink(true))
 			}))
 		})
 
 		ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
-			b := bar.Get()
-			h := float32(38)
-			if b.Left == 0 {
-				h = topBarHeight(b)
-			}
+			h := readerHeaderHeight(bar.Get())
 			return s.Of(
 				s.Width(s.Fill),
 				s.Height(h),
@@ -135,7 +130,7 @@ func sidebarHeaderContent(a *app.App, hovered func() bool, modeProgress *ui.Anim
 func sidebarTitle(label string) {
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		ui.Text(label).Style(
-			s.FontSize(13),
+			s.FontSize(interfaceFontSize),
 			s.FontWeight(s.Weight(600)),
 			s.LetterSpacing(0.2),
 			s.TextColor(appPalette.TextPrimary),
@@ -164,7 +159,7 @@ func sidebarSearchView(a *app.App) {
 				Style(
 					s.Width(s.Fill), s.MinWidth(0), s.Height(30), s.Padding(0, 8, 0, 28),
 					s.Radius(appPalette.CardRadius), s.Background(appPalette.HoverBg),
-					s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary), s.FontSize(13),
+					s.TextColor(appPalette.TextPrimary), s.CaretColor(appPalette.TextPrimary), s.FontSize(interfaceFontSize),
 				).OnKey(func(event ui.KeyEvent) bool {
 				if event.Key != ui.KeyEscape {
 					return false
@@ -197,7 +192,7 @@ func sidebarEmptyNotice(text func() string) {
 		s.Align(s.Center),
 	).Children(func() {
 		ui.Text(text).Style(
-			s.FontSize(13),
+			s.FontSize(interfaceFontSize),
 			s.TextColor(appPalette.TextMuted),
 		)
 	})
