@@ -134,7 +134,7 @@ func aboutBrandHero() {
 
 		ui.Text(l10n.T("一款简约，轻量，且优雅的本地 Markdown 编辑器")).Style(
 			s.MarginTop(5),
-			s.FontSize(13),
+			s.FontSize(interfaceFontSize),
 			s.TextColor(appPalette.RowSubtitle),
 			s.NoWrap(true),
 		)

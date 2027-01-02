@@ -652,7 +652,7 @@ func immersiveReelRow(
 				s.Background(appPalette.EditorBg.Alpha(0.94)),
 			).Children(func() {
 				ui.Text(text).Style(
-					s.FontSize(13),
+					s.FontSize(interfaceFontSize),
 					s.TextColor(appPalette.TextPrimary),
 					s.SingleLine(true),
 					s.Ellipsis("..."),

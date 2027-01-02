@@ -36,7 +36,7 @@ type previewRenderCtx struct {
 }
 
 const (
-	readerTopPadding               float32 = 16
+	readerTopPadding               float32 = 7
 	readerImmersiveTopPaddingRatio float32 = 0.08
 	readerTopFadeOverlap           float32 = 32
 	editorHorizontalPadding        float32 = 28

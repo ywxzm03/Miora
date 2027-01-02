@@ -1257,6 +1257,8 @@ func TestFileTreeDeleteFocusesSiblingThenParent(t *testing.T) {
 	if err := tt.Click("02.md"); err != nil {
 		t.Fatal(err)
 	}
+	// 文件异步打开，等标签就绪后再删除，避免删除完成后才打开标签。
+	waitApp(t, tt, func() bool { return a.ActiveTab() != nil && a.ActiveTab().Title == "02.md" })
 	tt.Key(ui.Cmd, ui.KeyBackspace)
 	if !tt.HasText(filepath.Join("chapter", "02.md")) {
 		t.Fatalf("expected relative path in delete dialog, texts=%q", tt.Texts())

@@ -165,10 +165,10 @@ func SpecByID(id ActionID) (ShortcutSpec, bool) {
 }
 
 const (
-	DefaultFontSize     = 17
+	DefaultFontSize     = 15
 	MinFontSize         = 12
 	MaxFontSize         = 28
-	DefaultLineHeight   = float32(1.6)
+	DefaultLineHeight   = float32(1.7)
 	MinLineHeight       = float32(1.2)
 	MaxLineHeight       = float32(2.4)
 	DefaultReadingWidth = 760
@@ -213,7 +213,7 @@ func DefaultGeneral() GeneralConfig {
 		SidebarTransparency: DefaultSidebarTransparency,
 		Language:            LanguageSystem,
 		FontSize:            DefaultFontSize,
-		FontFamily:          FontFamilySerif,
+		FontFamily:          FontFamilySystem,
 		LineHeight:          DefaultLineHeight,
 		ReadingWidth:        DefaultReadingWidth,
 		CursorMotion:        true,

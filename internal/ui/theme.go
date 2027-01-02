@@ -10,6 +10,8 @@ import (
 	"github.com/ywxzm03/Miora/internal/settings"
 )
 
+const interfaceFontSize = 13
+
 func ld(light, dark string) s.Color {
 	return s.LightDark(s.Hex(light), s.Hex(dark))
 }
@@ -262,7 +264,7 @@ func markdownCodeColors() *markdown.CodeColors {
 func markdownTheme() *markdown.Theme {
 	headingInk := ld("#2C2C32", "#DCE0E8")
 	return &markdown.Theme{
-		FontSize:       17,
+		FontSize:       settings.DefaultFontSize,
 		LineHeight:     settings.DefaultLineHeight,
 		CodeFont:       "monospace",
 		CodeLineHeight: 1.55,
@@ -394,7 +396,17 @@ func topBarHeight(bar ui.TitleBar) float32 {
 const readerHeaderMinHeight float32 = 38
 
 func readerHeaderHeight(bar ui.TitleBar) float32 {
+	if bar.Left > 0 {
+		return readerHeaderMinHeight
+	}
 	return max(readerHeaderMinHeight, bar.Height, bar.Bottom)
+}
+
+func windowDragInset(bar ui.TitleBar) float32 {
+	if bar.Left > 0 {
+		return max(bar.Bottom+4, 28)
+	}
+	return 0
 }
 
 const iconButtonSize = 28
@@ -461,13 +473,20 @@ func newMioraDarkTheme() *ui.Theme {
 	return t
 }
 
-func applyWindowTheme(c *ui.Context, mode string) {
-	c.SetThemes(mioraLightUITheme, mioraDarkUITheme)
-	switch mode {
+type windowAppearance struct {
+	mode, font string
+}
+
+func applyWindowTheme(c *ui.Context, appearance windowAppearance) {
+	light, dark := *mioraLightUITheme, *mioraDarkUITheme
+	light.Font = editorFontFamily(appearance.font)
+	dark.Font = light.Font
+	c.SetThemes(&light, &dark)
+	switch appearance.mode {
 	case settings.ThemeLight:
-		c.SetTheme(mioraLightUITheme)
+		c.SetTheme(&light)
 	case settings.ThemeDark:
-		c.SetTheme(mioraDarkUITheme)
+		c.SetTheme(&dark)
 	}
 }
 
@@ -488,12 +507,16 @@ func bindWindowTheme(c *ui.Context, a *app.App, rootTransparent func() bool) {
 			s.BoxShadow{Y: 3, Blur: 10, Color: appPalette.PopoverShadow2},
 		),
 	))
-	applyWindowTheme(c, a.Settings.Peek().General.Theme)
-	ui.Watch(func() string { return a.Settings.Get().General.Theme }, func(mode, prev string) {
-		if mode == prev {
-			return
+	read := func() windowAppearance {
+		gen := a.Settings.Get().General
+		return windowAppearance{mode: gen.Theme, font: gen.FontFamily}
+	}
+	initial := a.Settings.Peek().General
+	applyWindowTheme(c, windowAppearance{mode: initial.Theme, font: initial.FontFamily})
+	ui.Watch(read, func(next, prev windowAppearance) {
+		if next != prev {
+			applyWindowTheme(c, next)
 		}
-		applyWindowTheme(c, mode)
 	})
 }
 
@@ -511,7 +534,7 @@ func stylePopoverMenu(m *ui.Menu) {
 		s.Padding(3, 12),
 		s.MinHeight(26),
 		s.Radius(appPalette.RowRadius),
-		s.FontSize(13),
+		s.FontSize(interfaceFontSize),
 		s.FontWeight(s.Weight(400)),
 	)
 	m.SeparatorStyle(

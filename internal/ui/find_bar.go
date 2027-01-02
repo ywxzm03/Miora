@@ -192,7 +192,7 @@ func findBarFieldStyle(focused *ui.Signal[bool], padLeft, padRight float32) s.At
 		s.BorderStyle(s.Solid),
 		s.TextColor(appPalette.TextPrimary),
 		s.CaretColor(appPalette.TextPrimary),
-		s.FontSize(13),
+		s.FontSize(interfaceFontSize),
 		s.Dynamic(func() s.Attr {
 			if focused.Get() {
 				return s.Of(s.Background(appPalette.ControlBg), s.BorderColor(appPalette.FocusBorder))

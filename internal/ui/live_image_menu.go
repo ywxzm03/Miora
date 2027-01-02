@@ -32,7 +32,8 @@ func (l *liveReader) renderLiveImages(block liveBlock, current editor.Block) {
 			styles := l.imageZoomStyles(block.start, itemIndex, item, width, result)
 			styles.wrapper = append(l.imageAlignPose(block, itemIndex), styles.wrapper...)
 			l.liveImageItem(item, source, width, result, retry, func(title string, src ui.ImageSource) {
-				openLiveImageWindowWithTheme(title, src, l.shortcutSettings().General.Theme)
+				gen := l.shortcutSettings().General
+				openLiveImageWindowWithTheme(title, src, windowAppearance{mode: gen.Theme, font: gen.FontFamily})
 			}, styles,
 				current, itemIndex, itemIndex == 0, itemIndex == len(block.images.Items)-1)
 		})
@@ -669,7 +670,7 @@ func copyLiveImage(c *ui.Context, src ui.ImageSource) {
 	})
 }
 
-func openLiveImageWindowWithTheme(title string, src ui.ImageSource, themeMode string) {
+func openLiveImageWindowWithTheme(title string, src ui.ImageSource, appearance windowAppearance) {
 	if !mygo.App.IsReady() {
 		return
 	}
@@ -684,7 +685,7 @@ func openLiveImageWindowWithTheme(title string, src ui.ImageSource, themeMode st
 		Height:          760,
 		BackgroundColor: "light-dark(#FFFFFF, #1C1C1E)",
 		Content: ui.View(func() {
-			applyWindowTheme(ui.Current(), themeMode)
+			applyWindowTheme(ui.Current(), appearance)
 			ui.Shortcut(ui.Cmd, ui.KeyW, closeWindow)
 			ui.Shortcut(0, ui.KeyEscape, closeWindow)
 			liveImageViewer(title, src)

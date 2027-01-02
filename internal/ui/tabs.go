@@ -26,7 +26,7 @@ const (
 	tabChromeWidth     = tabPaddingLeft + tabPaddingRight + 2*tabItemGap + tabIconWidth + tabCloseWidth
 )
 
-var tabTitleStyle = s.Of(s.FontSize(13), s.FontWeight(s.Weight(500)))
+var tabTitleStyle = s.Of(s.FontSize(interfaceFontSize), s.FontWeight(s.Weight(500)))
 
 func rightHeaderView(
 	a *app.App,
@@ -52,11 +52,15 @@ func rightHeaderView(
 	}
 
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
-		normalHeight := readerHeaderHeight(bar.Get())
+		b := bar.Get()
+		reveal := sidebarReveal.Get()
+		inset := windowDragInset(b) * reveal
+		rowHeight := readerHeaderHeight(b)
+		normalHeight := rowHeight + inset + (max(rowHeight, b.Height, b.Bottom)-rowHeight)*(1-reveal)
 		return s.Of(
 			s.Width(s.Fill),
 			s.Height(normalHeight*(1-immersive.Get())),
-			s.Padding(0, rightPadding(), 0, leftPadding()),
+			s.Padding(inset*(1-immersive.Get()), rightPadding(), 0, leftPadding()),
 			s.Align(s.Center),
 			s.NoShrink(true),
 			s.Background(appPalette.EditorBg),
@@ -351,7 +355,7 @@ func tabItemView(a *app.App, tab *app.Tab, isActive *ui.Selector[string], tabWid
 						w = s.Weight(500)
 					}
 					return s.Of(
-						s.FontSize(13),
+						s.FontSize(interfaceFontSize),
 						s.FontWeight(w),
 						s.NoWrap(true),
 					)
